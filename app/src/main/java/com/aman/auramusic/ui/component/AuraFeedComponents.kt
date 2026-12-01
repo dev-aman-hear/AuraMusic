@@ -177,18 +177,14 @@ fun AuraFeedSongRow(
     trailingContent: @Composable RowScope.() -> Unit = {}
 ) {
     val shape = RoundedCornerShape(13.dp)
-    val rowColor = if (isActive) {
-        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.62f)
-    } else {
-        MaterialTheme.colorScheme.surface.copy(alpha = 0.0f)
-    }
+    // Keep feed rows monochrome; dynamic artwork color is reserved for the active text/border.
 
     Row(
         modifier = modifier
             .fillMaxWidth()
             .height(64.dp)
             .clip(shape)
-            .background(rowColor)
+            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0f))
             .border(
                 width = if (isActive) 1.dp else 0.dp,
                 color = MaterialTheme.colorScheme.primary.copy(alpha = if (isActive) 0.24f else 0f),
