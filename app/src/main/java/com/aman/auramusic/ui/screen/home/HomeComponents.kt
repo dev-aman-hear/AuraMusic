@@ -54,6 +54,8 @@ import com.aman.auramusic.data.model.Song
 import com.aman.auramusic.online.model.OnlinePlaylist
 import com.aman.auramusic.online.model.OnlineSong
 import com.aman.auramusic.ui.component.AuraArtwork
+import com.aman.auramusic.ui.component.AuraFeedArtworkCard
+import com.aman.auramusic.ui.component.AuraFeedSectionHeader
 import com.aman.auramusic.ui.component.SongArtwork
 import com.aman.auramusic.ui.theme.LocalIsDark
 import com.aman.auramusic.data.model.AppSettings
@@ -233,60 +235,13 @@ fun HomeSectionHeader(
     actionText: String? = "See All",
     onActionClick: (() -> Unit)? = null
 ) {
-    val titleColor = MaterialTheme.colorScheme.onBackground
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 6.dp)
-    ) {
-        if (!eyebrow.isNullOrBlank()) {
-            Text(
-                text = eyebrow.uppercase(),
-                fontSize = 11.sp,
-                fontWeight = FontWeight.ExtraBold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                letterSpacing = 1.0.sp
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = title,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
-                color = titleColor,
-                letterSpacing = (-0.4).sp,
-                modifier = Modifier.weight(1f, fill = false)
-            )
-
-            if (onActionClick != null && !actionText.isNullOrBlank()) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.clickable(onClick = { onActionClick.invoke() })
-                ) {
-                    Text(
-                        text = actionText,
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Spacer(modifier = Modifier.width(2.dp))
-                    Icon(
-                        imageVector = Icons.Default.ChevronRight,
-                        contentDescription = "See more",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-        }
-    }
+    AuraFeedSectionHeader(
+        title = title,
+        modifier = modifier,
+        eyebrow = eyebrow,
+        actionText = actionText,
+        onActionClick = onActionClick
+    )
 }
 
 /**
@@ -528,45 +483,16 @@ fun TrendingTrackCard(
     modifier: Modifier = Modifier,
     cardWidth: Dp = 142.dp
 ) {
-    val titleColor = MaterialTheme.colorScheme.onSurface
-    val subtitleColor = MaterialTheme.colorScheme.onSurfaceVariant
-
-    Column(
-        modifier = modifier
-            .width(cardWidth)
-            .clickable(onClick = onClick)
-            .padding(bottom = 6.dp)
-    ) {
-        AuraArtwork(
-            model = item.onlineSong.artworkUrl,
-            size = cardWidth.value.toInt(),
-            modifier = Modifier.size(cardWidth),
-            shape = RoundedCornerShape(20.dp),
-            elevation = 4.dp
-        )
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        Text(
-            text = item.onlineSong.title,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = titleColor,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-
-        Spacer(modifier = Modifier.height(2.dp))
-
-        Text(
-            text = item.onlineSong.artist,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Normal,
-            color = subtitleColor,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
+    AuraFeedArtworkCard(
+        title = item.onlineSong.title,
+        subtitle = item.onlineSong.artist,
+        artworkModel = item.onlineSong.artworkUrl,
+        onClick = onClick,
+        modifier = modifier,
+        size = cardWidth,
+        cornerRadius = 15.dp,
+        elevation = 2.dp
+    )
 }
 
 /**
