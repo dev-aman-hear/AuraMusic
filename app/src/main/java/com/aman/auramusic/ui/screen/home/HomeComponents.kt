@@ -56,6 +56,7 @@ import com.aman.auramusic.online.model.OnlineSong
 import com.aman.auramusic.ui.component.AuraArtwork
 import com.aman.auramusic.ui.component.AuraFeedArtworkCard
 import com.aman.auramusic.ui.component.AuraFeedSectionHeader
+import com.aman.auramusic.ui.component.AuraFeedSongRow
 import com.aman.auramusic.ui.component.SongArtwork
 import com.aman.auramusic.ui.theme.LocalIsDark
 import com.aman.auramusic.data.model.AppSettings
@@ -1315,72 +1316,14 @@ fun QuickHitTrackItem(
     onOptionsClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val isDark = LocalIsDark.current
-    val itemBg by animateColorAsState(
-        targetValue = if (isActive) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface,
-        animationSpec = tween(200),
-        label = "quickHitBg"
-    )
-
-    val badgeColor = MaterialTheme.colorScheme.onSurfaceVariant
-
-    val itemShape = RoundedCornerShape(14.dp)
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(60.dp)
-            .clip(itemShape)
-            .background(if (isActive) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface)
-            .border(1.dp, if (isActive) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant, itemShape)
-            .clickable(onClick = onClick)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            AuraArtwork(
-                model = track.artworkModel,
-                size = 46,
-                modifier = Modifier.size(46.dp),
-                shape = RoundedCornerShape(9.dp),
-                elevation = 0.dp
-            )
-
-            Spacer(modifier = Modifier.width(10.dp))
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = track.title,
-                    fontSize = 14.sp,
-                    fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold,
-                    color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = track.artist,
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "• ${track.sourceBadge}",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = badgeColor
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.width(6.dp))
-
+    AuraFeedSongRow(
+        title = track.title,
+        subtitle = "${track.artist} · ${track.sourceBadge}",
+        artworkModel = track.artworkModel,
+        onClick = onClick,
+        modifier = modifier,
+        isActive = isActive,
+        trailingContent = {
             if (isPlaying) {
                 Icon(
                     imageVector = Icons.Default.Equalizer,
@@ -1388,7 +1331,6 @@ fun QuickHitTrackItem(
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(20.dp)
                 )
-                Spacer(modifier = Modifier.width(4.dp))
             } else {
                 AuraPlayButton(
                     onClick = onClick,
@@ -1397,7 +1339,7 @@ fun QuickHitTrackItem(
                 )
             }
         }
-    }
+    )
 }
 
 /**
