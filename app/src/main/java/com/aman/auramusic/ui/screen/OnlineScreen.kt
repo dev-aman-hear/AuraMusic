@@ -73,6 +73,7 @@ import com.aman.auramusic.online.network.repository.OnlineMusicRepository
 import com.aman.auramusic.online.player.OnlinePlaybackManager
 import com.aman.auramusic.online.util.ArtworkQualityOptimizer
 import com.aman.auramusic.ui.component.AuraArtwork
+import com.aman.auramusic.ui.component.AuraFeedArtworkCard
 import com.aman.auramusic.ui.component.AuraEmptyState
 import com.aman.auramusic.ui.component.AuraLoadingState
 import com.aman.auramusic.ui.component.SectionHeader
@@ -1025,33 +1026,15 @@ private fun ExploreArtworkCard(
     song: OnlineSong,
     onClick: () -> Unit
 ) {
-    Column(
-        modifier = Modifier.width(148.dp).clip(AuraShapes.Surface).clickable(onClick = onClick).padding(bottom = 6.dp)
-    ) {
-        AuraArtwork(
-            model = song.artworkUrl,
-            size = 148,
-            modifier = Modifier.size(148.dp),
-            shape = AuraShapes.Artwork,
-            elevation = 6.dp
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = song.title,
-            color = MaterialTheme.colorScheme.onSurface,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Text(
-            text = song.artist,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontSize = 12.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
+    AuraFeedArtworkCard(
+        title = song.title,
+        subtitle = song.artist,
+        artworkModel = song.artworkUrl,
+        onClick = onClick,
+        size = 148.dp,
+        cornerRadius = 15.dp,
+        elevation = 2.dp
+    )
 }
 
 @Composable
@@ -1061,31 +1044,13 @@ private fun ExploreAlbumCard(
     artworkUrl: String,
     onClick: () -> Unit
 ) {
-    Column(
-        modifier = Modifier.width(148.dp).clip(AuraShapes.Surface).clickable(onClick = onClick).padding(bottom = 6.dp)
-    ) {
-        AuraArtwork(
-            model = artworkUrl,
-            size = 148,
-            modifier = Modifier.size(148.dp),
-            shape = AuraShapes.Artwork,
-            elevation = 6.dp
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = title,
-            color = MaterialTheme.colorScheme.onSurface,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
-        )
-        Text(
-            text = subtitle.ifBlank { "Album" },
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontSize = 12.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
+    AuraFeedArtworkCard(
+        title = title,
+        subtitle = subtitle.ifBlank { "Album" },
+        artworkModel = artworkUrl,
+        onClick = onClick,
+        size = 148.dp,
+        cornerRadius = 15.dp,
+        elevation = 2.dp
+    )
 }
