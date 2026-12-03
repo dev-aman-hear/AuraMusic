@@ -2,6 +2,9 @@ package com.aman.auramusic.ui.screen.home
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -10,7 +13,10 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -92,37 +98,36 @@ fun HomeHeader(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f, fill = false)) {
+                val eyebrow = buildString {
+                    append(dateText.uppercase())
+                    if (timeGreeting.isNotBlank()) {
+                        append(" • ")
+                        append(timeGreeting.uppercase())
+                    }
+                    if (username.isNotBlank()) {
+                        append(", ")
+                        append(username.uppercase())
+                    }
+                }
                 Text(
-                    text = dateText.uppercase(),
-                    fontSize = 11.5.sp,
+                    text = eyebrow,
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    letterSpacing = 1.0.sp
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                val formattedGreeting = if (username.isNotBlank()) "$timeGreeting," else timeGreeting
-                Text(
-                    text = formattedGreeting,
-                    fontSize = 28.sp,
-                    lineHeight = 32.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = titleColor,
-                    letterSpacing = (-0.5).sp,
+                    letterSpacing = 0.8.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (username.isNotBlank()) {
-                    Text(
-                        text = username,
-                        fontSize = 28.sp,
-                        lineHeight = 32.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
-                        letterSpacing = (-0.5).sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "Home",
+                    fontSize = 34.sp,
+                    lineHeight = 38.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = titleColor,
+                    letterSpacing = (-0.6).sp,
+                    maxLines = 1
+                )
             }
 
             Row(
@@ -294,115 +299,122 @@ fun DailyFeaturedCard(
     modifier: Modifier = Modifier
 ) {
     val cardShape = RoundedCornerShape(26.dp)
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.96f else 1f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
+        label = "daily_featured_scale"
+    )
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 6.dp)
-            .clip(cardShape)
-            .background(MaterialTheme.colorScheme.surface)
-            .border(1.dp, MaterialTheme.colorScheme.outline, cardShape)
-            .clickable(onClick = onClick)
-            .padding(16.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(112.dp)
-                    .clip(RoundedCornerShape(20.dp))
-                    .border(
-                        width = 1.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant,
-                        shape = RoundedCornerShape(20.dp)
-                    )
-            ) {
-                AuraArtwork(
-                    model = item.artworkUrl,
-                    size = 112,
-                    shape = RoundedCornerShape(20.dp),
-                    elevation = 0.dp,
-                    modifier = Modifier.fillMaxSize()
-                )
+            .padding(horizontal = 20.dp, vertical = 8.dp)
+            .height(340.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
             }
+            .clip(cardShape)
+            .border(0.8.dp, Color.White.copy(alpha = 0.22f), cardShape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
+    ) {
+        AuraArtwork(
+            model = item.artworkUrl,
+            size = 340,
+            shape = cardShape,
+            elevation = 0.dp,
+            modifier = Modifier.fillMaxSize()
+        )
 
+        // Subtle top-to-bottom Apple Music editorial scrim
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Black.copy(alpha = 0.12f),
+                            Color.Black.copy(alpha = 0.35f),
+                            Color.Black.copy(alpha = 0.86f)
+                        )
+                    )
+                )
+        )
+
+        // Top-right "Aura Music" editorial watermark pill like Apple Music Made for You cards
+        Text(
+            text = "Aura Music",
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = Color.White.copy(alpha = 0.85f),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(18.dp)
+        )
+
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .padding(20.dp),
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(MaterialTheme.colorScheme.outline)
-                        .padding(horizontal = 5.dp, vertical = 1.5.dp),
-                    contentAlignment = Alignment.Center
-                ) {
+                Text(
+                    text = item.badgeLabel.uppercase().ifBlank { "DAILY FEATURED PLAYLIST" },
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    letterSpacing = 0.8.sp,
+                    maxLines = 1
+                )
+
+                Text(
+                    text = item.title,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color.White,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    lineHeight = 28.sp,
+                    letterSpacing = (-0.4).sp
+                )
+
+                val subLine = listOfNotNull(
+                    item.subtitle.takeIf { it.isNotBlank() },
+                    item.songCountText.takeIf { it.isNotBlank() }
+                ).joinToString(" • ")
+
+                if (subLine.isNotBlank()) {
                     Text(
-                        text = item.badgeLabel.uppercase().ifBlank { "DAILY FEATURED PLAYLIST" },
-                        fontSize = 8.5.sp,
-                        lineHeight = 11.sp,
+                        text = subLine,
+                        fontSize = 13.5.sp,
                         fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        letterSpacing = 0.25.sp,
-                        maxLines = 1
-                    )
-                }
-
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        text = item.title,
-                        fontSize = 16.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        lineHeight = 20.sp,
-                        letterSpacing = (-0.3).sp
-                    )
-
-                    if (item.subtitle.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = item.subtitle,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (item.songCountText.isNotBlank()) {
-                        Text(
-                            text = item.songCountText,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                    } else {
-                        Spacer(modifier = Modifier.weight(1f))
-                    }
-
-                    Spacer(modifier = Modifier.width(8.dp))
-
-                    AuraPlayButton(
-                        onClick = onClick,
-                        size = 36.dp
+                        color = Color.White.copy(alpha = 0.78f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
+
+            Spacer(modifier = Modifier.width(12.dp))
+
+            AuraPlayButton(
+                onClick = onClick,
+                size = 46.dp,
+                glassStyle = true,
+                modifier = Modifier.background(Color.White.copy(alpha = 0.18f), CircleShape)
+            )
         }
     }
 }
@@ -482,7 +494,7 @@ fun TrendingTrackCard(
     item: TrendingSongItem,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    cardWidth: Dp = 142.dp
+    cardWidth: Dp = 172.dp
 ) {
     AuraFeedArtworkCard(
         title = item.onlineSong.title,
@@ -491,8 +503,8 @@ fun TrendingTrackCard(
         onClick = onClick,
         modifier = modifier,
         size = cardWidth,
-        cornerRadius = 15.dp,
-        elevation = 2.dp
+        cornerRadius = 18.dp,
+        elevation = 4.dp
     )
 }
 
@@ -536,7 +548,7 @@ fun ArtistSquareCard(
     artist: ArtistItem,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    size: Dp = 94.dp
+    size: Dp = 114.dp
 ) {
     val titleColor = MaterialTheme.colorScheme.onBackground
     var imageFailed by remember(artist.name, artist.artworkModel) { mutableStateOf(false) }

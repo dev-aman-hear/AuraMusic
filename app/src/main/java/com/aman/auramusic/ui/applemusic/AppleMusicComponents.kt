@@ -1,0 +1,676 @@
+package com.aman.auramusic.ui.applemusic
+
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import coil.request.CachePolicy
+import coil.request.ImageRequest
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import android.content.Context
+import com.aman.auramusic.online.model.AudioSource
+import com.aman.auramusic.online.model.OnlineSong
+import org.json.JSONArray
+import org.json.JSONObject
+
+object AppleMusicLibraryStore {
+    private const val PREFS = "apple_music_library_store"
+
+    private fun prefs(context: Context) =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    fun saveSongs(context: Context, key: String, songs: List<OnlineSong>) {
+        val arr = JSONArray()
+        songs.forEach { s ->
+            arr.put(JSONObject().apply {
+                put("id", s.id)
+                put("title", s.title)
+                put("artist", s.artist)
+                put("album", s.album)
+                put("artworkUrl", s.artworkUrl)
+                put("durationSeconds", s.durationSeconds)
+            })
+        }
+        prefs(context).edit().putString(key, arr.toString()).apply()
+    }
+
+    fun loadSongs(context: Context, key: String): List<OnlineSong> {
+        val raw = prefs(context).getString(key, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            List(arr.length()) { i ->
+                val o = arr.getJSONObject(i)
+                val song = OnlineSong(
+                    id = o.optString("id"),
+                    title = o.optString("title"),
+                    artist = o.optString("artist"),
+                    album = o.optString("album"),
+                    artworkUrl = o.optString("artworkUrl"),
+                    durationSeconds = o.optLong("durationSeconds", 0L),
+                    source = AudioSource.YOUTUBE
+                )
+                ArtworkSmartCache.put("${song.title}|${song.artist}", song.artworkUrl)
+                ArtworkSmartCache.put(song.title, song.artworkUrl)
+                song
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun savePairs(context: Context, key: String, pairs: List<Pair<String, String>>) {
+        val arr = JSONArray()
+        pairs.forEach { (a, b) ->
+            arr.put(JSONObject().apply {
+                put("a", a)
+                put("b", b)
+            })
+        }
+        prefs(context).edit().putString(key, arr.toString()).apply()
+    }
+
+    fun loadPairs(context: Context, key: String): List<Pair<String, String>> {
+        val raw = prefs(context).getString(key, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            List(arr.length()) { i ->
+                val o = arr.getJSONObject(i)
+                o.optString("a") to o.optString("b")
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun savePlayerStyle(context: Context, style: String) {
+        prefs(context).edit().putString("player_style", style).apply()
+    }
+
+    fun loadPlayerStyle(context: Context): String =
+        prefs(context).getString("player_style", "iOS 27") ?: "iOS 27"
+
+    fun saveDynamicColors(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("dynamic_colors", enabled).apply()
+    }
+
+    fun loadDynamicColors(context: Context): Boolean =
+        prefs(context).getBoolean("dynamic_colors", true)
+
+    fun saveLyricBlur(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("lyric_blur", enabled).apply()
+    }
+
+    fun loadLyricBlur(context: Context): Boolean =
+        prefs(context).getBoolean("lyric_blur", true)
+
+    fun saveLyricSize(context: Context, size: String) {
+        prefs(context).edit().putString("lyric_size", size).apply()
+    }
+
+    fun loadLyricSize(context: Context): String =
+        prefs(context).getString("lyric_size", "Medium") ?: "Medium"
+
+    fun saveArtworkCache(context: Context, entries: Map<String, String>) {
+        val obj = JSONObject()
+        entries.forEach { (k, v) -> obj.put(k, v) }
+        prefs(context).edit().putString("artwork_cache", obj.toString()).apply()
+    }
+
+    fun loadArtworkCache(context: Context): Map<String, String> {
+        val raw = prefs(context).getString("artwork_cache", null) ?: return emptyMap()
+        return runCatching {
+            val obj = JSONObject(raw)
+            buildMap {
+                obj.keys().forEach { k -> put(k, obj.optString(k)) }
+            }
+        }.getOrDefault(emptyMap())
+    }
+}
+
+object ArtworkSmartCache {
+    private const val MAX_SIZE = 250
+    private val map = object : LinkedHashMap<String, String>(MAX_SIZE, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean = size > MAX_SIZE
+    }
+
+    @Synchronized
+    fun put(key: String, url: String?) {
+        if (key.isNotBlank() && !url.isNullOrBlank()) {
+            map[key.trim().lowercase()] = url
+        }
+    }
+
+    @Synchronized
+    fun get(key: String): String? = map[key.trim().lowercase()]
+
+    @Synchronized
+    fun loadFrom(entries: Map<String, String>) {
+        entries.forEach { (k, v) -> put(k, v) }
+    }
+
+    @Synchronized
+    fun snapshot(): Map<String, String> = map.toMap()
+}
+
+/**
+ * Reusable Liquid Glass container.
+ */
+@Composable
+fun LiquidGlassSurface(
+    modifier: Modifier = Modifier,
+    shape: Shape = RoundedCornerShape(AppleMusicTokens.CornerRadiusCard),
+    darkTint: Boolean = true,
+    elevation: Dp = 12.dp,
+    content: @Composable BoxScope.() -> Unit
+) {
+    Box(
+        modifier = modifier.liquidGlass(
+            shape = shape,
+            darkTint = darkTint,
+            elevation = elevation
+        ),
+        content = content
+    )
+}
+
+/**
+ * Reusable circular/pill glass icon button used across MiniPlayer, Fullscreen Player, and headers.
+ */
+@Composable
+fun GlassIconButton(
+    icon: ImageVector,
+    contentDescription: String?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    size: Dp = 44.dp,
+    iconSize: Dp = 22.dp,
+    tint: Color = AppleMusicTokens.TextPrimary,
+    showGlassBackground: Boolean = true
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val baseModifier = if (showGlassBackground) {
+        modifier
+            .size(size)
+            .liquidGlass(shape = CircleShape, darkTint = false, elevation = 0.dp)
+    } else {
+        modifier
+            .size(size)
+            .clip(CircleShape)
+    }
+
+    Box(
+        modifier = baseModifier.clickable(
+            interactionSource = interactionSource,
+            indication = null,
+            onClick = onClick
+        ),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier.size(iconSize)
+        )
+    }
+}
+
+/**
+ * Reusable empty/placeholder album artwork used in MiniPlayer, Fullscreen Player, and Queue rows.
+ */
+@Composable
+fun SeamlessMirrorHeroBackdrop(
+    artworkUrl: String?,
+    modifier: Modifier = Modifier,
+    topPadding: Dp = 44.dp,
+    bottomScrimColor: Color = Color.Black,
+    bottomScrimAlpha: Float = 0.68f
+) {
+    Box(modifier = modifier) {
+        EmptyArtworkPlaceholder(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { scaleY = -1f }
+                .blur(32.dp),
+            artworkUrl = artworkUrl,
+            cornerRadius = 0.dp,
+            iconSize = 84.dp
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to bottomScrimColor.copy(alpha = 0.14f),
+                        0.55f to bottomScrimColor.copy(alpha = 0.28f),
+                        1.0f to bottomScrimColor.copy(alpha = bottomScrimAlpha)
+                    )
+                )
+        )
+        EmptyArtworkPlaceholder(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = topPadding)
+                .aspectRatio(1f)
+                .align(Alignment.TopCenter)
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    drawContent()
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            0.0f to Color.Transparent,
+                            0.10f to Color.Black,
+                            0.86f to Color.Black,
+                            1.0f to Color.Transparent
+                        ),
+                        blendMode = BlendMode.DstIn
+                    )
+                },
+            artworkUrl = artworkUrl,
+            cornerRadius = 0.dp,
+            iconSize = 84.dp
+        )
+    }
+}
+
+@Composable
+fun EmptyArtworkPlaceholder(
+    modifier: Modifier = Modifier,
+    artworkUrl: String? = null,
+    cornerRadius: Dp = AppleMusicTokens.CornerRadiusArtworkLarge,
+    iconSize: Dp = 48.dp
+) {
+    val shape = RoundedCornerShape(cornerRadius)
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(
+                        Color(0xFF23232B),
+                        Color(0xFF17171D)
+                    )
+                )
+            )
+            .then(
+                if (cornerRadius > 0.dp) {
+                    Modifier.liquidGlass(shape = shape, darkTint = true, elevation = 6.dp)
+                } else {
+                    Modifier
+                }
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.MusicNote,
+            contentDescription = null,
+            tint = AppleMusicTokens.TextTertiary,
+            modifier = Modifier.size(iconSize)
+        )
+        if (!artworkUrl.isNullOrBlank()) {
+            val context = LocalContext.current
+            AsyncImage(
+                model = remember(artworkUrl) {
+                    ImageRequest.Builder(context)
+                        .data(artworkUrl)
+                        .crossfade(true)
+                        .memoryCachePolicy(CachePolicy.ENABLED)
+                        .diskCachePolicy(CachePolicy.ENABLED)
+                        .build()
+                },
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.matchParentSize()
+            )
+        }
+    }
+}
+
+/**
+ * Reusable empty playlist card with iOS-style spring press animation.
+ */
+@Composable
+fun EmptyPlaylistCard(
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.94f else 1f,
+        animationSpec = spring(
+            dampingRatio = 0.72f,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "playlist_card_scale"
+    )
+
+    Column(
+        modifier = modifier
+            .width(152.dp)
+            .scale(scale)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
+    ) {
+        EmptyArtworkPlaceholder(
+            modifier = Modifier.size(152.dp),
+            cornerRadius = 18.dp,
+            iconSize = 44.dp
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = title,
+            color = AppleMusicTokens.TextPrimary,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = subtitle,
+            color = AppleMusicTokens.TextSecondary,
+            fontSize = 12.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+/**
+ * Reusable empty song row with iOS-style spring press animation.
+ */
+@Composable
+fun EmptySongRow(
+    title: String,
+    artist: String,
+    onClick: () -> Unit,
+    artworkUrl: String? = null,
+    onMoreClick: () -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.97f else 1f,
+        animationSpec = spring(
+            dampingRatio = 0.75f,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "song_row_scale"
+    )
+
+    LiquidGlassSurface(
+        modifier = modifier
+            .fillMaxWidth()
+            .scale(scale)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            ),
+        shape = RoundedCornerShape(16.dp),
+        darkTint = true,
+        elevation = 4.dp
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            EmptyArtworkPlaceholder(
+                modifier = Modifier.size(48.dp),
+                artworkUrl = artworkUrl,
+                cornerRadius = 10.dp,
+                iconSize = 22.dp
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    color = AppleMusicTokens.TextPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = artist,
+                    color = AppleMusicTokens.TextSecondary,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            GlassIconButton(
+                icon = Icons.Rounded.MoreHoriz,
+                contentDescription = "More",
+                onClick = onMoreClick,
+                size = 32.dp,
+                iconSize = 20.dp,
+                tint = AppleMusicTokens.TextTertiary,
+                showGlassBackground = false
+            )
+        }
+    }
+}
+
+/**
+ * Reusable iOS 26 scroll-to-minimize observer for LazyColumn tabs.
+ */
+@Composable
+fun ScrollMinimizeEffect(
+    listState: LazyListState,
+    onScrollMinimizeChange: (Boolean) -> Unit
+) {
+    LaunchedEffect(listState) {
+        var prevIndex = 0
+        var prevOffset = 0
+        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+            .collect { (index, offset) ->
+                val scrollingDown = index > prevIndex || (index == prevIndex && offset > prevOffset + 24)
+                val scrollingUp = index < prevIndex || (index == prevIndex && offset < prevOffset - 24)
+                if (scrollingDown && index > 0) {
+                    onScrollMinimizeChange(true)
+                } else if (scrollingUp || (index == 0 && offset < 20)) {
+                    onScrollMinimizeChange(false)
+                }
+                prevIndex = index
+                prevOffset = offset
+            }
+    }
+}
+
+/**
+ * Reusable iOS 27 Liquid Glass 3-dot Track Options modal overlay.
+ */
+@Composable
+fun AppleMusicTrackOptionsSheet(
+    title: String,
+    artist: String,
+    isInSongs: Boolean = false,
+    isLiked: Boolean = false,
+    isDownloaded: Boolean = false,
+    showQueueActions: Boolean = true,
+    showAddToSongs: Boolean = true,
+    showGoToArtist: Boolean = true,
+    onDismiss: () -> Unit,
+    onPlayNext: () -> Unit,
+    onAddToQueue: () -> Unit,
+    onToggleInSongs: () -> Unit = {},
+    onToggleLiked: () -> Unit = {},
+    onToggleDownload: () -> Unit = {},
+    onGoToArtist: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(Color.Black.copy(alpha = 0.55f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            ),
+        contentAlignment = Alignment.BottomCenter
+    ) {
+        LiquidGlassSurface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 24.dp)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                ),
+            shape = RoundedCornerShape(26.dp),
+            darkTint = true,
+            elevation = 20.dp
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(18.dp)
+            ) {
+                var showInfo by remember { mutableStateOf(false) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    EmptyArtworkPlaceholder(
+                        modifier = Modifier.size(48.dp),
+                        artworkUrl = ArtworkSmartCache.get("$title|$artist") ?: ArtworkSmartCache.get(title),
+                        cornerRadius = 10.dp,
+                        iconSize = 22.dp
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = title,
+                            color = AppleMusicTokens.TextPrimary,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = artist,
+                            color = AppleMusicTokens.TextSecondary,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    GlassIconButton(
+                        icon = Icons.Rounded.Info,
+                        contentDescription = "Track Info",
+                        onClick = { showInfo = !showInfo },
+                        size = 34.dp,
+                        iconSize = 18.dp
+                    )
+                }
+
+                if (showInfo) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text("Title: $title", color = AppleMusicTokens.TextPrimary, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("Artist: $artist", color = AppleMusicTokens.TextSecondary, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("Source: YouTube Music • Lossless (ALAC)", color = AppleMusicTokens.TextTertiary, fontSize = 12.sp)
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                val options = buildList {
+                    if (showQueueActions) {
+                        add("Play Next" to onPlayNext)
+                        add("Add to Queue" to onAddToQueue)
+                    }
+                    if (showAddToSongs) add((if (isInSongs) "Remove from Songs" else "Add to Songs") to onToggleInSongs)
+                    add((if (isLiked) "Remove from Liked Songs" else "Add to Liked Songs") to onToggleLiked)
+                    add((if (isDownloaded) "Remove Download" else "Download") to onToggleDownload)
+                    if (showGoToArtist) add("Go to Artist" to onGoToArtist)
+                }
+                options.forEach { (label, action) ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                action()
+                                onDismiss()
+                            }
+                            .padding(horizontal = 10.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = label,
+                            color = AppleMusicTokens.TextPrimary,
+                            fontSize = 15.5.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

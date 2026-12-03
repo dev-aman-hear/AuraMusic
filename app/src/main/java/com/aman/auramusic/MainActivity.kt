@@ -125,6 +125,8 @@ class MainActivity : ComponentActivity() {
         handleIntent(intent)
 
         setContent {
+            com.aman.auramusic.ui.applemusic.AppleMusicShell()
+            return@setContent
             val appSettings by musicViewModel.settings.collectAsStateWithLifecycle()
             
             AuraMusicTheme(

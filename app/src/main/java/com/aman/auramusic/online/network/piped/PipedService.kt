@@ -397,19 +397,28 @@ class PipedService(
     }
 
     private fun searchInnertube(query: String): List<OnlineSong> {
+        val withParams = executeInnertubeSearch(
+            query = query,
+            params = "EgWKAQIIAWoQEAMQBBAJEAoQBRAREBAQFQ%3D%3D"
+        )
+        if (withParams.isNotEmpty()) return withParams
+        return executeInnertubeSearch(query = query, params = null)
+    }
+
+    private fun executeInnertubeSearch(query: String, params: String?): List<OnlineSong> {
         return try {
+            val paramsField = if (params != null) ""","params": "$params"""" else ""
             val payload = """
                 {
                     "context": {
                         "client": {
                             "clientName": "WEB_REMIX",
-                            "clientVersion": "1.20240101.01.00",
+                            "clientVersion": "1.20250601.01.00",
                             "hl": "en",
                             "gl": "US"
                         }
                     },
-                    "query": "${query.replace("\"", "\\\"")}",
-                    "params": "EgWKAQIIAWoQEAMQBBAJEAoQBRAREBAQFQ%3D%3D"
+                    "query": "${query.replace("\\", "\\\\").replace("\"", "\\\"")}"$paramsField
                 }
             """.trimIndent()
 
