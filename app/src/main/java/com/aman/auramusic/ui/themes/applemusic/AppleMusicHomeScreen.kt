@@ -22,7 +22,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.aman.auramusic.online.model.AuraHomeFeed
 import com.aman.auramusic.online.model.OnlineSong
-import com.aman.auramusic.ui.applemusic.ArtworkSmartCache
 import com.aman.auramusic.ui.applemusic.ScrollMinimizeEffect
 
 @Composable
