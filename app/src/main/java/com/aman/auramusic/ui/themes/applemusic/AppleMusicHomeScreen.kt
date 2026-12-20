@@ -45,33 +45,37 @@ fun AppleMusicHomeScreen(
 ) {
     ScrollMinimizeEffect(listState = listState, onScrollMinimizeChange = onScrollMinimizeChange)
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val year = homeFeed.year
+    val effectiveFeed = remember(homeFeed, liveSongs, recentlyPlayedSongs) {
+        if (liveSongs.isEmpty() && recentlyPlayedSongs.isEmpty()) {
+            com.aman.auramusic.online.model.AuraSeedCatalog.homeFeedFallback(homeFeed)
+        } else homeFeed
+    }
+    val year = effectiveFeed.year
 
-    val fallbackPool = remember(liveSongs, recentlyPlayedSongs) {
-        (liveSongs + recentlyPlayedSongs).distinctBy { it.id }
+    val fallbackPool = remember(liveSongs, recentlyPlayedSongs, effectiveFeed) {
+        (liveSongs + recentlyPlayedSongs + effectiveFeed.trendingSongs).distinctBy { it.id }
     }
     val recentPool = remember(recentlyPlayedSongs, fallbackPool) {
         recentlyPlayedSongs.ifEmpty { fallbackPool }.take(16)
     }
-    val topSongsPool = remember(homeFeed.topSongsOfYear, homeFeed.trendingSongs, fallbackPool) {
-        homeFeed.topSongsOfYear.ifEmpty { homeFeed.trendingSongs }.ifEmpty { fallbackPool }.take(16)
+    val topSongsPool = remember(effectiveFeed.topSongsOfYear, effectiveFeed.trendingSongs, fallbackPool) {
+        effectiveFeed.topSongsOfYear.ifEmpty { effectiveFeed.trendingSongs }.ifEmpty { fallbackPool }.take(16)
     }
-    val newAlbumsPool = remember(homeFeed.newAlbums, homeFeed.recentReleases) {
-        homeFeed.newAlbums.ifEmpty { homeFeed.recentReleases }
+    val newAlbumsPool = remember(effectiveFeed.newAlbums, effectiveFeed.recentReleases) {
+        effectiveFeed.newAlbums.ifEmpty { effectiveFeed.recentReleases }
             .distinctBy { (it.album.ifBlank { it.title }).trim().lowercase() }
             .take(12)
     }
 
-    // Build the editorial hero from real feed entries; never invent mix names
-    // or attach unrelated artwork when the feed is empty.
+    // Build the editorial hero from real feed entries; fall back to seed catalog on first launch.
     val heroPool = remember(
-        homeFeed.bestNewSongs,
-        homeFeed.newThisWeek,
-        homeFeed.trendingSongs,
+        effectiveFeed.bestNewSongs,
+        effectiveFeed.newThisWeek,
+        effectiveFeed.trendingSongs,
         liveSongs,
         recentlyPlayedSongs
     ) {
-        (homeFeed.bestNewSongs + homeFeed.newThisWeek + homeFeed.trendingSongs + liveSongs + recentlyPlayedSongs)
+        (effectiveFeed.bestNewSongs + effectiveFeed.newThisWeek + effectiveFeed.trendingSongs + liveSongs + recentlyPlayedSongs)
             .distinctBy { it.id }
             .take(5)
     }
@@ -210,6 +214,24 @@ fun AppleMusicHomeScreen(
                 }
             }
 
+            if (homeFeed.bestNewSongs.isNotEmpty()) {
+                item(key = "am-home-best-new-songs") {
+                    Column {
+                        AppleMusicSectionHeader(
+                            title = "Best New Songs",
+                            onSeeAll = { onSectionClick("Best New Songs") }
+                        )
+                        AppleMusicSongColumns(
+                            tracks = homeFeed.bestNewSongs.take(16),
+                            rows = 4,
+                            currentId = currentTrackId,
+                            onPlay = { song -> onOnlineSongClick(song, homeFeed.bestNewSongs) },
+                            onMore = { song -> onMoreClick(song.title, song.artist) }
+                        )
+                    }
+                }
+            }
+
             if (updatedPlaylistCards.isNotEmpty()) {
                 item(key = "am-home-playlists") {
                     Column {
@@ -217,7 +239,25 @@ fun AppleMusicHomeScreen(
                             title = "Updated Playlists",
                             onSeeAll = { onSectionClick("Updated Playlists") }
                         )
-                        AppleMusicCardCarousel(updatedPlaylistCards, rows = 1)
+                        AppleMusicCardCarousel(updatedPlaylistCards, rows = 2)
+                    }
+                }
+            }
+
+            if (homeFeed.trendingSongs.isNotEmpty()) {
+                item(key = "am-home-trending-songs") {
+                    Column {
+                        AppleMusicSectionHeader(
+                            title = "Trending Songs",
+                            onSeeAll = { onSectionClick("Trending Songs") }
+                        )
+                        AppleMusicSongColumns(
+                            tracks = homeFeed.trendingSongs.take(16),
+                            rows = 4,
+                            currentId = currentTrackId,
+                            onPlay = { song -> onOnlineSongClick(song, homeFeed.trendingSongs) },
+                            onMore = { song -> onMoreClick(song.title, song.artist) }
+                        )
                     }
                 }
             }

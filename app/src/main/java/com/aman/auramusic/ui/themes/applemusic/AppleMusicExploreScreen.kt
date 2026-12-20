@@ -1,5 +1,6 @@
 package com.aman.auramusic.ui.themes.applemusic
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -25,11 +26,20 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.TrendingUp
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Mood
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -64,12 +74,17 @@ fun AppleMusicExploreScreen(
 ) {
     ScrollMinimizeEffect(listState = listState, onScrollMinimizeChange = onScrollMinimizeChange)
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-
-    val fallbackPool = remember(featuredSongs, latestReleaseSongs, liveSongs) {
-        (featuredSongs + latestReleaseSongs + liveSongs).distinctBy { it.id }
+    val effectiveExploreFeed = remember(exploreFeed, featuredSongs, latestReleaseSongs, liveSongs) {
+        if (featuredSongs.isEmpty() && latestReleaseSongs.isEmpty() && liveSongs.isEmpty()) {
+            com.aman.auramusic.online.model.AuraSeedCatalog.exploreFeedFallback(exploreFeed)
+        } else exploreFeed
     }
-    val heroItems = remember(featuredSongs, exploreFeed.trackOfTheMoment, fallbackPool) {
-        val seed = listOfNotNull(exploreFeed.trackOfTheMoment) + featuredSongs + fallbackPool
+
+    val fallbackPool = remember(featuredSongs, latestReleaseSongs, liveSongs, effectiveExploreFeed) {
+        (featuredSongs + latestReleaseSongs + liveSongs + effectiveExploreFeed.newReleases).distinctBy { it.id }
+    }
+    val heroItems = remember(featuredSongs, effectiveExploreFeed.trackOfTheMoment, fallbackPool) {
+        val seed = listOfNotNull(effectiveExploreFeed.trackOfTheMoment) + featuredSongs + fallbackPool
         val pool = seed.distinctBy { it.id }.take(4)
         val headings = listOf("Featured Release", "New Music", "Spatial Audio", "Spotlight")
         val descriptions = listOf(
@@ -92,8 +107,8 @@ fun AppleMusicExploreScreen(
             )
         }
     }
-    val newReleasesPool = remember(exploreFeed.newReleases, latestReleaseSongs, fallbackPool) {
-        exploreFeed.newReleases.ifEmpty { latestReleaseSongs }.ifEmpty { fallbackPool }.take(16)
+    val newReleasesPool = remember(effectiveExploreFeed.newReleases, latestReleaseSongs, fallbackPool) {
+        effectiveExploreFeed.newReleases.ifEmpty { latestReleaseSongs }.ifEmpty { fallbackPool }.take(16)
     }
     val topSongsPool = remember(liveSongs, featuredSongs, fallbackPool) {
         (liveSongs + featuredSongs).distinctBy { it.id }.ifEmpty { fallbackPool }.take(16)
@@ -151,33 +166,270 @@ fun AppleMusicExploreScreen(
             verticalArrangement = Arrangement.spacedBy(AppleMusicDesign.sectionGap)
         ) {
             item(key = "am-new-title") {
-                AppleMusicLargeTitle(
-                    title = "New",
-                    moreLabel = "Settings",
-                    onMore = onProfileClick
-                )
+                Column(modifier = Modifier.padding(horizontal = AppleMusicDesign.gutter)) {
+                    Text(
+                        text = "Explore",
+                        color = AppleMusicDesign.label,
+                        fontSize = 34.sp,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "Discover new music, trends and videos",
+                        color = AppleMusicDesign.secondaryLabel,
+                        fontSize = 14.sp
+                    )
+                }
             }
 
-            if (heroItems.isNotEmpty()) {
-                item(key = "am-new-heroes") {
-                    AppleMusicHeroCarousel(heroItems)
+            item(key = "am-explore-links") {
+                Column(modifier = Modifier.padding(horizontal = AppleMusicDesign.gutter)) {
+                    listOf(
+                        Triple("New releases", Icons.Rounded.AutoAwesome, "New Releases"),
+                        Triple("Moods & genres", Icons.Rounded.Mood, "Moods & Genres"),
+                        Triple("Charts", Icons.AutoMirrored.Rounded.TrendingUp, "Top 100: Global")
+                    ).forEachIndexed { idx, (label, icon, dest) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSectionClick(dest) }
+                                .padding(vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                tint = AppleMusicDesign.accent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(Modifier.width(14.dp))
+                            Text(
+                                text = label,
+                                color = AppleMusicDesign.accent,
+                                fontSize = 18.sp,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = AppleMusicDesign.tertiaryLabel,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        if (idx < 2) {
+                            HorizontalDivider(color = AppleMusicDesign.separator, thickness = 0.5.dp)
+                        }
+                    }
                 }
             }
 
             if (newReleasesPool.isNotEmpty()) {
-                item(key = "am-new-releases") {
+                item(key = "am-fresh-currents") {
+                    var selectedRegion by remember { mutableStateOf("USA") }
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = AppleMusicDesign.gutter),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Fresh currents",
+                                color = AppleMusicDesign.label,
+                                fontSize = 22.sp,
+                                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(AppleMusicDesign.accent.copy(alpha = 0.16f))
+                                    .clickable { onOnlineSongClick(newReleasesPool.first(), newReleasesPool) }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .clip(CircleShape)
+                                        .background(AppleMusicDesign.accent),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(12.dp))
+                                }
+                                Text(
+                                    text = "PLAY",
+                                    color = AppleMusicDesign.label,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = AppleMusicDesign.gutter),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf("USA", "Worldwide").forEach { region ->
+                                val active = selectedRegion == region
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(CircleShape)
+                                        .background(if (active) AppleMusicDesign.accent else AppleMusicDesign.groupedBackground)
+                                        .clickable { selectedRegion = region }
+                                        .padding(vertical = 9.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = region,
+                                        color = if (active) Color.White else AppleMusicDesign.secondaryLabel,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+                        if (heroItems.isNotEmpty()) {
+                            val displayHeroes = remember(heroItems, selectedRegion) {
+                                if (selectedRegion == "Worldwide" && heroItems.size > 1) {
+                                    heroItems.reversed()
+                                } else {
+                                    heroItems
+                                }
+                            }
+                            AppleMusicHeroCarousel(displayHeroes)
+                        }
+                    }
+                }
+            }
+
+            if (topSongsPool.isNotEmpty()) {
+                item(key = "am-tracks-of-moment") {
                     Column {
                         AppleMusicSectionHeader(
-                            title = "New Releases",
-                            onSeeAll = { onSectionClick("New Releases") }
+                            title = "Tracks of the moment",
+                            onSeeAll = { onSectionClick("Trending Songs") }
                         )
                         AppleMusicSongColumns(
-                            tracks = newReleasesPool,
+                            tracks = topSongsPool,
                             rows = 4,
                             currentId = currentTrackId,
-                            onPlay = { song -> onOnlineSongClick(song, newReleasesPool) },
+                            onPlay = { song -> onOnlineSongClick(song, topSongsPool) },
                             onMore = { song -> onMoreClick(song.title, song.artist) }
                         )
+                    }
+                }
+            }
+
+            item(key = "am-mood-journey") {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = AppleMusicDesign.gutter),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Mood Journey",
+                                color = AppleMusicDesign.label,
+                                fontSize = 22.sp,
+                                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
+                            )
+                            Text(
+                                text = "Draw how the music should feel over time",
+                                color = AppleMusicDesign.secondaryLabel,
+                                fontSize = 13.sp
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(AppleMusicDesign.groupedBackground)
+                                .clickable { onSectionClick("Moods & Genres") },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, tint = AppleMusicDesign.label, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = AppleMusicDesign.gutter),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(
+                            listOf(
+                                Triple("Sunrise", listOf(Color(0xFFB37B56), Color(0xFF4F2B38)), "Morning energy"),
+                                Triple("Wind down", listOf(Color(0xFF5354A6), Color(0xFF282852)), "Evening calm"),
+                                Triple("Summit", listOf(Color(0xFF2C7F6C), Color(0xFF17453B)), "Peak focus")
+                            )
+                        ) { (title, colors, sub) ->
+                            Column(
+                                modifier = Modifier
+                                    .width(156.dp)
+                                    .clickable { onPlaylistClick(title, sub) }
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(156.dp)
+                                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
+                                        .background(Brush.verticalGradient(colors))
+                                        .padding(12.dp)
+                                ) {
+                                    Canvas(modifier = Modifier.fillMaxSize()) {
+                                        val w = size.width
+                                        val h = size.height
+                                        val path = androidx.compose.ui.graphics.Path().apply {
+                                            when (title) {
+                                                "Sunrise" -> {
+                                                    moveTo(0f, h * 0.72f)
+                                                    cubicTo(w * 0.35f, h * 0.65f, w * 0.65f, h * 0.48f, w, h * 0.35f)
+                                                }
+                                                "Wind down" -> {
+                                                    moveTo(0f, h * 0.38f)
+                                                    cubicTo(w * 0.35f, h * 0.48f, w * 0.65f, h * 0.65f, w, h * 0.74f)
+                                                }
+                                                else -> {
+                                                    moveTo(0f, h * 0.72f)
+                                                    cubicTo(w * 0.35f, h * 0.30f, w * 0.65f, h * 0.28f, w, h * 0.46f)
+                                                }
+                                            }
+                                        }
+                                        drawPath(
+                                            path = path,
+                                            color = Color.White.copy(alpha = 0.72f),
+                                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3f)
+                                        )
+                                        val dotCenter = when (title) {
+                                            "Sunrise" -> androidx.compose.ui.geometry.Offset(w * 0.76f, h * 0.24f)
+                                            "Wind down" -> androidx.compose.ui.geometry.Offset(w * 0.22f, h * 0.26f)
+                                            else -> androidx.compose.ui.geometry.Offset(w * 0.52f, h * 0.22f)
+                                        }
+                                        drawCircle(
+                                            color = Color.White.copy(alpha = 0.90f),
+                                            radius = 10f,
+                                            center = dotCenter
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.White),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(Icons.Rounded.PlayArrow, null, tint = Color.Black, modifier = Modifier.size(20.dp))
+                                    }
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                Text(title, color = AppleMusicDesign.label, fontSize = 14.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                            }
+                        }
                     }
                 }
             }
