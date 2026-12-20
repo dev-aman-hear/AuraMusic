@@ -57,36 +57,41 @@ fun AppleMusicHomeScreen(
     val topSongsPool = remember(homeFeed.topSongsOfYear, homeFeed.trendingSongs, fallbackPool) {
         homeFeed.topSongsOfYear.ifEmpty { homeFeed.trendingSongs }.ifEmpty { fallbackPool }.take(16)
     }
-    val newAlbumsPool = remember(homeFeed.newAlbums, fallbackPool) {
-        homeFeed.newAlbums.ifEmpty { fallbackPool }.distinctBy { (it.album.ifBlank { it.title }).lowercase() }.take(12)
+    val newAlbumsPool = remember(homeFeed.newAlbums, homeFeed.recentReleases) {
+        homeFeed.newAlbums.ifEmpty { homeFeed.recentReleases }
+            .distinctBy { (it.album.ifBlank { it.title }).trim().lowercase() }
+            .take(12)
     }
 
-    val heroItems = remember(fallbackPool, recentPool) {
-        val picks = listOf(
-            Triple("Made for You", "Heavy Rotation Mix", "Your most replayed songs, updated daily."),
-            Triple("Personalized Mix", "Discovery Station", "Fresh daily cuts chosen around what you play."),
-            Triple("Essential Mix", "Chill Mix", "Downtempo and late-night favorites."),
-            Triple("Mood", "Get Up! Mix", "High-energy essentials to start your day.")
-        )
-        val backdrops = listOf(
-            Color(0xFF8E1B30),
-            Color(0xFF1E4984),
-            Color(0xFF1B5746),
-            Color(0xFF5D2970)
-        )
-        picks.mapIndexed { idx, (heading, title, description) ->
-            val song = fallbackPool.getOrNull(idx) ?: recentPool.getOrNull(idx)
-            val heroArt = ArtworkSmartCache.get("playlist:$title") ?: song?.artworkUrl.orEmpty()
+    // Build the editorial hero from real feed entries; never invent mix names
+    // or attach unrelated artwork when the feed is empty.
+    val heroPool = remember(
+        homeFeed.bestNewSongs,
+        homeFeed.newThisWeek,
+        homeFeed.trendingSongs,
+        liveSongs,
+        recentlyPlayedSongs
+    ) {
+        (homeFeed.bestNewSongs + homeFeed.newThisWeek + homeFeed.trendingSongs + liveSongs + recentlyPlayedSongs)
+            .distinctBy { it.id }
+            .take(5)
+    }
+    val heroItems = remember(heroPool) {
+        heroPool.mapIndexed { idx, song ->
             AppleMusicHeroModel(
-                key = "am_ios27_hero_$idx",
-                heading = heading,
-                title = title,
-                subtitle = song?.artist ?: "Curated for You",
-                description = description,
-                imageUrl = heroArt,
-                coverUrl = song?.artworkUrl.orEmpty(),
-                backgroundColor = backdrops[idx % backdrops.size],
-                onClick = { onHeroClick(title, heading) }
+                key = "am_live_hero_${song.id}",
+                heading = when (idx) {
+                    0 -> "FEATURED FOR YOU"
+                    1 -> "NEW MUSIC"
+                    else -> "TRENDING NOW"
+                },
+                title = song.title,
+                subtitle = song.artist,
+                description = song.album.takeIf { it.isNotBlank() } ?: "Listen now",
+                imageUrl = song.artworkUrl,
+                coverUrl = song.artworkUrl,
+                backgroundColor = null,
+                onClick = { onOnlineSongClick(song, heroPool) }
             )
         }
     }
@@ -103,60 +108,26 @@ fun AppleMusicHomeScreen(
         }
     }
 
-    val updatedPlaylistCards = remember(homeFeed.updatedPlaylists, fallbackPool) {
-        if (homeFeed.updatedPlaylists.isNotEmpty()) {
-            homeFeed.updatedPlaylists.take(10).mapIndexed { idx, pl ->
-                AppleMusicCardModel(
-                    key = "am_ios27_pl_${pl.id}_$idx",
-                    title = pl.title,
-                    subtitle = pl.subtitle.ifBlank { "Updated playlist" },
-                    artworkUrl = pl.artworkUrl.ifBlank { fallbackPool.getOrNull(idx)?.artworkUrl.orEmpty() },
-                    onClick = { onCardClick(pl.title, pl.subtitle.ifBlank { "Updated Playlist" }) }
-                )
-            }
-        } else {
-            listOf(
-                Triple("New Music Daily", "Updated today", listOf(Color(0xFFFA233B), Color(0xFFFF6B81))),
-                Triple("Today's Hits", "Pop & Dance", listOf(Color(0xFF2E7CF6), Color(0xFF56CCF2))),
-                Triple("R&B Now", "Smooth & Soulful", listOf(Color(0xFF8E2DE2), Color(0xFF4A00E0))),
-                Triple("Rap Life", "Hip-Hop & Trap", listOf(Color(0xFFF5A623), Color(0xFFD06A12)))
-            ).mapIndexed { idx, (title, subtitle, colors) ->
-                AppleMusicCardModel(
-                    key = "am_ios27_pl_fb_$idx",
-                    title = title,
-                    subtitle = subtitle,
-                    artworkUrl = ArtworkSmartCache.get("playlist:$title") ?: fallbackPool.getOrNull(idx)?.artworkUrl.orEmpty(),
-                    fallbackColors = colors,
-                    onClick = { onCardClick(title, subtitle) }
-                )
-            }
-        }
-    }
-
-    val chartCards = remember(homeFeed.cityCharts) {
-        listOf(
-            AppleMusicChartCardModel("am_ios27_global", "Top 100", "Global", "Top 100: Global", "Updated daily") { onSectionClick("Top 100: Global") },
-            AppleMusicChartCardModel("am_ios27_india", "Top 100", "India", "Top 100: India", "Updated daily") { onSectionClick("City Charts: India") },
-            AppleMusicChartCardModel("am_ios27_daily", "Daily", "Top 100", "Daily Top 100", "Most played today") { onSectionClick("Daily Top 100") }
-        ) + homeFeed.cityCharts.take(4).map { city ->
-            AppleMusicChartCardModel(
-                key = "am_ios27_city_$city",
-                badge = "City Chart",
-                name = city,
-                title = "Top 25: $city",
-                subtitle = "Updated daily",
-                onClick = { onSectionClick("City Charts: $city") }
+    val updatedPlaylistCards = remember(homeFeed.updatedPlaylists) {
+        homeFeed.updatedPlaylists.take(10).mapIndexed { idx, playlist ->
+            AppleMusicCardModel(
+                key = "am_live_playlist_${playlist.id}_$idx",
+                title = playlist.title,
+                subtitle = playlist.subtitle,
+                artworkUrl = playlist.artworkUrl,
+                onClick = { onCardClick(playlist.title, playlist.subtitle) }
             )
         }
     }
 
+    val dailyTopSongs = remember(homeFeed.dailyTop100, homeFeed.topSongsOfYear) {
+        homeFeed.dailyTop100.ifEmpty { homeFeed.topSongsOfYear }.distinctBy { it.id }.take(20)
+    }
+
     val artistCards = remember(liveArtists) {
-        val source = liveArtists.ifEmpty {
-            listOf("The Weeknd", "Taylor Swift", "Dua Lipa", "Frank Ocean", "SZA").map { it to null }
-        }
-        source.mapIndexed { idx, (name, url) ->
+        liveArtists.distinctBy { it.first.trim().lowercase() }.mapIndexed { idx, (name, url) ->
             AppleMusicCardModel(
-                key = "am_ios27_artist_${idx}_$name",
+                key = "am_live_artist_${idx}_$name",
                 title = name,
                 subtitle = "",
                 artworkUrl = url.orEmpty(),
@@ -240,33 +211,45 @@ fun AppleMusicHomeScreen(
                 }
             }
 
-            item(key = "am-home-playlists") {
-                Column {
-                    AppleMusicSectionHeader(
-                        title = "Updated Playlists",
-                        onSeeAll = { onSectionClick("Updated Playlists") }
-                    )
-                    AppleMusicCardCarousel(updatedPlaylistCards, rows = 1)
+            if (updatedPlaylistCards.isNotEmpty()) {
+                item(key = "am-home-playlists") {
+                    Column {
+                        AppleMusicSectionHeader(
+                            title = "Updated Playlists",
+                            onSeeAll = { onSectionClick("Updated Playlists") }
+                        )
+                        AppleMusicCardCarousel(updatedPlaylistCards, rows = 1)
+                    }
                 }
             }
 
-            item(key = "am-home-charts") {
-                Column {
-                    AppleMusicSectionHeader(
-                        title = "Daily Top 100",
-                        onSeeAll = { onSectionClick("Top 100: Global") }
-                    )
-                    AppleMusicChartCarousel(chartCards)
+            if (dailyTopSongs.isNotEmpty()) {
+                item(key = "am-home-charts") {
+                    Column {
+                        AppleMusicSectionHeader(
+                            title = "Daily Top 100",
+                            onSeeAll = { onSectionClick("Top 100: Global") }
+                        )
+                        AppleMusicSongColumns(
+                            tracks = dailyTopSongs,
+                            rows = 4,
+                            currentId = currentTrackId,
+                            onPlay = { song -> onOnlineSongClick(song, dailyTopSongs) },
+                            onMore = { song -> onMoreClick(song.title, song.artist) }
+                        )
+                    }
                 }
             }
 
-            item(key = "am-home-artists") {
-                Column {
-                    AppleMusicSectionHeader(
-                        title = "Artists You Love",
-                        onSeeAll = { onSectionClick("Artists You Love") }
-                    )
-                    AppleMusicCardCarousel(artistCards, rows = 1)
+            if (artistCards.isNotEmpty()) {
+                item(key = "am-home-artists") {
+                    Column {
+                        AppleMusicSectionHeader(
+                            title = "Artists You Love",
+                            onSeeAll = { onSectionClick("Artists You Love") }
+                        )
+                        AppleMusicCardCarousel(artistCards, rows = 1)
+                    }
                 }
             }
         }
