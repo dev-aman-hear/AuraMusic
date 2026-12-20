@@ -58,6 +58,7 @@ import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -99,7 +100,6 @@ import com.aman.auramusic.data.model.Song
 import com.aman.auramusic.online.model.toLyricLines
 import com.aman.auramusic.online.model.toSong
 import com.aman.auramusic.online.player.OnlinePlaybackManagerHolder
-import com.aman.auramusic.ui.theme.AuraMusicTheme
 import com.aman.auramusic.viewmodel.PlayerViewModel
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.delay
@@ -133,7 +133,7 @@ class LockScreenPlayerActivity : ComponentActivity() {
         window.navigationBarColor = android.graphics.Color.TRANSPARENT
 
         setContent {
-            AuraMusicTheme(themeMode = com.aman.auramusic.data.model.ThemeMode.DARK) {
+            MaterialTheme(colorScheme = darkColorScheme(primary = Color.White)) {
                 LockScreenPlayerContent(
                     playerViewModel = playerViewModel,
                     onUnlock = { unlockAndDismiss() }

@@ -30,6 +30,7 @@ android {
             ?.takeIf { it.isNotEmpty() }
             ?: "https://auramusic-party-server.onrender.com"
         buildConfigField("String", "PARTY_API_BASE_URL", "\"$partyApiBaseUrl\"")
+        buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"322673701353-sqa00vap5dpb5r46ovdth2tq5j9i4417.apps.googleusercontent.com\"")
 
         manifestPlaceholders["appName"] = "Aura Music"
     }
@@ -73,8 +74,19 @@ android {
         }
 
         release {
-            isMinifyEnabled = false
-            signingConfig = if (signingPropsFile.exists() && signingProps["STORE_FILE"] != null) {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            val hasReleaseSigning = signingPropsFile.exists() && signingProps["STORE_FILE"] != null
+            val requireReleaseSigning =
+                providers.gradleProperty("requireReleaseSigning").orNull?.equals("true", ignoreCase = true) == true ||
+                    System.getenv("CI")?.equals("true", ignoreCase = true) == true
+            if (!hasReleaseSigning && requireReleaseSigning) {
+                throw GradleException("Release signing is required but signing.properties is missing or incomplete.")
+            }
+            if (!hasReleaseSigning) {
+                logger.warn("Aura Music release build is falling back to debug signing because signing.properties is missing.")
+            }
+            signingConfig = if (hasReleaseSigning) {
                 signingConfigs.getByName("release")
             } else {
                 signingConfigs.getByName("debug")
@@ -116,7 +128,12 @@ android {
 
 dependencies {
     implementation("androidx.compose.material:material-icons-extended")
-    implementation("org.videolan.android:libvlc-all:3.6.0-eap14")
+    implementation("androidx.graphics:graphics-path:1.0.1")
+    implementation("org.videolan.android:libvlc-all:4.0.0-eap29") {
+        exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib")
+        exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib-jdk7")
+        exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib-jdk8")
+    }
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.activity.compose)
@@ -139,12 +156,20 @@ dependencies {
 
     // Navigation & Storage
     implementation("androidx.navigation:navigation-compose:2.9.0")
-    implementation("androidx.datastore:datastore-preferences:1.1.1")
+    implementation("androidx.datastore:datastore-preferences:1.1.7")
     implementation("androidx.media:media:1.7.0")
+
+    // Credential Manager, Google ID & Firebase Auth
+    implementation("androidx.credentials:credentials:1.3.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.3.0")
+    implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
+    implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
+    implementation("com.google.firebase:firebase-auth")
 
     // Coil & ViewModel
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.1")
+    implementation("com.google.android.gms:play-services-auth:21.3.0")
 
     // Permissions
     implementation("com.google.accompanist:accompanist-permissions:0.37.3")
@@ -154,6 +179,12 @@ dependencies {
     ksp(libs.hilt.compiler)
     implementation(libs.hilt.navigation.compose)
 
+    // Room & WorkManager
+    implementation(libs.room.runtime)
+    implementation(libs.room.ktx)
+    ksp(libs.room.compiler)
+    implementation(libs.androidx.work.runtime.ktx)
+
     // Retrofit & Network
     implementation(libs.retrofit)
     implementation(libs.retrofit.gson)
@@ -161,4 +192,8 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation("org.json:json:20231013")
+}
+
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
 }

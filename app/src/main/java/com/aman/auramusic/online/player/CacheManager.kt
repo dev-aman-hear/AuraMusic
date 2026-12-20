@@ -1,6 +1,8 @@
 package com.aman.auramusic.online.player
 
+import android.app.ActivityManager
 import android.content.Context
+import android.os.StatFs
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
@@ -14,6 +16,7 @@ import androidx.media3.datasource.cache.SimpleCache
 import com.aman.auramusic.online.model.OnlineSong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
@@ -25,16 +28,41 @@ import java.io.File
  */
 @OptIn(UnstableApi::class)
 object CacheManager {
-    private const val DEFAULT_MAX_CACHE_SIZE_BYTES = 512L * 1024L * 1024L // 512 MB
+    private const val MIN_CACHE_SIZE_BYTES = 64L * 1024L * 1024L
+    private const val MAX_CACHE_SIZE_BYTES = 384L * 1024L * 1024L
+    private const val LOW_RAM_CAP_BYTES = 160L * 1024L * 1024L
+    private const val DEFAULT_PRELOAD_USER_AGENT = "AuraMusic/1.1 (Android)"
     private var simpleCache: SimpleCache? = null
+    private val fallbackPreloadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private fun computeAdaptiveMaxCacheBytes(context: Context, cacheDir: File): Long {
+        val usableBytes = runCatching {
+            val target = if (cacheDir.exists()) cacheDir else context.cacheDir
+            StatFs(target.absolutePath).availableBytes
+        }.getOrDefault(MAX_CACHE_SIZE_BYTES * 8L)
+        val rawCap = (usableBytes / 8L).coerceIn(MIN_CACHE_SIZE_BYTES, MAX_CACHE_SIZE_BYTES)
+        val isLowRam = runCatching {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            am?.isLowRamDevice == true
+        }.getOrDefault(false)
+        return if (isLowRam) rawCap.coerceAtMost(LOW_RAM_CAP_BYTES) else rawCap
+    }
 
     @Synchronized
     fun getCache(context: Context): SimpleCache {
         if (simpleCache == null) {
             val cacheDir = File(context.cacheDir, "online_audio_cache")
-            val evictor = LeastRecentlyUsedCacheEvictor(DEFAULT_MAX_CACHE_SIZE_BYTES)
+            val maxBytes = computeAdaptiveMaxCacheBytes(context, cacheDir)
+            val evictor = LeastRecentlyUsedCacheEvictor(maxBytes)
             val databaseProvider = StandaloneDatabaseProvider(context)
-            simpleCache = SimpleCache(cacheDir, evictor, databaseProvider)
+            simpleCache = try {
+                SimpleCache(cacheDir, evictor, databaseProvider)
+            } catch (e: Exception) {
+                Log.w("CacheManager", "Recovering corrupted audio cache", e)
+                runCatching { cacheDir.deleteRecursively() }
+                cacheDir.mkdirs()
+                SimpleCache(cacheDir, evictor, databaseProvider)
+            }
         }
         return simpleCache!!
     }
@@ -100,11 +128,16 @@ object CacheManager {
      * so sequential track advancement starts with zero buffering latency.
      * Returns the active Coroutine Job for lifecycle cancellation when queue shifts.
      */
-    fun preloadUpcomingTrack(context: Context, song: OnlineSong): kotlinx.coroutines.Job? {
+    fun preloadUpcomingTrack(
+        context: Context,
+        song: OnlineSong,
+        scope: CoroutineScope = fallbackPreloadScope,
+        userAgent: String = DEFAULT_PRELOAD_USER_AGENT
+    ): kotlinx.coroutines.Job? {
         val streamUrl = song.streamUrl
         if (streamUrl.isBlank() || !streamUrl.startsWith("http")) return null
 
-        return CoroutineScope(Dispatchers.IO).launch {
+        return scope.launch(Dispatchers.IO) {
             var cacheDataSource: CacheDataSource? = null
             try {
                 val cache = getCache(context)
@@ -113,7 +146,10 @@ object CacheManager {
                     .setUri(uri)
                     .setLength(1024L * 1024L) // 1MB initial pre-buffer
                     .build()
-                val upstream = DefaultHttpDataSource.Factory().createDataSource()
+                val upstream = DefaultHttpDataSource.Factory()
+                    .setUserAgent(userAgent)
+                    .setAllowCrossProtocolRedirects(true)
+                    .createDataSource()
                 cacheDataSource = CacheDataSource(cache, upstream)
                 val buffer = ByteArray(32 * 1024)
                 cacheDataSource.open(dataSpec)

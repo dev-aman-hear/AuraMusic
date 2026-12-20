@@ -31,10 +31,14 @@ import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -43,6 +47,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -63,6 +68,11 @@ import androidx.compose.material.icons.rounded.AllInclusive
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.FormatQuote
@@ -95,8 +105,10 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -122,7 +134,7 @@ enum class PlayerSheetMode {
     QUEUE
 }
 
-private data class ArtworkPaletteColors(
+internal data class ArtworkPaletteColors(
     val topBg: Color,
     val midBg: Color,
     val bottomBg: Color,
@@ -147,34 +159,35 @@ private object ArtworkPaletteCache {
 }
 
 @Composable
-private fun rememberArtworkPalette(
+internal fun rememberArtworkPalette(
     artworkUrl: String?,
     dynamicColorsEnabled: Boolean,
     isDarkTheme: Boolean
 ): ArtworkPaletteColors {
     val context = LocalContext.current
-    val fallback = remember(dynamicColorsEnabled, isDarkTheme) {
+    val tokens = com.aman.auramusic.ui.theme.engine.ThemeProvider.tokens
+    val fallback = remember(dynamicColorsEnabled, isDarkTheme, tokens.preset) {
         when {
             !dynamicColorsEnabled && !isDarkTheme -> ArtworkPaletteColors(
-                topBg = Color(0xFFFFFFFF),
-                midBg = Color(0xFFF3F3F7),
-                bottomBg = Color(0xFFE9E9EE),
-                accent = Color(0xFF1C1C1E),
-                glow = Color.Black.copy(alpha = 0.06f)
+                topBg = tokens.playerGradientTop,
+                midBg = tokens.playerBackground,
+                bottomBg = tokens.playerGradientBottom,
+                accent = tokens.accent,
+                glow = tokens.accent.copy(alpha = 0.08f)
             )
             !dynamicColorsEnabled -> ArtworkPaletteColors(
-                topBg = Color(0xFF000000),
-                midBg = Color(0xFF0B0B0D),
-                bottomBg = Color(0xFF050507),
-                accent = Color(0xFFFFFFFF),
-                glow = Color.White.copy(alpha = 0.08f)
+                topBg = tokens.playerGradientTop,
+                midBg = tokens.playerBackground,
+                bottomBg = tokens.playerGradientBottom,
+                accent = tokens.accent,
+                glow = tokens.accent.copy(alpha = 0.14f)
             )
             else -> ArtworkPaletteColors(
-                topBg = Color(0xFF281A20),
-                midBg = Color(0xFF171115),
-                bottomBg = Color(0xFF0E0B0D),
-                accent = AppleMusicTokens.AccentPink,
-                glow = AppleMusicTokens.AccentPink.copy(alpha = 0.24f)
+                topBg = tokens.playerGradientTop,
+                midBg = tokens.playerBackground,
+                bottomBg = tokens.playerGradientBottom,
+                accent = tokens.accentSecondary,
+                glow = tokens.accentSecondary.copy(alpha = 0.24f)
             )
         }
     }
@@ -201,11 +214,11 @@ private fun rememberArtworkPalette(
                 val result = context.imageLoader.execute(request) as? SuccessResult ?: return@runCatching null
                 val bitmap = (result.drawable as? BitmapDrawable)?.bitmap ?: return@runCatching null
                 val palette = Palette.from(bitmap).maximumColorCount(8).generate()
-                val dom = Color(palette.getDominantColor(0xFF281A20.toInt()))
-                val darkMuted = Color(palette.getDarkMutedColor(0xFF171115.toInt()))
-                val darkVibrant = Color(palette.getDarkVibrantColor(0xFF120E10.toInt()))
-                val vibrant = Color(palette.getVibrantColor(0xFFFA2D48.toInt()))
-                val lightVibrant = Color(palette.getLightVibrantColor(vibrant.hashCode()))
+                val dom = Color(palette.getDominantColor(fallback.topBg.toArgb()))
+                val darkMuted = Color(palette.getDarkMutedColor(fallback.midBg.toArgb()))
+                val darkVibrant = Color(palette.getDarkVibrantColor(fallback.bottomBg.toArgb()))
+                val vibrant = Color(palette.getVibrantColor(fallback.accent.toArgb()))
+                val lightVibrant = Color(palette.getLightVibrantColor(vibrant.toArgb()))
                 fun darken(c: Color, factor: Float): Color =
                     Color(c.red * factor, c.green * factor, c.blue * factor, 1f)
                 ArtworkPaletteColors(
@@ -264,7 +277,6 @@ fun AppleMusicPlayerSheet(
     onQueueItemClick: (Int) -> Unit = {},
     onArtistClick: (String) -> Unit = {},
     onMoreClick: () -> Unit = {},
-    playerStyle: String = "iOS 27",
     dynamicColorsEnabled: Boolean = true,
     modifier: Modifier = Modifier
 ) {
@@ -305,8 +317,12 @@ fun AppleMusicPlayerSheet(
         )
     }
 
-    val isEdgeToEdgeIos27 = playerStyle == "iOS 27" && mode == PlayerSheetMode.PLAYER
-    val isDarkTheme = isSystemInDarkTheme() || dynamicColorsEnabled
+    val activeTokens = com.aman.auramusic.ui.theme.engine.ThemeProvider.tokens
+    val activePreset = activeTokens.preset
+    val isAppleSkin = activePreset == com.aman.auramusic.ui.theme.engine.ThemePreset.APPLE_MUSIC
+    val isAtelierSkin = activePreset == com.aman.auramusic.ui.theme.engine.ThemePreset.AURA_DEFAULT
+    val isEdgeToEdgeIos27 = isAppleSkin && mode == PlayerSheetMode.PLAYER
+    val isDarkTheme = activeTokens.isDark
     val palette = rememberArtworkPalette(track.artworkUrl, dynamicColorsEnabled, isDarkTheme)
     val haptics = LocalHapticFeedback.current
     var showQualitySheet by remember { mutableStateOf(false) }
@@ -342,6 +358,129 @@ fun AppleMusicPlayerSheet(
             }
         }
 
+        if (isAtelierSkin && mode == PlayerSheetMode.PLAYER) {
+            com.aman.auramusic.ui.applemusic.atelier.AtelierTurntableFullscreenPlayer(
+                track = track,
+                ambientTint = palette.topBg,
+                isFavorite = isFavorite,
+                isShuffleEnabled = isShuffleEnabled,
+                isRepeatEnabled = isRepeatEnabled,
+                isRepeatOne = isRepeatOne,
+                onDismiss = onDismiss,
+                onTogglePlayPause = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onTogglePlayPause()
+                },
+                onPrevious = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onPrevious()
+                },
+                onNext = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onNext()
+                },
+                onSeek = onSeek,
+                onToggleFavorite = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onToggleFavorite()
+                },
+                onToggleShuffle = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onToggleShuffle()
+                },
+                onToggleRepeat = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onToggleRepeat()
+                },
+                onOpenLyrics = { onModeChange(PlayerSheetMode.LYRICS) },
+                onOpenOutput = { showOutputSheet = true },
+                onOpenQueue = { onModeChange(PlayerSheetMode.QUEUE) },
+                onArtistClick = onArtistClick,
+                onMoreClick = onMoreClick
+            )
+        } else if (activePreset == com.aman.auramusic.ui.theme.engine.ThemePreset.YOUTUBE_MUSIC && mode == PlayerSheetMode.PLAYER) {
+            YouTubeMusicFullscreenPlayer(
+                track = track,
+                topTint = palette.topBg,
+                bottomTint = palette.bottomBg,
+                isFavorite = isFavorite,
+                isShuffleEnabled = isShuffleEnabled,
+                isRepeatEnabled = isRepeatEnabled,
+                isRepeatOne = isRepeatOne,
+                onDismiss = onDismiss,
+                onTogglePlayPause = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onTogglePlayPause()
+                },
+                onPrevious = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onPrevious()
+                },
+                onNext = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onNext()
+                },
+                onSeek = onSeek,
+                onToggleFavorite = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onToggleFavorite()
+                },
+                onToggleShuffle = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onToggleShuffle()
+                },
+                onToggleRepeat = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onToggleRepeat()
+                },
+                onOpenLyrics = { onModeChange(PlayerSheetMode.LYRICS) },
+                onOpenQueue = { onModeChange(PlayerSheetMode.QUEUE) },
+                onArtistClick = onArtistClick,
+                onMoreClick = onMoreClick
+            )
+        } else if (activePreset == com.aman.auramusic.ui.theme.engine.ThemePreset.SPOTIFY && mode == PlayerSheetMode.PLAYER) {
+            SpotifyFullscreenPlayer(
+                track = track,
+                topTint = palette.topBg,
+                lyricsLines = lyricsLines,
+                activeLyricsIndex = activeLyricsIndex,
+                isFavorite = isFavorite,
+                isShuffleEnabled = isShuffleEnabled,
+                isRepeatEnabled = isRepeatEnabled,
+                isRepeatOne = isRepeatOne,
+                onDismiss = onDismiss,
+                onTogglePlayPause = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onTogglePlayPause()
+                },
+                onPrevious = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onPrevious()
+                },
+                onNext = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onNext()
+                },
+                onSeek = onSeek,
+                onToggleFavorite = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onToggleFavorite()
+                },
+                onToggleShuffle = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onToggleShuffle()
+                },
+                onToggleRepeat = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onToggleRepeat()
+                },
+                onOpenLyrics = { onModeChange(PlayerSheetMode.LYRICS) },
+                onOpenOutput = { showOutputSheet = true },
+                onOpenQueue = { onModeChange(PlayerSheetMode.QUEUE) },
+                onArtistClick = onArtistClick,
+                onMoreClick = onMoreClick
+            )
+        } else {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -388,7 +527,6 @@ fun AppleMusicPlayerSheet(
                             },
                             onArtistClick = onArtistClick,
                             onMoreClick = onMoreClick,
-                            playerStyle = playerStyle,
                             accentColor = palette.accent,
                             glowColor = palette.glow,
                             isDarkTheme = isDarkTheme
@@ -463,7 +601,8 @@ fun AppleMusicPlayerSheet(
                 accentColor = palette.accent,
                 isDarkTheme = isDarkTheme,
                 onQualityClick = { showQualitySheet = !showQualitySheet },
-                showQualityBadge = true
+                showQualityBadge = true,
+                qualityBadgeLabel = track.qualityBadge
             )
 
             Spacer(modifier = Modifier.height(6.dp))
@@ -520,6 +659,7 @@ fun AppleMusicPlayerSheet(
                 )
             }
         }
+        }
 
         if (showQualitySheet) {
             Box(
@@ -559,14 +699,18 @@ fun AppleMusicPlayerSheet(
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "YouTube Music Stream",
+                            text = if (track.qualityBadge.equals("Lossless", ignoreCase = true) || track.qualityBadge.equals("Hi-Res", ignoreCase = true)) {
+                                "Lossless Audio"
+                            } else {
+                                "Audio Quality • ${track.qualityBadge}"
+                            },
                             color = AppleMusicTokens.TextPrimary,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.SemiBold
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "256 kbps Opus / AAC • RiPlay Engine",
+                            text = track.qualityDetail,
                             color = AppleMusicTokens.TextSecondary,
                             fontSize = 13.sp,
                             textAlign = TextAlign.Center
@@ -656,7 +800,6 @@ private fun FullscreenPlayerContent(
     onToggleFavorite: () -> Unit,
     onArtistClick: (String) -> Unit,
     onMoreClick: () -> Unit,
-    playerStyle: String = "iOS 27",
     accentColor: Color = AppleMusicTokens.AccentPink,
     glowColor: Color = AppleMusicTokens.AccentPink.copy(alpha = 0.24f),
     isDarkTheme: Boolean = true
@@ -675,93 +818,186 @@ private fun FullscreenPlayerContent(
         ) {
         Spacer(modifier = Modifier.height(4.dp))
 
-        val isIos27 = playerStyle == "iOS 27"
+        val isLandscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation ==
+            android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        val isIos27 = true
         val primaryText = if (isDarkTheme) AppleMusicTokens.TextPrimary else Color(0xFF111114)
         val secondaryText = if (isDarkTheme) AppleMusicTokens.TextSecondary else Color(0xFF55555C)
 
-        if (isIos27) {
-            Spacer(modifier = Modifier.weight(1f))
-        } else {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                contentAlignment = Alignment.Center
+        if (isLandscape) {
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(20.dp)
             ) {
-                AnimatedContent(
-                    targetState = track.artworkUrl to track.title,
-                    transitionSpec = { fadeIn(tween(320)) togetherWith fadeOut(tween(240)) },
-                    label = "ios26_artwork_morph"
-                ) { (artUrl, _) ->
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
                     EmptyArtworkPlaceholder(
                         modifier = Modifier
-                            .fillMaxWidth()
+                            .fillMaxSize(0.86f)
                             .aspectRatio(1f)
                             .scale(artworkScale),
-                        artworkUrl = artUrl,
-                        cornerRadius = 18.dp,
-                        iconSize = 72.dp
+                        artworkUrl = track.artworkUrl,
+                        cornerRadius = if (isIos27) 22.dp else 14.dp,
+                        iconSize = 56.dp
+                    )
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.Bottom
+                ) {
+                    TrackTitleFavoriteRow(
+                        track = track,
+                        isFavorite = isFavorite,
+                        onToggleFavorite = onToggleFavorite,
+                        onArtistClick = onArtistClick,
+                        onMoreClick = onMoreClick,
+                        primaryText = primaryText,
+                        secondaryText = secondaryText,
+                        accentColor = accentColor
                     )
                 }
             }
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
+        } else if (isIos27) {
+            // PLAYER B – iOS 27: Full-bleed edge-to-edge top artwork dissolves into frosted lower controls
             Column(
-                modifier = Modifier.weight(1f),
-                horizontalAlignment = Alignment.Start
+                modifier = Modifier.fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Bottom
             ) {
-                Text(
-                    text = track.title,
-                    color = primaryText,
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold,
-                    lineHeight = 26.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                Spacer(modifier = Modifier.weight(1f))
+                TrackTitleFavoriteRow(
+                    track = track,
+                    isFavorite = isFavorite,
+                    onToggleFavorite = onToggleFavorite,
+                    onArtistClick = onArtistClick,
+                    onMoreClick = onMoreClick,
+                    primaryText = primaryText,
+                    secondaryText = secondaryText,
+                    accentColor = accentColor
                 )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = track.artist,
-                    color = secondaryText,
-                    fontSize = 15.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.clickable { onArtistClick(track.artist) }
-                )
+                Spacer(modifier = Modifier.height(10.dp))
             }
-
-            Spacer(modifier = Modifier.width(12.dp))
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                GlassIconButton(
-                    icon = if (isFavorite) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-                    contentDescription = "Favorite",
-                    onClick = onToggleFavorite,
-                    size = 36.dp,
-                    iconSize = 19.dp,
-                    tint = if (isFavorite) accentColor else primaryText
+        } else {
+            // PLAYER A – iOS 26: Centered large square artwork with rounded corners over gradient
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    AnimatedContent(
+                        targetState = track.artworkUrl to track.title,
+                        transitionSpec = { fadeIn(tween(320)) togetherWith fadeOut(tween(240)) },
+                        label = "ios26_artwork_morph"
+                    ) { (artUrl, _) ->
+                        EmptyArtworkPlaceholder(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(1f)
+                                .scale(artworkScale)
+                                .shadow(
+                                    elevation = if (track.isPlaying) 22.dp else 8.dp,
+                                    shape = RoundedCornerShape(14.dp),
+                                    ambientColor = Color.Black.copy(alpha = 0.42f),
+                                    spotColor = Color.Black.copy(alpha = 0.50f)
+                                ),
+                            artworkUrl = artUrl,
+                            cornerRadius = 14.dp,
+                            iconSize = 72.dp
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(18.dp))
+                TrackTitleFavoriteRow(
+                    track = track,
+                    isFavorite = isFavorite,
+                    onToggleFavorite = onToggleFavorite,
+                    onArtistClick = onArtistClick,
+                    onMoreClick = onMoreClick,
+                    primaryText = primaryText,
+                    secondaryText = secondaryText,
+                    accentColor = accentColor
                 )
-                GlassIconButton(
-                    icon = Icons.Rounded.MoreHoriz,
-                    contentDescription = "More options",
-                    onClick = onMoreClick,
-                    size = 36.dp,
-                    iconSize = 19.dp,
-                    tint = primaryText
-                )
+                Spacer(modifier = Modifier.height(10.dp))
             }
         }
-
-        Spacer(modifier = Modifier.height(8.dp))
+        }
     }
+}
+
+@Composable
+private fun TrackTitleFavoriteRow(
+    track: AppleMusicTrackUi,
+    isFavorite: Boolean,
+    onToggleFavorite: () -> Unit,
+    onArtistClick: (String) -> Unit,
+    onMoreClick: () -> Unit,
+    primaryText: Color,
+    secondaryText: Color,
+    accentColor: Color
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            horizontalAlignment = Alignment.Start
+        ) {
+            Text(
+                text = track.title,
+                color = primaryText,
+                fontSize = 21.sp,
+                fontWeight = FontWeight.Bold,
+                lineHeight = 25.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(3.dp))
+            Text(
+                text = track.artist,
+                color = secondaryText,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.clickable { onArtistClick(track.artist) }
+            )
+        }
+
+        Spacer(modifier = Modifier.width(12.dp))
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            GlassIconButton(
+                icon = if (isFavorite) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                contentDescription = "Favorite",
+                onClick = onToggleFavorite,
+                size = 34.dp,
+                iconSize = 18.dp,
+                tint = if (isFavorite) accentColor else primaryText
+            )
+            GlassIconButton(
+                icon = Icons.Rounded.MoreHoriz,
+                contentDescription = "More options",
+                onClick = onMoreClick,
+                size = 34.dp,
+                iconSize = 18.dp,
+                tint = primaryText
+            )
+        }
     }
 }
 
@@ -900,7 +1136,8 @@ private fun PlayerControlsBlock(
     accentColor: Color = AppleMusicTokens.AccentPink,
     isDarkTheme: Boolean = true,
     onQualityClick: () -> Unit = {},
-    showQualityBadge: Boolean = false
+    showQualityBadge: Boolean = false,
+    qualityBadgeLabel: String = "Lossless"
 ) {
     val context = LocalContext.current
     val audioManager = remember(context) {
@@ -951,7 +1188,7 @@ private fun PlayerControlsBlock(
                         modifier = Modifier.size(13.dp)
                     )
                     Text(
-                        text = "Lossless",
+                        text = qualityBadgeLabel,
                         color = AppleMusicTokens.TextPrimary,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold
@@ -1410,6 +1647,769 @@ fun QueuePageContent(
                                 )
                             }
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun YouTubeMusicFullscreenPlayer(
+    track: AppleMusicTrackUi,
+    topTint: Color,
+    bottomTint: Color,
+    isFavorite: Boolean,
+    isShuffleEnabled: Boolean,
+    isRepeatEnabled: Boolean,
+    isRepeatOne: Boolean,
+    onDismiss: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onSeek: (Float) -> Unit,
+    onToggleFavorite: () -> Unit,
+    onToggleShuffle: () -> Unit,
+    onToggleRepeat: () -> Unit,
+    onOpenLyrics: () -> Unit,
+    onOpenQueue: () -> Unit,
+    onArtistClick: (String) -> Unit,
+    onMoreClick: () -> Unit
+) {
+    val tokens = com.aman.auramusic.ui.theme.engine.ThemeProvider.tokens
+    var isScrubbing by remember { mutableStateOf(false) }
+    var scrubProgress by remember { mutableFloatStateOf(track.progress) }
+    val sliderValue = if (isScrubbing) scrubProgress else track.progress.coerceIn(0f, 1f)
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                if (tokens.isDark) {
+                    Brush.verticalGradient(0f to topTint, 0.6f to topTint, 1f to bottomTint)
+                } else {
+                    Brush.verticalGradient(0f to tokens.playerGradientTop, 1f to tokens.playerBackground)
+                }
+            )
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        // Top Bar: Down Arrow | Song/Video Pill | More
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp, bottom = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            GlassIconButton(
+                icon = Icons.Rounded.KeyboardArrowDown,
+                contentDescription = "Minimize",
+                onClick = onDismiss,
+                size = 38.dp,
+                iconSize = 26.dp,
+                showGlassBackground = false
+            )
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(tokens.elevatedSurface)
+                    .padding(3.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(tokens.cardBackground)
+                        .padding(horizontal = 14.dp, vertical = 5.dp)
+                ) {
+                    Text("Song", color = tokens.primaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable { onOpenLyrics() }
+                        .padding(horizontal = 14.dp, vertical = 5.dp)
+                ) {
+                    Text("Lyrics", color = tokens.secondaryText, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+            GlassIconButton(
+                icon = Icons.Rounded.MoreHoriz,
+                contentDescription = "More",
+                onClick = onMoreClick,
+                size = 38.dp,
+                iconSize = 22.dp,
+                showGlassBackground = false
+            )
+        }
+
+        Spacer(modifier = Modifier.weight(0.5f))
+
+        // Large Square Artwork (8.dp corners) with smooth playing/paused scale & elevation
+        val ytmArtworkScale by animateFloatAsState(
+            targetValue = if (track.isPlaying) 1.0f else 0.94f,
+            animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
+            label = "ytm_artwork_scale"
+        )
+        EmptyArtworkPlaceholder(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .scale(ytmArtworkScale)
+                .shadow(
+                    elevation = if (track.isPlaying) 18.dp else 8.dp,
+                    shape = RoundedCornerShape(10.dp),
+                    ambientColor = Color.Black.copy(alpha = 0.45f),
+                    spotColor = Color.Black.copy(alpha = 0.55f)
+                ),
+            artworkUrl = track.artworkUrl,
+            cornerRadius = 10.dp,
+            iconSize = 84.dp
+        )
+
+        Spacer(modifier = Modifier.weight(0.6f))
+
+        // Title + Artist + Favorite
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = track.title,
+                    color = tokens.primaryText,
+                    fontSize = 23.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = track.artist,
+                    color = tokens.secondaryText,
+                    fontSize = 15.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.clickable { onArtistClick(track.artist) }
+                )
+            }
+            GlassIconButton(
+                icon = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                contentDescription = "Favorite",
+                onClick = onToggleFavorite,
+                size = 42.dp,
+                iconSize = 24.dp,
+                tint = if (isFavorite) tokens.accent else tokens.primaryText,
+                showGlassBackground = false
+            )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // YTM Horizontally Scrollable Action Pill Strip (Save | Lyrics | Up Next | More)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            listOf(
+                (if (isFavorite) "Saved" else "Save") to onToggleFavorite,
+                "Lyrics" to onOpenLyrics,
+                "Up Next" to onOpenQueue,
+                "More" to onMoreClick
+            ).forEach { (label, action) ->
+                val isSavedPill = label == "Saved"
+                Box(
+                    modifier = Modifier
+                        .height(34.dp)
+                        .clip(CircleShape)
+                        .background(if (isSavedPill) tokens.accent.copy(alpha = 0.20f) else tokens.elevatedSurface)
+                        .border(
+                            width = 0.8.dp,
+                            color = if (isSavedPill) tokens.accent.copy(alpha = 0.55f) else tokens.cardBorder,
+                            shape = CircleShape
+                        )
+                        .clickable(onClick = action)
+                        .padding(horizontal = 14.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = label,
+                        color = if (isSavedPill) tokens.accent else tokens.primaryText,
+                        fontSize = 13.sp,
+                        fontWeight = if (isSavedPill) FontWeight.SemiBold else FontWeight.Medium
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // Scrubber
+        Slider(
+            value = sliderValue,
+            onValueChange = {
+                isScrubbing = true
+                scrubProgress = it
+            },
+            onValueChangeFinished = {
+                isScrubbing = false
+                onSeek(scrubProgress)
+            },
+            colors = SliderDefaults.colors(
+                thumbColor = tokens.playbackPrimaryButton,
+                activeTrackColor = tokens.progressActive,
+                inactiveTrackColor = tokens.progressTrack
+            ),
+            modifier = Modifier.fillMaxWidth()
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(track.currentFormatted, color = tokens.secondaryText, fontSize = 12.sp)
+            Text(track.durationFormatted, color = tokens.secondaryText, fontSize = 12.sp)
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // Transport Controls
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            GlassIconButton(
+                icon = Icons.Rounded.Shuffle,
+                contentDescription = "Shuffle",
+                onClick = onToggleShuffle,
+                size = 42.dp,
+                iconSize = 24.dp,
+                tint = if (isShuffleEnabled) tokens.accent else tokens.secondaryText,
+                showGlassBackground = false
+            )
+            GlassIconButton(
+                icon = Icons.Rounded.SkipPrevious,
+                contentDescription = "Previous",
+                onClick = onPrevious,
+                size = 50.dp,
+                iconSize = 36.dp,
+                tint = tokens.playbackControlTint,
+                showGlassBackground = false
+            )
+            val ytmPlayScale by animateFloatAsState(
+                targetValue = if (track.isPlaying) 1.0f else 0.95f,
+                animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMediumLow),
+                label = "ytm_play_scale"
+            )
+            Box(
+                modifier = Modifier
+                    .size(68.dp)
+                    .scale(ytmPlayScale)
+                    .clip(CircleShape)
+                    .background(tokens.playbackPrimaryButton)
+                    .clickable(onClick = onTogglePlayPause),
+                contentAlignment = Alignment.Center
+            ) {
+                androidx.compose.material3.Icon(
+                    imageVector = if (track.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = if (track.isPlaying) "Pause" else "Play",
+                    tint = tokens.playbackPrimaryContent,
+                    modifier = Modifier.size(34.dp)
+                )
+            }
+            GlassIconButton(
+                icon = Icons.Rounded.SkipNext,
+                contentDescription = "Next",
+                onClick = onNext,
+                size = 50.dp,
+                iconSize = 36.dp,
+                tint = tokens.playbackControlTint,
+                showGlassBackground = false
+            )
+            GlassIconButton(
+                icon = if (isRepeatOne) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                contentDescription = "Repeat",
+                onClick = onToggleRepeat,
+                size = 42.dp,
+                iconSize = 24.dp,
+                tint = if (isRepeatEnabled || isRepeatOne) tokens.accent else tokens.secondaryText,
+                showGlassBackground = false
+            )
+        }
+
+        Spacer(modifier = Modifier.weight(0.4f))
+
+        // Bottom YTM Tabs: UP NEXT | LYRICS
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 14.dp, top = 8.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly
+        ) {
+            Text(
+                text = "UP NEXT",
+                color = tokens.secondaryText,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.8.sp,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable { onOpenQueue() }
+                    .padding(horizontal = 20.dp, vertical = 8.dp)
+            )
+            Text(
+                text = "LYRICS",
+                color = tokens.secondaryText,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.8.sp,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable { onOpenLyrics() }
+                    .padding(horizontal = 20.dp, vertical = 8.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun SpotifyFullscreenPlayer(
+    track: AppleMusicTrackUi,
+    topTint: Color,
+    lyricsLines: List<String>,
+    activeLyricsIndex: Int,
+    isFavorite: Boolean,
+    isShuffleEnabled: Boolean,
+    isRepeatEnabled: Boolean,
+    isRepeatOne: Boolean,
+    onDismiss: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onSeek: (Float) -> Unit,
+    onToggleFavorite: () -> Unit,
+    onToggleShuffle: () -> Unit,
+    onToggleRepeat: () -> Unit,
+    onOpenLyrics: () -> Unit,
+    onOpenOutput: () -> Unit,
+    onOpenQueue: () -> Unit,
+    onArtistClick: (String) -> Unit,
+    onMoreClick: () -> Unit
+) {
+    val tokens = com.aman.auramusic.ui.theme.engine.ThemeProvider.tokens
+    var isScrubbing by remember { mutableStateOf(false) }
+    var scrubProgress by remember { mutableFloatStateOf(track.progress) }
+    val sliderValue = if (isScrubbing) scrubProgress else track.progress.coerceIn(0f, 1f)
+    val activeLyricText = lyricsLines.getOrNull(activeLyricsIndex)?.takeIf { it.isNotBlank() }
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        if (tokens.isDark) topTint.copy(alpha = 0.88f) else tokens.playerGradientTop,
+                        tokens.playerBackground,
+                        tokens.playerBackground
+                    )
+                )
+            )
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        val viewportHeight = maxHeight
+        val artSize = minOf(maxWidth - 48.dp, maxHeight * 0.44f, 360.dp)
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = viewportHeight)
+                    .padding(horizontal = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                // Top Header: Down Chevron | PLAYING FROM | More
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp, bottom = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    GlassIconButton(
+                        icon = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = "Minimize",
+                        onClick = onDismiss,
+                        size = 38.dp,
+                        iconSize = 26.dp,
+                        showGlassBackground = false
+                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = "PLAYING FROM",
+                            color = tokens.secondaryText,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp
+                        )
+                        Text(
+                            text = track.album.ifBlank { "Aura Music" },
+                            color = tokens.primaryText,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    GlassIconButton(
+                        icon = Icons.Rounded.MoreHoriz,
+                        contentDescription = "More",
+                        onClick = onMoreClick,
+                        size = 38.dp,
+                        iconSize = 22.dp,
+                        showGlassBackground = false
+                    )
+                }
+
+                // Artwork sized per Levyra SpotifyPlayerScene with smooth playing scale & depth
+                val spotifyArtworkScale by animateFloatAsState(
+                    targetValue = if (track.isPlaying) 1.0f else 0.94f,
+                    animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
+                    label = "spotify_artwork_scale"
+                )
+                EmptyArtworkPlaceholder(
+                    modifier = Modifier
+                        .size(artSize)
+                        .scale(spotifyArtworkScale)
+                        .shadow(
+                            elevation = if (track.isPlaying) 20.dp else 8.dp,
+                            shape = RoundedCornerShape(10.dp),
+                            ambientColor = Color.Black.copy(alpha = 0.45f),
+                            spotColor = Color.Black.copy(alpha = 0.55f)
+                        ),
+                    artworkUrl = track.artworkUrl,
+                    cornerRadius = 10.dp,
+                    iconSize = 84.dp
+                )
+
+                if (activeLyricText != null) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(tokens.elevatedSurface.copy(alpha = 0.72f))
+                            .border(0.8.dp, tokens.cardBorder, RoundedCornerShape(14.dp))
+                            .clickable { onOpenLyrics() }
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                    ) {
+                        Text(
+                            text = activeLyricText,
+                            color = tokens.primaryText,
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    // Title + Artist & Favorite
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = track.title,
+                                color = tokens.primaryText,
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = track.artist,
+                                color = tokens.secondaryText,
+                                fontSize = 15.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.clickable { onArtistClick(track.artist) }
+                            )
+                        }
+                        GlassIconButton(
+                            icon = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                            contentDescription = "Favorite",
+                            onClick = onToggleFavorite,
+                            size = 42.dp,
+                            iconSize = 24.dp,
+                            tint = if (isFavorite) tokens.accent else tokens.primaryText,
+                            showGlassBackground = false
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Slider(
+                        value = sliderValue,
+                        onValueChange = {
+                            isScrubbing = true
+                            scrubProgress = it
+                        },
+                        onValueChangeFinished = {
+                            isScrubbing = false
+                            onSeek(scrubProgress)
+                        },
+                        colors = SliderDefaults.colors(
+                            thumbColor = tokens.primaryText,
+                            activeTrackColor = tokens.primaryText,
+                            inactiveTrackColor = tokens.progressTrack
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(track.currentFormatted, color = tokens.secondaryText, fontSize = 12.sp)
+                        Text(track.durationFormatted, color = tokens.secondaryText, fontSize = 12.sp)
+                    }
+                }
+
+                // Transport Controls
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(contentAlignment = Alignment.BottomCenter) {
+                        GlassIconButton(
+                            icon = Icons.Rounded.Shuffle,
+                            contentDescription = "Shuffle",
+                            onClick = onToggleShuffle,
+                            size = 42.dp,
+                            iconSize = 24.dp,
+                            tint = if (isShuffleEnabled) tokens.accent else tokens.secondaryText,
+                            showGlassBackground = false
+                        )
+                        if (isShuffleEnabled) {
+                            Box(
+                                modifier = Modifier
+                                    .padding(bottom = 2.dp)
+                                    .size(4.dp)
+                                    .clip(CircleShape)
+                                    .background(tokens.accent)
+                            )
+                        }
+                    }
+                    GlassIconButton(
+                        icon = Icons.Rounded.SkipPrevious,
+                        contentDescription = "Previous",
+                        onClick = onPrevious,
+                        size = 50.dp,
+                        iconSize = 36.dp,
+                        tint = tokens.playbackControlTint,
+                        showGlassBackground = false
+                    )
+                    val spotifyPlayScale by animateFloatAsState(
+                        targetValue = if (track.isPlaying) 1.0f else 0.95f,
+                        animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMediumLow),
+                        label = "spotify_play_scale"
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(68.dp)
+                            .scale(spotifyPlayScale)
+                            .clip(CircleShape)
+                            .background(tokens.playbackPrimaryButton)
+                            .clickable(onClick = onTogglePlayPause),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        androidx.compose.material3.Icon(
+                            imageVector = if (track.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = if (track.isPlaying) "Pause" else "Play",
+                            tint = tokens.playbackPrimaryContent,
+                            modifier = Modifier.size(34.dp)
+                        )
+                    }
+                    GlassIconButton(
+                        icon = Icons.Rounded.SkipNext,
+                        contentDescription = "Next",
+                        onClick = onNext,
+                        size = 50.dp,
+                        iconSize = 36.dp,
+                        tint = tokens.playbackControlTint,
+                        showGlassBackground = false
+                    )
+                    Box(contentAlignment = Alignment.BottomCenter) {
+                        GlassIconButton(
+                            icon = if (isRepeatOne) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                            contentDescription = "Repeat",
+                            onClick = onToggleRepeat,
+                            size = 42.dp,
+                            iconSize = 24.dp,
+                            tint = if (isRepeatEnabled || isRepeatOne) tokens.accent else tokens.secondaryText,
+                            showGlassBackground = false
+                        )
+                        if (isRepeatEnabled || isRepeatOne) {
+                            Box(
+                                modifier = Modifier
+                                    .padding(bottom = 2.dp)
+                                    .size(4.dp)
+                                    .clip(CircleShape)
+                                    .background(tokens.accent)
+                            )
+                        }
+                    }
+                }
+
+                // Bottom Utility Row: Output | Lyrics | Queue
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 12.dp, top = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    GlassIconButton(
+                        icon = Icons.Rounded.SpeakerGroup,
+                        contentDescription = "Audio Output",
+                        onClick = onOpenOutput,
+                        size = 40.dp,
+                        iconSize = 21.dp,
+                        tint = tokens.secondaryText,
+                        showGlassBackground = false
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        GlassIconButton(
+                            icon = Icons.Rounded.FormatQuote,
+                            contentDescription = "Lyrics",
+                            onClick = onOpenLyrics,
+                            size = 40.dp,
+                            iconSize = 22.dp,
+                            tint = tokens.secondaryText,
+                            showGlassBackground = false
+                        )
+                        GlassIconButton(
+                            icon = Icons.AutoMirrored.Rounded.QueueMusic,
+                            contentDescription = "Queue",
+                            onClick = onOpenQueue,
+                            size = 40.dp,
+                            iconSize = 22.dp,
+                            tint = tokens.secondaryText,
+                            showGlassBackground = false
+                        )
+                    }
+                }
+            }
+
+            // Below-the-fold Spotify Lyrics Preview Card & About the Artist Card
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                if (lyricsLines.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(tokens.accent.copy(alpha = 0.22f))
+                            .clickable { onOpenLyrics() }
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Lyrics",
+                                color = tokens.primaryText,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Show more",
+                                color = tokens.primaryText.copy(alpha = 0.8f),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        val previewStart = activeLyricsIndex.coerceAtLeast(0)
+                        lyricsLines.drop(previewStart).take(4).forEach { line ->
+                            if (line.isNotBlank()) {
+                                Text(
+                                    text = line,
+                                    color = tokens.primaryText,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    lineHeight = 22.sp
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (track.artist.isNotBlank()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(tokens.cardBackground)
+                            .clickable { onArtistClick(track.artist) }
+                            .padding(16.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "About the artist",
+                                color = tokens.secondaryText,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = track.artist,
+                                color = tokens.primaryText,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .border(1.dp, tokens.divider, CircleShape)
+                                .padding(horizontal = 14.dp, vertical = 7.dp)
+                        ) {
+                            Text(
+                                text = "Explore",
+                                color = tokens.primaryText,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
                 }
             }
         }

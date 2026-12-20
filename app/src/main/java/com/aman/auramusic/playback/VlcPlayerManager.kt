@@ -31,8 +31,10 @@ class VlcPlayerManager(context: Context) {
         listeners.remove(listener)
     }
 
+    private val appContext = context.applicationContext
     private val libVLC = LibVLC(context)
     private val mediaPlayer = MediaPlayer(libVLC)
+    private var activePfd: android.os.ParcelFileDescriptor? = null
     private val mediaSession = MediaSession(context, "AuraMusicSession")
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private var audioFocusRequest: AudioFocusRequest? = null
@@ -266,10 +268,23 @@ class VlcPlayerManager(context: Context) {
     }
 
     private fun createMedia(path: String): Media {
-        return if (path.startsWith("content://")) {
-            Media(libVLC, path.toUri())
-        } else {
-            Media(libVLC, path)
+        runCatching { activePfd?.close() }
+        activePfd = null
+        return when {
+            path.startsWith("content://") -> {
+                val pfd = appContext.contentResolver.openFileDescriptor(path.toUri(), "r")
+                if (pfd != null) {
+                    activePfd = pfd
+                    Media(libVLC, pfd.fileDescriptor)
+                } else {
+                    Media(libVLC, path.toUri())
+                }
+            }
+            path.startsWith("file://") -> {
+                val localPath = path.toUri().path ?: path.removePrefix("file://")
+                Media(libVLC, localPath)
+            }
+            else -> Media(libVLC, path)
         }
     }
 
@@ -353,6 +368,8 @@ class VlcPlayerManager(context: Context) {
     fun release() {
         Log.d("AuraPlaybackDebug", "VlcPlayerManager.release() called")
         isTransitioning = false
+        runCatching { activePfd?.close() }
+        activePfd = null
         mediaSession.release()
         mediaPlayer.release()
         libVLC.release()

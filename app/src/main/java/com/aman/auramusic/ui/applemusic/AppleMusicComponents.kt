@@ -132,13 +132,6 @@ object AppleMusicLibraryStore {
         }.getOrDefault(emptyList())
     }
 
-    fun savePlayerStyle(context: Context, style: String) {
-        prefs(context).edit().putString("player_style", style).apply()
-    }
-
-    fun loadPlayerStyle(context: Context): String =
-        prefs(context).getString("player_style", "iOS 27") ?: "iOS 27"
-
     fun saveDynamicColors(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean("dynamic_colors", enabled).apply()
     }
@@ -153,12 +146,47 @@ object AppleMusicLibraryStore {
     fun loadLyricBlur(context: Context): Boolean =
         prefs(context).getBoolean("lyric_blur", true)
 
+    fun saveAppSkin(context: Context, skin: AuraAppSkin) {
+        prefs(context).edit().putString("app_skin", skin.key).apply()
+    }
+
+    fun loadAppSkin(context: Context): AuraAppSkin =
+        AuraAppSkin.fromKey(prefs(context).getString("app_skin", AuraAppSkin.AURA.key))
+
     fun saveLyricSize(context: Context, size: String) {
         prefs(context).edit().putString("lyric_size", size).apply()
     }
 
     fun loadLyricSize(context: Context): String =
         prefs(context).getString("lyric_size", "Medium") ?: "Medium"
+
+    fun saveAudioQualityBitrate(context: Context, bitrate: String) {
+        prefs(context).edit().putString("audio_quality_bitrate", bitrate.replace(" kbps", "").trim()).apply()
+    }
+
+    fun loadAudioQualityBitrate(context: Context): String =
+        prefs(context).getString("audio_quality_bitrate", "320") ?: "320"
+
+    fun saveYouTubeCookie(context: Context, cookie: String) {
+        prefs(context).edit().putString("yt_cookie", cookie).apply()
+    }
+
+    fun loadYouTubeCookie(context: Context): String =
+        prefs(context).getString("yt_cookie", "") ?: ""
+
+    fun saveImportedBrowseId(context: Context, title: String, browseId: String) {
+        val raw = prefs(context).getString("imported_ids", null)
+        val obj = runCatching { if (raw != null) JSONObject(raw) else JSONObject() }.getOrDefault(JSONObject())
+        obj.put(title.trim().lowercase(), browseId)
+        prefs(context).edit().putString("imported_ids", obj.toString()).apply()
+    }
+
+    fun getImportedBrowseId(context: Context, title: String): String? {
+        val raw = prefs(context).getString("imported_ids", null) ?: return null
+        return runCatching {
+            JSONObject(raw).optString(title.trim().lowercase()).takeIf { it.isNotBlank() }
+        }.getOrNull()
+    }
 
     fun saveArtworkCache(context: Context, entries: Map<String, String>) {
         val obj = JSONObject()
@@ -546,6 +574,7 @@ fun AppleMusicTrackOptionsSheet(
     isInSongs: Boolean = false,
     isLiked: Boolean = false,
     isDownloaded: Boolean = false,
+    downloadLabel: String = if (isDownloaded) "Remove Download" else "Download",
     showQueueActions: Boolean = true,
     showAddToSongs: Boolean = true,
     showGoToArtist: Boolean = true,
@@ -647,7 +676,7 @@ fun AppleMusicTrackOptionsSheet(
                     }
                     if (showAddToSongs) add((if (isInSongs) "Remove from Songs" else "Add to Songs") to onToggleInSongs)
                     add((if (isLiked) "Remove from Liked Songs" else "Add to Liked Songs") to onToggleLiked)
-                    add((if (isDownloaded) "Remove Download" else "Download") to onToggleDownload)
+                    add(downloadLabel to onToggleDownload)
                     if (showGoToArtist) add("Go to Artist" to onGoToArtist)
                 }
                 options.forEach { (label, action) ->

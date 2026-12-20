@@ -37,7 +37,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -143,216 +145,39 @@ fun AppleMusicHomePage(
         else listOf("Justin Bieber", "Taylor Swift", "The Weeknd", "Dua Lipa", "Frank Ocean", "SZA").map { it to null }
     }
 
-    Box(
-        modifier = modifier.fillMaxSize()
-    ) {
-        // Subtle iOS 27 ambient top glow
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(240.dp)
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color(0x33FA2D48),
-                            Color(0x142E7CF6),
-                            Color.Transparent
-                        )
-                    )
-                )
-        )
+    val homeState = HomeScreenState(
+        playlistsMadeForYou = playlistsMadeForYou.map { item ->
+            val cleanTitle = item.title.replace("\n", " ")
+            val art = ArtworkSmartCache.get("playlist:$cleanTitle") ?: ArtworkSmartCache.get(cleanTitle)
+            HomeShelfCard(item.title, item.artists, item.colors, art)
+        },
+        stationsForYou = stationsForYou.map { item ->
+            val art = ArtworkSmartCache.get("playlist:${item.title}") ?: ArtworkSmartCache.get(item.title)
+            HomeShelfCard(item.title, item.subtitle, item.colors, art)
+        },
+        recentlyPlayedDemos = recentlyPlayed.map { HomeShelfCard(it.title, it.subtitle, it.colors) },
+        playlistsWeLove = albumsWeLove.map { item ->
+            val art = ArtworkSmartCache.get("playlist:${item.title}") ?: ArtworkSmartCache.get(item.title)
+            HomeShelfCard(item.title, item.subtitle, item.colors, art)
+        },
+        liveSongs = liveSongs,
+        recentlyPlayedSongs = recentlyPlayedSongs,
+        artistsYouLove = artistsYouLove,
+        onHeroClick = onHeroClick,
+        onCardClick = onCardClick,
+        onOnlineSongClick = onOnlineSongClick,
+        onArtistClick = onArtistClick,
+        onSectionClick = onSectionClick,
+        onProfileClick = onProfileClick
+    )
 
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding(),
-            contentPadding = PaddingValues(
-                top = 12.dp,
-                bottom = contentPadding.calculateBottomPadding()
-            ),
-            verticalArrangement = Arrangement.spacedBy(24.dp)
-        ) {
-        // Large iOS Home Header
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Home",
-                    color = AppleMusicTokens.TextPrimary,
-                    fontSize = 34.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.5).sp
-                )
-                GlassIconButton(
-                    icon = Icons.Rounded.Person,
-                    contentDescription = "Profile",
-                    onClick = onProfileClick,
-                    size = 38.dp,
-                    iconSize = 20.dp
-                )
-            }
-        }
-
-        // Playlists Made for You (Tall vertical Apple Music cards like reference image)
-        item {
-            Column {
-                AppleMusicSectionHeader(
-                    title = "Playlists Made for You",
-                    onClick = { onSectionClick("Playlists Made for You") },
-                    modifier = Modifier.padding(horizontal = 20.dp)
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    items(playlistsMadeForYou) { item ->
-                        MadeForYouTallCard(
-                            title = item.title,
-                            artists = item.artists,
-                            colors = item.colors,
-                            onClick = { onHeroClick(item.title.replace("\n", " "), "Made for You") }
-                        )
-                    }
-                }
-            }
-        }
-
-        // Stations for You
-        item {
-            Column {
-                AppleMusicSectionHeader(
-                    title = "Stations for You",
-                    onClick = { onSectionClick("Stations for You") },
-                    modifier = Modifier.padding(horizontal = 20.dp)
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    items(stationsForYou) { item ->
-                        BigSquareArtworkCard(
-                            title = item.title,
-                            subtitle = item.subtitle,
-                            gradientColors = item.colors,
-                            onClick = { onCardClick(item.title, item.subtitle) }
-                        )
-                    }
-                }
-            }
-        }
-
-        // Recently Played
-        item {
-            Column {
-                AppleMusicSectionHeader(
-                    title = "Recently Played",
-                    onClick = { onSectionClick("Recently Played") },
-                    modifier = Modifier.padding(horizontal = 20.dp)
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    val recentDisplay = if (recentlyPlayedSongs.isNotEmpty()) recentlyPlayedSongs else liveSongs
-                    if (recentDisplay.isNotEmpty()) {
-                        items(recentDisplay.take(8)) { song ->
-                            BigSquareArtworkCard(
-                                title = song.title,
-                                subtitle = song.artist,
-                                artworkUrl = song.artworkUrl,
-                                onClick = { onOnlineSongClick(song, recentDisplay) }
-                            )
-                        }
-                    } else {
-                        items(recentlyPlayed) { item ->
-                            BigSquareArtworkCard(
-                                title = item.title,
-                                subtitle = item.subtitle,
-                                gradientColors = item.colors,
-                                onClick = { onCardClick(item.title, item.subtitle) }
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Artists You Love
-        item {
-            Column {
-                AppleMusicSectionHeader(
-                    title = "Artists You Love",
-                    onClick = { onSectionClick("Artists You Love") },
-                    modifier = Modifier.padding(horizontal = 20.dp)
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    items(artistsYouLove) { (artistName, artworkUrl) ->
-                        Column(
-                            modifier = Modifier
-                                .width(114.dp)
-                                .clickable { onArtistClick(artistName) },
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            EmptyArtworkPlaceholder(
-                                modifier = Modifier.size(114.dp),
-                                artworkUrl = artworkUrl,
-                                cornerRadius = 57.dp,
-                                iconSize = 40.dp
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                text = artistName,
-                                color = AppleMusicTokens.TextPrimary,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Playlists We Love
-        item {
-            Column {
-                AppleMusicSectionHeader(
-                    title = "Playlists We Love",
-                    onClick = { onSectionClick("Playlists We Love") },
-                    modifier = Modifier.padding(horizontal = 20.dp)
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    items(albumsWeLove) { item ->
-                        BigSquareArtworkCard(
-                            title = item.title,
-                            subtitle = item.subtitle,
-                            gradientColors = item.colors,
-                            onClick = { onCardClick(item.title, item.subtitle) }
-                        )
-                    }
-                }
-            }
-        }
-    }
-    }
+    HomeLayoutForPreset(
+        preset = com.aman.auramusic.ui.theme.engine.ThemeProvider.tokens.preset,
+        state = homeState,
+        contentPadding = contentPadding,
+        listState = listState,
+        modifier = modifier
+    )
 }
 
 @Composable
@@ -391,7 +216,8 @@ fun MadeForYouTallCard(
     artists: String,
     colors: List<Color>,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    artworkUrl: String? = null
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
@@ -401,47 +227,72 @@ fun MadeForYouTallCard(
         label = "made_for_you_scale"
     )
 
+    val isAtelier = com.aman.auramusic.ui.theme.engine.ThemeProvider.tokens.preset ==
+        com.aman.auramusic.ui.theme.engine.ThemePreset.AURA_DEFAULT
+    val cardCorner = if (isAtelier) 6.dp else 16.dp
     Box(
         modifier = modifier
             .width(168.dp)
             .height(226.dp)
             .scale(scale)
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(cardCorner))
             .background(Brush.linearGradient(colors))
-            .border(0.8.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(16.dp))
+            .border(0.8.dp, Color.White.copy(alpha = if (isAtelier) 0.16f else 0.22f), RoundedCornerShape(cardCorner))
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = onClick
             )
-            .padding(16.dp)
     ) {
-        Text(
-            text = "Aura Music",
-            color = Color.White.copy(alpha = 0.85f),
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.align(Alignment.TopEnd)
-        )
+        if (!artworkUrl.isNullOrBlank()) {
+            coil.compose.AsyncImage(
+                model = artworkUrl,
+                contentDescription = title,
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Black.copy(alpha = 0.25f),
+                                Color.Black.copy(alpha = 0.45f),
+                                Color.Black.copy(alpha = 0.85f)
+                            )
+                        )
+                    )
+            )
+        }
+        Box(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+            Text(
+                text = "Aura Music",
+                color = Color.White.copy(alpha = 0.85f),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.align(Alignment.TopEnd)
+            )
 
-        Text(
-            text = title,
-            color = Color.White,
-            fontSize = 28.sp,
-            lineHeight = 30.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.align(Alignment.CenterStart)
-        )
+            Text(
+                text = title,
+                color = Color.White,
+                fontSize = 28.sp,
+                lineHeight = 30.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.align(Alignment.CenterStart)
+            )
 
-        Text(
-            text = artists,
-            color = Color.White.copy(alpha = 0.85f),
-            fontSize = 11.5.sp,
-            lineHeight = 14.sp,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.align(Alignment.BottomStart)
-        )
+            Text(
+                text = artists,
+                color = Color.White.copy(alpha = 0.85f),
+                fontSize = 11.5.sp,
+                lineHeight = 14.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.align(Alignment.BottomStart)
+            )
+        }
     }
 }
 
@@ -573,20 +424,26 @@ fun BigSquareArtworkCard(
                 onClick = onClick
             )
     ) {
+        val activePreset = com.aman.auramusic.ui.theme.engine.ThemeProvider.tokens.preset
+        val cardCorner = when {
+            activePreset == com.aman.auramusic.ui.theme.engine.ThemePreset.AURA_DEFAULT -> 4.dp
+            AppleMusicTokens.usesDockedChrome -> 8.dp
+            else -> 12.dp
+        }
         if (!artworkUrl.isNullOrBlank()) {
             EmptyArtworkPlaceholder(
                 modifier = Modifier.size(168.dp),
                 artworkUrl = artworkUrl,
-                cornerRadius = 12.dp,
+                cornerRadius = cardCorner,
                 iconSize = 50.dp
             )
         } else if (gradientColors != null) {
             Box(
                 modifier = Modifier
                     .size(168.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(cardCorner))
                     .background(Brush.linearGradient(gradientColors))
-                    .border(0.8.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(12.dp))
+                    .border(0.8.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(cardCorner))
             ) {
                 Text(
                     text = "Aura Music",
@@ -601,7 +458,7 @@ fun BigSquareArtworkCard(
         } else {
             EmptyArtworkPlaceholder(
                 modifier = Modifier.size(168.dp),
-                cornerRadius = 12.dp,
+                cornerRadius = cardCorner,
                 iconSize = 50.dp
             )
         }

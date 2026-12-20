@@ -10,6 +10,8 @@ import com.aman.auramusic.online.filter.TrendingSongFilter
 import android.util.LruCache
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
 
 /**
  * Unified repository orchestrating online music search and dual-tier stream resolution.
@@ -18,23 +20,59 @@ import kotlinx.coroutines.coroutineScope
  * - Smart multi-level caching for search queries, playlists, song feeds, and stream URLs.
  */
 class OnlineMusicRepository(
-    private val jioSaavnService: JioSaavnService = JioSaavnService(),
-    private val pipedService: PipedService = PipedService(),
-    private val dualTierExtractor: DualTierStreamExtractor = DualTierStreamExtractor(pipedFallback = pipedService),
+    private val sharedClient: OkHttpClient = defaultHttpClient,
+    private val jioSaavnService: JioSaavnService = JioSaavnService(sharedClient),
+    private val pipedService: PipedService = PipedService(sharedClient),
+    private val dualTierExtractor: DualTierStreamExtractor = DualTierStreamExtractor(
+        client = sharedClient,
+        pipedFallback = pipedService
+    ),
     val trendingFilter: TrendingSongFilter = TrendingSongFilter()
 ) {
+    val httpClient: OkHttpClient
+        get() = sharedClient
+
+    private data class ExpiringEntry<T>(
+        val value: T,
+        val expiresAtMs: Long
+    ) {
+        fun isValid(nowMs: Long): Boolean = nowMs < expiresAtMs
+    }
+
     companion object {
-        private val searchCache = LruCache<String, List<OnlineSong>>(100)
-        private val playlistSongsCache = LruCache<String, List<OnlineSong>>(50)
-        private val streamCache = LruCache<String, OnlineSong>(100)
+        private val defaultHttpClient: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(10, TimeUnit.SECONDS)
+                .build()
+        }
+        private val searchCache = LruCache<String, ExpiringEntry<List<OnlineSong>>>(100)
+        private val playlistSongsCache = LruCache<String, ExpiringEntry<List<OnlineSong>>>(50)
+        private val streamCache = LruCache<String, ExpiringEntry<OnlineSong>>(100)
         private val playlistsCache = java.util.concurrent.ConcurrentHashMap<AudioSource, Pair<Long, List<com.aman.auramusic.online.model.OnlinePlaylist>>>()
         @Volatile
         private var songFeedCache: Pair<Long, List<OnlineSong>>? = null
         private const val CACHE_TTL_MS = 15 * 60 * 1000L // 15 minutes
+        private const val STREAM_CACHE_DEFAULT_TTL_MS = 4 * 60 * 60 * 1000L // 4 hours
+        private const val STREAM_EXPIRY_MARGIN_MS = 5 * 60 * 1000L // 5 minutes safety margin
+
+        private fun currentYear(): Int = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+
+        private val EXPIRE_PARAM_REGEX = Regex("[?&]expire=(\\d+)")
+
+        internal fun computeStreamExpiryMs(url: String, nowMs: Long): Long {
+            val expireSec = EXPIRE_PARAM_REGEX.find(url)?.groupValues?.getOrNull(1)?.toLongOrNull()
+            if (expireSec != null && expireSec > 0L) {
+                val safeMs = expireSec * 1000L - STREAM_EXPIRY_MARGIN_MS
+                if (safeMs > nowMs) return safeMs
+            }
+            return nowMs + STREAM_CACHE_DEFAULT_TTL_MS
+        }
     }
     suspend fun search(query: String, source: AudioSource): List<OnlineSong> = coroutineScope {
+        val now = System.currentTimeMillis()
         val cacheKey = "${source.name}_${query.trim().lowercase()}"
-        searchCache.get(cacheKey)?.let { return@coroutineScope it }
+        searchCache.get(cacheKey)?.takeIf { it.isValid(now) }?.let { return@coroutineScope it.value }
 
         val results = when (source) {
             AudioSource.JIOSAAVN -> {
@@ -46,6 +84,7 @@ class OnlineMusicRepository(
             AudioSource.SPOTIFY -> {
                 jioSaavnService.searchSongs(query)
             }
+            AudioSource.LOCAL -> emptyList()
             AudioSource.ALL -> {
                 val jioDeferred = async { jioSaavnService.searchSongs(query) }
                 val ytDeferred = async { pipedService.searchSongs(query) }
@@ -64,26 +103,29 @@ class OnlineMusicRepository(
             }
         }
         if (results.isNotEmpty()) {
-            searchCache.put(cacheKey, results)
+            searchCache.put(cacheKey, ExpiringEntry(results, now + CACHE_TTL_MS))
         }
         results
     }
 
     suspend fun getTrending(source: AudioSource): List<OnlineSong> {
+        val now = System.currentTimeMillis()
         val cacheKey = "trending_${source.name}"
-        searchCache.get(cacheKey)?.let { return it }
+        searchCache.get(cacheKey)?.takeIf { it.isValid(now) }?.let { return it.value }
 
         val rawList = mutableListOf<OnlineSong>()
 
         val filteredResult = when (source) {
             AudioSource.YOUTUBE -> {
-                val primary = pipedService.searchSongs("Top Global Hits 2026")
-                rawList.addAll(primary)
+                val charts = pipedService.browseMusicCharts()
+                if (charts.isNotEmpty()) {
+                    rawList.addAll(charts)
+                }
                 var filtered = trendingFilter.filterSongs(rawList)
 
-                // If filtering removes too many items, try secondary queries with bounded retry
+                val year = currentYear()
                 if (filtered.size < trendingFilter.config.minResultsAfterFilter) {
-                    val fallbacks = listOf("Trending Songs 2026", "Billboard Hot 100 2026")
+                    val fallbacks = listOf("Top Global Hits $year", "Trending Songs $year", "Billboard Hot 100 $year")
                     for (fallback in fallbacks) {
                         val secondary = pipedService.searchSongs(fallback)
                         rawList.addAll(secondary)
@@ -121,25 +163,29 @@ class OnlineMusicRepository(
         }
 
         if (filteredResult.isNotEmpty()) {
-            searchCache.put(cacheKey, filteredResult)
+            searchCache.put(cacheKey, ExpiringEntry(filteredResult, now + CACHE_TTL_MS))
         }
         return filteredResult
     }
 
     suspend fun getQuickHits(source: AudioSource = AudioSource.ALL): List<OnlineSong> {
+        val now = System.currentTimeMillis()
         val cacheKey = "quick_hits_${source.name}"
-        searchCache.get(cacheKey)?.let { return it }
+        searchCache.get(cacheKey)?.takeIf { it.isValid(now) }?.let { return it.value }
 
         val rawList = mutableListOf<OnlineSong>()
 
         val filteredResult = when (source) {
             AudioSource.YOUTUBE -> {
-                val primary = pipedService.searchSongs("Viral Hits Radio 2026")
-                rawList.addAll(primary)
+                val explore = pipedService.browseMusicExplore()
+                if (explore.isNotEmpty()) {
+                    rawList.addAll(explore)
+                }
                 var filtered = trendingFilter.filterSongs(rawList)
 
+                val year = currentYear()
                 if (filtered.size < trendingFilter.config.minResultsAfterFilter) {
-                    val fallbacks = listOf("Hot Hits Global 2026", "Top Pop Hits 2026")
+                    val fallbacks = listOf("Viral Hits Radio $year", "Hot Hits Global $year", "Top Pop Hits $year")
                     for (fallback in fallbacks) {
                         val secondary = pipedService.searchSongs(fallback)
                         rawList.addAll(secondary)
@@ -151,7 +197,7 @@ class OnlineMusicRepository(
             }
 
             AudioSource.JIOSAAVN -> {
-                val primary = jioSaavnService.searchSongs("Top New Songs 2026", limit = 25)
+                val primary = jioSaavnService.searchSongs("Top New Songs ${currentYear()}", limit = 25)
                 rawList.addAll(primary)
                 var filtered = trendingFilter.filterSongs(rawList)
                 if (filtered.size < trendingFilter.config.minResultsAfterFilter) {
@@ -176,7 +222,7 @@ class OnlineMusicRepository(
         }
 
         if (filteredResult.isNotEmpty()) {
-            searchCache.put(cacheKey, filteredResult)
+            searchCache.put(cacheKey, ExpiringEntry(filteredResult, now + CACHE_TTL_MS))
         }
         return filteredResult
     }
@@ -244,6 +290,7 @@ class OnlineMusicRepository(
             AudioSource.YOUTUBE -> extraPlaylists.filter { it.source == AudioSource.YOUTUBE }
             AudioSource.SPOTIFY -> jioPlaylists.filter { it.source == AudioSource.SPOTIFY } + extraPlaylists.filter { it.source == AudioSource.SPOTIFY }
             AudioSource.ALL -> extraPlaylists + jioPlaylists
+            AudioSource.LOCAL -> emptyList()
         }.distinctBy { it.title }
 
         if (combined.isNotEmpty()) {
@@ -253,10 +300,11 @@ class OnlineMusicRepository(
     }
 
     suspend fun getPlaylistSongs(playlist: com.aman.auramusic.online.model.OnlinePlaylist): List<OnlineSong> {
-        playlistSongsCache.get(playlist.id)?.let { return it }
+        val now = System.currentTimeMillis()
+        playlistSongsCache.get(playlist.id)?.takeIf { it.isValid(now) }?.let { return it.value }
 
         if (playlist.songs.isNotEmpty()) {
-            playlistSongsCache.put(playlist.id, playlist.songs)
+            playlistSongsCache.put(playlist.id, ExpiringEntry(playlist.songs, now + CACHE_TTL_MS))
             return playlist.songs
         }
 
@@ -286,7 +334,7 @@ class OnlineMusicRepository(
         }
 
         if (songs.isNotEmpty()) {
-            playlistSongsCache.put(playlist.id, songs)
+            playlistSongsCache.put(playlist.id, ExpiringEntry(songs, now + CACHE_TTL_MS))
         }
         return songs
     }
@@ -300,7 +348,7 @@ class OnlineMusicRepository(
         }
 
         val jioDeferred = async { jioSaavnService.getTrendingSongs() }
-        val ytDeferred = async { pipedService.searchSongs("Billboard Hot 100 2026") }
+        val ytDeferred = async { pipedService.searchSongs("Billboard Hot 100 ${currentYear()}") }
 
         val rawJio = jioDeferred.await()
         val rawYt = ytDeferred.await()
@@ -323,8 +371,9 @@ class OnlineMusicRepository(
     }
 
     suspend fun resolveStream(song: OnlineSong, targetBitrate: String = "320"): OnlineSong {
+        val now = System.currentTimeMillis()
         val cacheKey = "${song.id}_$targetBitrate"
-        streamCache.get(cacheKey)?.let { return it }
+        streamCache.get(cacheKey)?.takeIf { it.isValid(now) }?.let { return it.value }
 
         val resolved = if (song.source == AudioSource.JIOSAAVN) {
             val res = jioSaavnService.resolveStream(song, targetBitrate)
@@ -337,7 +386,8 @@ class OnlineMusicRepository(
         }
 
         if (resolved.streamUrl.isNotBlank()) {
-            streamCache.put(cacheKey, resolved)
+            val expiresAt = computeStreamExpiryMs(resolved.streamUrl, now)
+            streamCache.put(cacheKey, ExpiringEntry(resolved, expiresAt))
         }
         return resolved
     }

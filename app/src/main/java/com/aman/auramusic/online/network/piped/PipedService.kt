@@ -12,6 +12,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.net.URLEncoder
+import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /**
@@ -33,12 +35,26 @@ class PipedService(
         "https://api.piped.yt"
     )
 
+    @Volatile
     private var activeInstanceIndex = 0
+    private val quarantinedInstances = ConcurrentHashMap<String, Long>()
 
-    private val currentBaseUrl: String
-        get() = instances[activeInstanceIndex]
+    private fun orderedInstances(nowMs: Long = System.currentTimeMillis()): List<String> {
+        val rotated = instances.indices.map { offset ->
+            instances[(activeInstanceIndex + offset) % instances.size]
+        }
+        val healthy = rotated.filter { nowMs >= (quarantinedInstances[it] ?: 0L) }
+        return healthy.ifEmpty { rotated }
+    }
 
-    private fun rotateInstance() {
+    private fun markInstanceHealthy(baseUrl: String) {
+        quarantinedInstances.remove(baseUrl)
+        val idx = instances.indexOf(baseUrl)
+        if (idx >= 0) activeInstanceIndex = idx
+    }
+
+    private fun markInstanceFailed(baseUrl: String, nowMs: Long = System.currentTimeMillis()) {
+        quarantinedInstances[baseUrl] = nowMs + INSTANCE_COOLDOWN_MS
         activeInstanceIndex = (activeInstanceIndex + 1) % instances.size
     }
 
@@ -49,8 +65,8 @@ class PipedService(
         }
 
         val encoded = URLEncoder.encode(query.trim(), "UTF-8")
-        for (attempt in instances.indices) {
-            val url = "$currentBaseUrl/search?q=$encoded&filter=music_songs"
+        for (baseUrl in orderedInstances()) {
+            val url = "$baseUrl/search?q=$encoded&filter=music_songs"
             val request = Request.Builder()
                 .url(url)
                 .header("User-Agent", "Mozilla/5.0")
@@ -61,14 +77,58 @@ class PipedService(
                     if (response.isSuccessful) {
                         val body = response.body?.string() ?: return@use
                         val parsed = parsePipedSearchResults(body)
-                        if (parsed.isNotEmpty()) return@withContext parsed
+                        if (parsed.isNotEmpty()) {
+                            markInstanceHealthy(baseUrl)
+                            return@withContext parsed
+                        }
+                    } else {
+                        markInstanceFailed(baseUrl)
                     }
                 }
             } catch (e: Exception) {
-                rotateInstance()
+                markInstanceFailed(baseUrl)
             }
         }
         emptyList()
+    }
+
+    suspend fun browseMusicCharts(limit: Int = 25): List<OnlineSong> =
+        browseMusicFeed(browseId = "FEmusic_charts", limit = limit)
+
+    suspend fun browseMusicExplore(limit: Int = 25): List<OnlineSong> =
+        browseMusicFeed(browseId = "FEmusic_explore", limit = limit)
+
+    private suspend fun browseMusicFeed(browseId: String, limit: Int): List<OnlineSong> = withContext(Dispatchers.IO) {
+        return@withContext try {
+            val payload = """
+                {
+                    "context": {
+                        "client": {
+                            "clientName": "WEB_REMIX",
+                            "clientVersion": "1.20250601.01.00",
+                            "hl": "en",
+                            "gl": "US"
+                        }
+                    },
+                    "browseId": "$browseId"
+                }
+            """.trimIndent()
+            val request = Request.Builder()
+                .url("https://music.youtube.com/youtubei/v1/browse?prettyPrint=false")
+                .post(payload.toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull()))
+                .header("Content-Type", "application/json")
+                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+                .header("Origin", "https://music.youtube.com")
+                .header("Referer", "https://music.youtube.com/")
+                .build()
+            client.newCall(request).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext emptyList()
+                val json = resp.body?.string() ?: return@withContext emptyList()
+                parseInnertubeSearch(json).distinctBy { it.id }.take(limit)
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
     }
 
     /**
@@ -239,8 +299,377 @@ class PipedService(
             }
         }
 
+    private fun applyYouTubeAuthHeaders(builder: Request.Builder, cookie: String?) {
+        if (cookie.isNullOrBlank()) return
+        builder.header("Cookie", cookie)
+        val sapisid = cookie.split(";")
+            .map { it.trim() }
+            .firstOrNull { it.startsWith("SAPISID=") || it.startsWith("__Secure-3PAPISID=") }
+            ?.substringAfter("=")
+            ?.trim()
+        if (!sapisid.isNullOrBlank()) {
+            val ts = System.currentTimeMillis() / 1000L
+            val raw = "$ts $sapisid https://music.youtube.com"
+            val hash = MessageDigest.getInstance("SHA-1")
+                .digest(raw.toByteArray())
+                .joinToString("") { "%02x".format(it) }
+            builder.header("Authorization", "SAPISIDHASH ${ts}_$hash")
+            builder.header("X-Origin", "https://music.youtube.com")
+        }
+    }
+
+    sealed interface SmartYtmLink {
+        data class Song(val videoId: String) : SmartYtmLink
+        data class Album(val browseId: String) : SmartYtmLink
+        data class Playlist(val browseId: String) : SmartYtmLink
+        data class Artist(val idOrHandle: String) : SmartYtmLink
+    }
+
+    fun parseSmartYtmLink(url: String): SmartYtmLink? {
+        val trimmed = url.trim()
+        if (trimmed.isBlank()) return null
+
+        val listId = Regex("[?&]list=([^&#]+)").find(trimmed)?.groupValues?.getOrNull(1)
+        val browseId = Regex("/browse/([^/?&#]+)").find(trimmed)?.groupValues?.getOrNull(1)
+        val videoId = Regex("[?&]v=([a-zA-Z0-9_-]{6,})").find(trimmed)?.groupValues?.getOrNull(1)
+            ?: Regex("youtu\\.be/([a-zA-Z0-9_-]{6,})").find(trimmed)?.groupValues?.getOrNull(1)
+        val channelId = Regex("/channel/([^/?&#]+)").find(trimmed)?.groupValues?.getOrNull(1)
+        val handle = Regex("/(@[^/?&#]+)").find(trimmed)?.groupValues?.getOrNull(1)
+
+        if (browseId != null) {
+            return when {
+                browseId.startsWith("MPREb_") || browseId.startsWith("OLAK") -> SmartYtmLink.Album(browseId)
+                browseId.startsWith("UC") -> SmartYtmLink.Artist(browseId)
+                else -> SmartYtmLink.Playlist(browseId)
+            }
+        }
+        if (listId != null && !listId.startsWith("RDAMVM")) {
+            return if (listId.startsWith("OLAK")) {
+                SmartYtmLink.Album(listId)
+            } else {
+                SmartYtmLink.Playlist(listId)
+            }
+        }
+        if (videoId != null) return SmartYtmLink.Song(videoId)
+        if (channelId != null) return SmartYtmLink.Artist(channelId)
+        if (handle != null) return SmartYtmLink.Artist(handle)
+
+        return when {
+            trimmed.startsWith("MPREb_") || trimmed.startsWith("OLAK") -> SmartYtmLink.Album(trimmed)
+            trimmed.startsWith("PL") || trimmed.startsWith("RDCLAK") || trimmed.startsWith("VL") -> SmartYtmLink.Playlist(trimmed)
+            trimmed.startsWith("UC") || trimmed.startsWith("@") -> SmartYtmLink.Artist(trimmed)
+            else -> null
+        }
+    }
+
+    fun extractBrowseIdFromUrl(url: String): String? {
+        val trimmed = url.trim()
+        Regex("[?&]list=([^&#]+)").find(trimmed)?.groupValues?.getOrNull(1)?.let { return it }
+        Regex("/browse/([^/?&#]+)").find(trimmed)?.groupValues?.getOrNull(1)?.let { return it }
+        return if (trimmed.startsWith("PL") || trimmed.startsWith("OLAK") ||
+            trimmed.startsWith("RDCLAK") || trimmed.startsWith("MPREb_") ||
+            trimmed.startsWith("VL")
+        ) trimmed else null
+    }
+
+    suspend fun fetchPlaylistDetails(
+        browseOrListId: String,
+        cookie: String? = null
+    ): Pair<OnlinePlaylist, List<OnlineSong>> = withContext(Dispatchers.IO) {
+        var browseId = browseOrListId.trim()
+        if (browseId.startsWith("PL") || browseId.startsWith("RDCLAK") || browseId.startsWith("OLAK")) {
+            browseId = "VL$browseId"
+        }
+        val payload = """
+            {
+              "context": {"client": {"clientName":"WEB_REMIX","clientVersion":"1.20250601.01.00","hl":"en","gl":"IN"}},
+              "browseId": "${browseId.replace("\\", "\\\\").replace("\"", "\\\"")}"
+            }
+        """.trimIndent()
+        val reqBuilder = Request.Builder()
+            .url("https://music.youtube.com/youtubei/v1/browse?prettyPrint=false")
+            .post(payload.toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull()))
+            .header("Content-Type", "application/json")
+            .header("Origin", "https://music.youtube.com")
+            .header("Referer", "https://music.youtube.com/")
+            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36")
+        applyYouTubeAuthHeaders(reqBuilder, cookie)
+
+        var headerTitle = ""
+        var headerArt = ""
+        val tracks = mutableListOf<OnlineSong>()
+        runCatching {
+            client.newCall(reqBuilder.build()).execute().use { response ->
+                if (!response.isSuccessful) return@use
+                val json = response.body?.string() ?: return@use
+                val rootObj = JsonParser.parseString(json).asJsonObject
+                fun findHeader(el: com.google.gson.JsonElement) {
+                    if (headerTitle.isNotBlank() && headerArt.isNotBlank()) return
+                    if (el.isJsonObject) {
+                        val o = el.asJsonObject
+                        val hdr = o.getAsJsonObject("musicDetailHeaderRenderer")
+                            ?: o.getAsJsonObject("musicResponsiveHeaderRenderer")
+                            ?: o.getAsJsonObject("musicVisualHeaderRenderer")
+                        if (hdr != null) {
+                            if (headerTitle.isBlank()) {
+                                headerTitle = hdr.getAsJsonObject("title")
+                                    ?.getAsJsonArray("runs")
+                                    ?.firstOrNull()?.asJsonObject?.get("text")?.asString.orEmpty()
+                            }
+                            if (headerArt.isBlank()) {
+                                val thumbs = hdr.getAsJsonObject("thumbnail")
+                                    ?.getAsJsonObject("musicThumbnailRenderer")
+                                    ?.getAsJsonObject("thumbnail")
+                                    ?.getAsJsonArray("thumbnails")
+                                    ?: hdr.getAsJsonObject("thumbnail")
+                                        ?.getAsJsonObject("croppedSquareThumbnailRenderer")
+                                        ?.getAsJsonObject("thumbnail")
+                                        ?.getAsJsonArray("thumbnails")
+                                headerArt = ArtworkQualityOptimizer.optimizeUrl(
+                                    thumbs?.lastOrNull()?.asJsonObject?.get("url")?.asString.orEmpty()
+                                )
+                            }
+                        }
+                        for ((_, child) in o.entrySet()) findHeader(child)
+                    } else if (el.isJsonArray) {
+                        for (child in el.asJsonArray) findHeader(child)
+                    }
+                }
+                findHeader(rootObj)
+                tracks.addAll(parseMusicCollectionTracks(json).distinctBy { it.id }.map {
+                    if (it.artworkUrl.isBlank() && headerArt.isNotBlank()) it.copy(artworkUrl = headerArt) else it
+                })
+            }
+        }
+        val playlist = OnlinePlaylist(
+            id = browseId,
+            title = headerTitle.ifBlank { "Imported Playlist" },
+            subtitle = "YouTube Music",
+            artworkUrl = headerArt.ifBlank { tracks.firstOrNull()?.artworkUrl.orEmpty() },
+            source = AudioSource.YOUTUBE
+        )
+        playlist to tracks
+    }
+
+    suspend fun fetchYouTubeDataApiPlaylists(accessToken: String): List<OnlinePlaylist> =
+        withContext(Dispatchers.IO) {
+            if (accessToken.isBlank()) return@withContext emptyList()
+            val req = Request.Builder()
+                .url("https://www.googleapis.com/youtube/v3/playlists?part=snippet,contentDetails&mine=true&maxResults=50")
+                .header("Authorization", "Bearer $accessToken")
+                .get()
+                .build()
+            val out = mutableListOf<OnlinePlaylist>()
+            runCatching {
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use
+                    val body = resp.body?.string() ?: return@use
+                    val items = JsonParser.parseString(body).asJsonObject.getAsJsonArray("items") ?: return@use
+                    for (el in items) {
+                        val o = el.asJsonObject
+                        val id = o.get("id")?.asString.orEmpty()
+                        val snippet = o.getAsJsonObject("snippet") ?: continue
+                        val title = snippet.get("title")?.asString.orEmpty()
+                        val thumbs = snippet.getAsJsonObject("thumbnails")
+                        val art = (thumbs?.getAsJsonObject("maxres")
+                            ?: thumbs?.getAsJsonObject("high")
+                            ?: thumbs?.getAsJsonObject("medium")
+                            ?: thumbs?.getAsJsonObject("default"))
+                            ?.get("url")?.asString.orEmpty()
+                        if (id.isNotBlank() && title.isNotBlank()) {
+                            out.add(
+                                OnlinePlaylist(
+                                    id = id,
+                                    title = title,
+                                    subtitle = "Google Account",
+                                    artworkUrl = ArtworkQualityOptimizer.optimizeUrl(art),
+                                    source = AudioSource.YOUTUBE
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+            out
+        }
+
+    suspend fun fetchYouTubeDataApiPlaylistItems(
+        playlistId: String,
+        accessToken: String
+    ): List<OnlineSong> = withContext(Dispatchers.IO) {
+        if (accessToken.isBlank() || playlistId.isBlank()) return@withContext emptyList()
+        val cleanId = playlistId.removePrefix("VL")
+        val req = Request.Builder()
+            .url("https://www.googleapis.com/youtube/v3/playlistItems?part=snippet&playlistId=$cleanId&maxResults=50")
+            .header("Authorization", "Bearer $accessToken")
+            .get()
+            .build()
+        val songs = mutableListOf<OnlineSong>()
+        runCatching {
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use
+                val body = resp.body?.string() ?: return@use
+                val items = JsonParser.parseString(body).asJsonObject.getAsJsonArray("items") ?: return@use
+                for (el in items) {
+                    val snippet = el.asJsonObject.getAsJsonObject("snippet") ?: continue
+                    val videoId = snippet.getAsJsonObject("resourceId")?.get("videoId")?.asString.orEmpty()
+                    val title = snippet.get("title")?.asString.orEmpty()
+                    val channel = snippet.get("videoOwnerChannelTitle")?.asString
+                        ?: snippet.get("channelTitle")?.asString.orEmpty()
+                    val thumbs = snippet.getAsJsonObject("thumbnails")
+                    val art = (thumbs?.getAsJsonObject("maxres")
+                        ?: thumbs?.getAsJsonObject("high")
+                        ?: thumbs?.getAsJsonObject("medium")
+                        ?: thumbs?.getAsJsonObject("default"))
+                        ?.get("url")?.asString.orEmpty()
+                    if (videoId.isNotBlank() && title.isNotBlank() && title != "Deleted video" && title != "Private video") {
+                        songs.add(
+                            OnlineSong(
+                                id = videoId,
+                                title = title,
+                                artist = channel.removeSuffix(" - Topic").ifBlank { "YouTube Music" },
+                                artworkUrl = ArtworkQualityOptimizer.optimizeUrl(art),
+                                source = AudioSource.YOUTUBE
+                            )
+                        )
+                    }
+                }
+            }
+        }
+        songs
+    }
+
+    suspend fun fetchYouTubeDataApiLikedMusic(accessToken: String): List<OnlineSong> =
+        withContext(Dispatchers.IO) {
+            if (accessToken.isBlank()) return@withContext emptyList()
+            val req = Request.Builder()
+                .url("https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails&myRating=like&maxResults=50")
+                .header("Authorization", "Bearer $accessToken")
+                .get()
+                .build()
+            val songs = mutableListOf<OnlineSong>()
+            runCatching {
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use
+                    val body = resp.body?.string() ?: return@use
+                    val items = JsonParser.parseString(body).asJsonObject.getAsJsonArray("items") ?: return@use
+                    for (el in items) {
+                        val o = el.asJsonObject
+                        val id = o.get("id")?.asString.orEmpty()
+                        val snippet = o.getAsJsonObject("snippet") ?: continue
+                        val categoryId = snippet.get("categoryId")?.asString.orEmpty()
+                        if (categoryId != "10") continue
+
+                        val title = snippet.get("title")?.asString.orEmpty()
+                        if (title.contains("#shorts", ignoreCase = true) ||
+                            title.contains("#short", ignoreCase = true)
+                        ) continue
+
+                        val isoDuration = o.getAsJsonObject("contentDetails")?.get("duration")?.asString.orEmpty()
+                        val durationSec = parseIso8601DurationSeconds(isoDuration)
+                        if (durationSec in 1..60) continue
+
+                        val channel = snippet.get("channelTitle")?.asString.orEmpty()
+                        val thumbs = snippet.getAsJsonObject("thumbnails")
+                        val art = (thumbs?.getAsJsonObject("maxres")
+                            ?: thumbs?.getAsJsonObject("high")
+                            ?: thumbs?.getAsJsonObject("medium")
+                            ?: thumbs?.getAsJsonObject("default"))
+                            ?.get("url")?.asString.orEmpty()
+                        if (id.isNotBlank() && title.isNotBlank()) {
+                            songs.add(
+                                OnlineSong(
+                                    id = id,
+                                    title = title,
+                                    artist = channel.removeSuffix(" - Topic").ifBlank { "YouTube Music" },
+                                    artworkUrl = ArtworkQualityOptimizer.optimizeUrl(art),
+                                    source = AudioSource.YOUTUBE
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+            songs
+        }
+
+    private fun parseIso8601DurationSeconds(iso: String): Long {
+        if (iso.isBlank()) return 0L
+        val match = Regex("^PT(?:(\\d+)H)?(?:(\\d+)M)?(?:(\\d+)S)?$").matchEntire(iso) ?: return 0L
+        val h = match.groupValues[1].toLongOrNull() ?: 0L
+        val m = match.groupValues[2].toLongOrNull() ?: 0L
+        val s = match.groupValues[3].toLongOrNull() ?: 0L
+        return h * 3600L + m * 60L + s
+    }
+
+    suspend fun fetchUserPlaylists(cookie: String): List<OnlinePlaylist> = withContext(Dispatchers.IO) {
+        if (cookie.isBlank()) return@withContext emptyList()
+        val payload = """
+            {
+              "context": {"client": {"clientName":"WEB_REMIX","clientVersion":"1.20250601.01.00","hl":"en","gl":"IN"}},
+              "browseId": "FEmusic_liked_playlists"
+            }
+        """.trimIndent()
+        val reqBuilder = Request.Builder()
+            .url("https://music.youtube.com/youtubei/v1/browse?prettyPrint=false")
+            .post(payload.toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull()))
+            .header("Content-Type", "application/json")
+            .header("Origin", "https://music.youtube.com")
+            .header("Referer", "https://music.youtube.com/")
+            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36")
+        applyYouTubeAuthHeaders(reqBuilder, cookie)
+
+        val playlists = mutableListOf<OnlinePlaylist>()
+        runCatching {
+            client.newCall(reqBuilder.build()).execute().use { response ->
+                if (!response.isSuccessful) return@use
+                val json = response.body?.string() ?: return@use
+                val rootObj = JsonParser.parseString(json).asJsonObject
+                fun scan(el: com.google.gson.JsonElement) {
+                    if (el.isJsonObject) {
+                        val o = el.asJsonObject
+                        val twoRow = o.getAsJsonObject("musicTwoRowItemRenderer")
+                        if (twoRow != null) {
+                            val browseId = twoRow.getAsJsonObject("navigationEndpoint")
+                                ?.getAsJsonObject("browseEndpoint")
+                                ?.get("browseId")?.asString.orEmpty()
+                            val title = twoRow.getAsJsonObject("title")
+                                ?.getAsJsonArray("runs")
+                                ?.firstOrNull()?.asJsonObject?.get("text")?.asString.orEmpty()
+                            val art = twoRow.getAsJsonObject("thumbnailRenderer")
+                                ?.getAsJsonObject("musicThumbnailRenderer")
+                                ?.getAsJsonObject("thumbnail")
+                                ?.getAsJsonArray("thumbnails")
+                                ?.lastOrNull()?.asJsonObject?.get("url")?.asString.orEmpty()
+                            if (browseId.isNotBlank() && title.isNotBlank() && browseId != "FEmusic_liked_playlists") {
+                                playlists.add(
+                                    OnlinePlaylist(
+                                        id = browseId,
+                                        title = title,
+                                        subtitle = "YouTube Music Account",
+                                        artworkUrl = ArtworkQualityOptimizer.optimizeUrl(art),
+                                        source = AudioSource.YOUTUBE
+                                    )
+                                )
+                            }
+                        }
+                        for ((_, child) in o.entrySet()) scan(child)
+                    } else if (el.isJsonArray) {
+                        for (child in el.asJsonArray) scan(child)
+                    }
+                }
+                scan(rootObj)
+            }
+        }
+        playlists.distinctBy { it.id }
+    }
+
     /** Browse a YouTube Music album/playlist and return the tracks actually in it. */
-    suspend fun getMusicCollectionSongs(collection: OnlinePlaylist): List<OnlineSong> =
+    suspend fun getMusicCollectionSongs(
+        collection: OnlinePlaylist,
+        cookie: String? = null,
+        oauthAccessToken: String? = null
+    ): List<OnlineSong> =
         withContext(Dispatchers.IO) {
             var browseId = collection.id.trim()
             for (prefix in listOf("ytmusic:", "ytmusic_album_", "ytmusic_", "album_")) {
@@ -262,14 +691,15 @@ class PipedService(
                       "browseId": "${browseId.replace("\\", "\\\\").replace("\"", "\\\"")}"
                     }
                 """.trimIndent()
-                val request = Request.Builder()
+                val requestBuilder = Request.Builder()
                     .url("https://music.youtube.com/youtubei/v1/browse?prettyPrint=false")
                     .post(payload.toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull()))
                     .header("Content-Type", "application/json")
                     .header("Origin", "https://music.youtube.com")
                     .header("Referer", "https://music.youtube.com/")
                     .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36")
-                    .build()
+                applyYouTubeAuthHeaders(requestBuilder, cookie)
+                val request = requestBuilder.build()
                 client.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) return@withContext emptyList()
                     val json = response.body?.string() ?: return@withContext emptyList()
@@ -306,7 +736,7 @@ class PipedService(
 
                     val fallbackArt = collection.artworkUrl.ifBlank { headerArtwork }
 
-                    parseMusicCollectionTracks(json).distinctBy { it.id }.map {
+                    val parsed = parseMusicCollectionTracks(json).distinctBy { it.id }.map {
                         val trackArt = it.artworkUrl.ifBlank { fallbackArt }
                             .ifBlank { "https://i.ytimg.com/vi/${it.id}/hqdefault.jpg" }
                         it.copy(
@@ -315,9 +745,13 @@ class PipedService(
                             source = AudioSource.YOUTUBE
                         )
                     }
+                    if (parsed.isNotEmpty()) parsed
+                    else if (!oauthAccessToken.isNullOrBlank()) fetchYouTubeDataApiPlaylistItems(collection.id, oauthAccessToken)
+                    else emptyList()
                 }
             } catch (_: Exception) {
-                emptyList()
+                if (!oauthAccessToken.isNullOrBlank()) fetchYouTubeDataApiPlaylistItems(collection.id, oauthAccessToken)
+                else emptyList()
             }
         }
 
@@ -642,8 +1076,8 @@ class PipedService(
     suspend fun resolveAudioStream(song: OnlineSong): OnlineSong = withContext(Dispatchers.IO) {
         if (song.streamUrl.isNotBlank()) return@withContext song
 
-        for (attempt in instances.indices) {
-            val url = "$currentBaseUrl/streams/${song.id}"
+        for (baseUrl in orderedInstances()) {
+            val url = "$baseUrl/streams/${song.id}"
             val request = Request.Builder()
                 .url(url)
                 .header("User-Agent", "Mozilla/5.0")
@@ -655,12 +1089,15 @@ class PipedService(
                         val body = response.body?.string() ?: return@use
                         val resolvedSong = parsePipedStream(body, song)
                         if (resolvedSong.streamUrl.isNotBlank()) {
+                            markInstanceHealthy(baseUrl)
                             return@withContext resolvedSong
                         }
+                    } else {
+                        markInstanceFailed(baseUrl)
                     }
                 }
             } catch (e: Exception) {
-                rotateInstance()
+                markInstanceFailed(baseUrl)
             }
         }
         song
@@ -739,5 +1176,9 @@ class PipedService(
             e.printStackTrace()
         }
         return baseSong
+    }
+
+    private companion object {
+        const val INSTANCE_COOLDOWN_MS = 5L * 60L * 1000L
     }
 }
