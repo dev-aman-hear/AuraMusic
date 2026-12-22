@@ -5,6 +5,12 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.composed
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.snapping.SnapPosition
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
@@ -14,6 +20,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -49,7 +56,6 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -272,7 +278,7 @@ fun AppleMusicHeroCard(hero: AppleMusicHeroModel, modifier: Modifier = Modifier)
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(AppleMusicDesign.cornerL))
-            .clickable(role = Role.Button, onClick = hero.onClick)
+            .applePress(hero.onClick)
     ) {
         if (hero.heading.isNotBlank()) {
             Text(
@@ -417,7 +423,7 @@ fun AppleMusicSongRow(
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .clickable(role = Role.Button, onClick = onPlay),
+                .applePress(onPlay),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (leading != null) {
@@ -506,7 +512,7 @@ fun AppleMusicSquareCard(card: AppleMusicCardModel, modifier: Modifier = Modifie
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(AppleMusicDesign.cornerS))
-            .clickable(role = Role.Button, onClick = card.onClick)
+            .applePress(card.onClick)
     ) {
         AppleMusicArtworkFrame(
             artworkUrl = card.artworkUrl,
@@ -564,7 +570,7 @@ fun AppleMusicChartCard(card: AppleMusicChartCardModel, modifier: Modifier = Mod
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(AppleMusicDesign.cornerS))
-            .clickable(role = Role.Button, onClick = card.onClick)
+            .applePress(card.onClick)
     ) {
         Column(
             modifier = Modifier
@@ -637,46 +643,70 @@ fun AppleMusicCategoryTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val ground = tint.copy(alpha = 1f)
+    val shape = RoundedCornerShape(15.dp)
     val grayscale = remember {
         ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
     }
     Box(
         modifier = modifier
-            .aspectRatio(AppleMusicDesign.categoryTileAspect)
-            .clip(AppleMusicDesign.categoryTileShape)
-            .background(tint)
-            .clickable(role = Role.Button, onClick = onClick)
+            .aspectRatio(181f / 105f)
+            .clip(shape)
+            .background(ground)
+            .border(0.25.dp, Color.Black.copy(alpha = 0.1f), shape)
+            .applePress(onClick)
     ) {
         if (!artworkUrl.isNullOrBlank()) {
-            Box(
+            AsyncImage(
+                model = artworkUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alignment = Alignment.TopCenter,
+                colorFilter = grayscale,
                 modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight()
+                    .fillMaxWidth(0.8f)
+                    .graphicsLayer {
+                        compositingStrategy = CompositingStrategy.Offscreen
+                        blendMode = BlendMode.Multiply
+                    }
                     .drawWithContent {
                         drawContent()
-                        drawRect(tint, blendMode = BlendMode.Multiply)
+                        drawRect(
+                            Brush.horizontalGradient(
+                                0f to Color.White,
+                                0.5f to Color.White.copy(alpha = 0f)
+                            )
+                        )
                     }
-            ) {
-                AsyncImage(
-                    model = artworkUrl,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    colorFilter = grayscale,
-                    modifier = Modifier.fillMaxSize()
-                )
+            )
+            Canvas(Modifier.fillMaxSize()) {
+                drawRect(ground.copy(alpha = 0.25f), blendMode = BlendMode.Screen)
             }
         }
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.45f to Color.Transparent,
+                        1f to Color.Black.copy(alpha = 0.28f)
+                    )
+                )
+        )
         Text(
             text = label,
             color = Color.White,
-            fontSize = 17.sp,
-            lineHeight = 22.sp,
-            fontWeight = FontWeight.Medium,
+            fontSize = 15.sp,
+            lineHeight = 20.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = (-0.23).sp,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(start = 10.dp, end = 10.dp, bottom = 10.dp)
+                .padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
         )
     }
 }
@@ -692,7 +722,7 @@ fun AppleMusicLinkRow(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 52.dp)
-            .clickable(role = Role.Button, onClick = onClick)
+            .applePress(onClick)
     ) {
         Row(
             modifier = Modifier
@@ -732,4 +762,13 @@ fun AppleMusicLinkRow(
             color = AppleMusicDesign.separator
         )
     }
+}
+
+private fun Modifier.applePress(action: () -> Unit): Modifier = composed {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed = interaction.collectIsPressedAsState()
+    val scale = animateFloatAsState(if (pressed.value) 0.965f else 1f,
+        spring(dampingRatio = 0.8f, stiffness = 620f), label = "apple-press")
+    graphicsLayer { scaleX = scale.value; scaleY = scale.value }
+        .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = action)
 }

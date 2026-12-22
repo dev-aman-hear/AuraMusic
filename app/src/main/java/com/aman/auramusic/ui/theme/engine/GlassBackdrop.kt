@@ -89,10 +89,29 @@ data class AuraGlassStyle(
     val blur: Int = DEFAULT_LEVEL,
     val transparency: Int = DEFAULT_LEVEL,
     val tint: Int = DEFAULT_LEVEL,
-    val refraction: Boolean = true
+    val refraction: Boolean = true,
+    /** Exact frosted blur radius in dp (null derives from [blur] scale). */
+    val blurDp: Float? = null,
+    /** Exhale vibrancy dial (0f..2f); 1f leaves backdrop saturation unchanged. */
+    val vibrancy: Float = 1f,
+    /** Exhale refraction band height along rounded capsule edges in dp. */
+    val lensHeightDp: Float = 22f,
+    /** Exhale lens refraction strength in dp. */
+    val lensAmountDp: Float = 14f,
+    /** Exhale curved radial corner depth bend. */
+    val depthEffect: Boolean = false,
+    /** Exhale RGB prism dispersion along refracted rims. */
+    val chromaticAberration: Boolean = false,
+    /** Specular bevel rim opacity multiplier (0f..1f). */
+    val rimOpacity: Float = 0.55f
 ) {
     val blurScale: Float get() = 0.5f + blur.coerceIn(0, 100) / 100f
-    val saturation: Float get() = 1f + tint.coerceIn(0, 100) / 100f * 0.36f
+    val saturation: Float
+        get() = if (vibrancy != 1f) {
+            (0.5f + vibrancy.coerceIn(0f, 2f) * 0.5f).coerceIn(0f, 2f)
+        } else {
+            1f + tint.coerceIn(0, 100) / 100f * 0.36f
+        }
 
     companion object {
         const val DEFAULT_LEVEL = 50
@@ -156,9 +175,14 @@ fun rememberGlassBlurAllowed(): Boolean {
 }
 
 @Composable
-fun rememberGlassBackdropState(enabled: Boolean = true): GlassBackdropState {
+fun rememberGlassBackdropState(
+    enabled: Boolean = true,
+    allowOutsideThemePreset: Boolean = false
+): GlassBackdropState {
     val blurAllowed = rememberGlassBlurAllowed()
-    val effectiveEnabled = enabled && blurAllowed
+    val auraTokens = com.aman.auramusic.ui.theme.auratokens.AuraTheme.tokens
+    val themeAllowsGlass = allowOutsideThemePreset || (auraTokens.isGlassEnabled && auraTokens.backdropBlurRadius > 0.dp)
+    val effectiveEnabled = enabled && blurAllowed && themeAllowsGlass
     val state = remember { GlassBackdropState() }
     if (effectiveEnabled && (blurSupported || legacyBlurSupported)) {
         state.layer = rememberGraphicsLayer()
@@ -368,10 +392,13 @@ fun Modifier.glassFrost(
     groundColor: Color = Color.Transparent,
     refractionShape: Shape? = null,
     followsLook: Boolean = false,
+    allowOutsideThemePreset: Boolean = false,
     onDrawFrosted: DrawScope.() -> Unit,
     onDrawFallback: DrawScope.() -> Unit
 ): Modifier = composed {
-    if (!state.enabled || state.layer == null) {
+    val auraTokens = com.aman.auramusic.ui.theme.auratokens.AuraTheme.tokens
+    val themeAllowsGlass = allowOutsideThemePreset || (auraTokens.isGlassEnabled && auraTokens.backdropBlurRadius > 0.dp)
+    if (!themeAllowsGlass || !state.enabled || state.layer == null) {
         return@composed this.drawWithContent {
             onDrawFallback()
             drawContent()
@@ -384,7 +411,13 @@ fun Modifier.glassFrost(
 
     val style = LocalAuraGlassStyle.current
     val density = LocalDensity.current
-    val scaledRadius = blurRadius * style.blurScale
+    val scaledRadius = if (style.blurDp != null && allowOutsideThemePreset) {
+        style.blurDp.coerceIn(0f, 32f).dp
+    } else {
+        val cap = if (allowOutsideThemePreset) 32.dp else auraTokens.backdropBlurRadius
+        val baseRadius = minOf(blurRadius, cap).coerceAtLeast(0.dp)
+        baseRadius * style.blurScale
+    }
     val quality = remember(scaledRadius) { resolveGlassBackdropQuality(scaledRadius.value) }
     val resolutionScale = quality.resolutionScale
     val blurNativePx = with(density) { scaledRadius.toPx() }
@@ -402,7 +435,14 @@ fun Modifier.glassFrost(
                 val look = glassLookLevel(lookVeil)
                 val blurFactor = glassLookBlurFactor(look)
                 val frameScale = glassLookFrameScale(blurFactor, scaledRadius.value, resolutionScale)
-                frame.update(this, lensShape, blurNativePx * blurFactor, saturation, frameScale)
+                frame.update(
+                    scope = this,
+                    lensShape = lensShape,
+                    blurNativePx = blurNativePx * blurFactor,
+                    saturation = saturation,
+                    resolutionScale = frameScale,
+                    glassStyle = style
+                )
                 if (groundColor.alpha > 0f) drawRect(groundColor)
                 drawFrostBackdrop(source, frost, frame, frameScale, state.sourceOrigin - panelOrigin)
                 drawFrostedWithLook(look, lookVeil, onDrawFrosted)
@@ -518,6 +558,10 @@ private class GlassFrostFrame {
     private var saturation = -1f
     private var resolutionScale = -1f
     private var layoutDirection: LayoutDirection? = null
+    private var lensHeightDp = -1f
+    private var lensAmountDp = -1f
+    private var depthEffect = false
+    private var chromaticAberration = false
 
     @RequiresApi(Build.VERSION_CODES.S)
     fun update(
@@ -525,12 +569,15 @@ private class GlassFrostFrame {
         lensShape: Shape?,
         blurNativePx: Float,
         saturation: Float,
-        resolutionScale: Float
+        resolutionScale: Float,
+        glassStyle: AuraGlassStyle
     ) {
         if (
             effect != null && size == scope.size && this.lensShape == lensShape &&
             this.blurNativePx == blurNativePx && this.saturation == saturation &&
-            this.resolutionScale == resolutionScale && layoutDirection == scope.layoutDirection
+            this.resolutionScale == resolutionScale && layoutDirection == scope.layoutDirection &&
+            this.lensHeightDp == glassStyle.lensHeightDp && this.lensAmountDp == glassStyle.lensAmountDp &&
+            this.depthEffect == glassStyle.depthEffect && this.chromaticAberration == glassStyle.chromaticAberration
         ) {
             return
         }
@@ -540,7 +587,22 @@ private class GlassFrostFrame {
         this.saturation = saturation
         this.resolutionScale = resolutionScale
         layoutDirection = scope.layoutDirection
-        val lens = lensShape?.let { glassLensGeometry(it, scope.size, scope.layoutDirection, scope) }
+        this.lensHeightDp = glassStyle.lensHeightDp
+        this.lensAmountDp = glassStyle.lensAmountDp
+        this.depthEffect = glassStyle.depthEffect
+        this.chromaticAberration = glassStyle.chromaticAberration
+        val lens = lensShape?.let {
+            glassLensGeometry(
+                shape = it,
+                size = scope.size,
+                layoutDirection = scope.layoutDirection,
+                density = scope,
+                heightDp = glassStyle.lensHeightDp.dp,
+                amountDp = glassStyle.lensAmountDp.dp,
+                depthEffect = glassStyle.depthEffect,
+                chromaticAberration = glassStyle.chromaticAberration
+            )
+        }
         marginPx = ceil(blurNativePx * GlassSampleMarginShare + (lens?.amountPx ?: 0f))
         layerSize = IntSize(
             glassBackdropLayerDimension(scope.size.width + marginPx * 2f, resolutionScale),
@@ -561,16 +623,27 @@ private class GlassFrostFrame {
     }
 }
 
-internal class GlassLensGeometry(val cornerRadiusPx: Float, val heightPx: Float, val amountPx: Float)
+internal class GlassLensGeometry(
+    val cornerRadiusPx: Float,
+    val heightPx: Float,
+    val amountPx: Float,
+    val depthEffect: Boolean = false,
+    val chromaticAberration: Boolean = false
+)
 
 internal fun glassLensGeometry(
     shape: Shape,
     size: Size,
     layoutDirection: LayoutDirection,
-    density: Density
+    density: Density,
+    heightDp: Dp = GlassLensHeight,
+    amountDp: Dp = GlassLensAmount,
+    depthEffect: Boolean = false,
+    chromaticAberration: Boolean = false
 ): GlassLensGeometry? {
     val shortSide = minOf(size.width, size.height)
     if (shortSide < with(density) { GlassLensMinSide.toPx() }) return null
+    if (heightDp <= 0.dp || amountDp <= 0.dp) return null
     val cornerRadius = when (val outline = shape.createOutline(size, layoutDirection, density)) {
         is Outline.Rectangle -> 0f
         is Outline.Rounded -> outline.roundRect.topLeftCornerRadius.x
@@ -578,8 +651,10 @@ internal fun glassLensGeometry(
     }
     return GlassLensGeometry(
         cornerRadiusPx = cornerRadius.coerceIn(0f, shortSide / 2f),
-        heightPx = minOf(with(density) { GlassLensHeight.toPx() }, shortSide * GlassLensMaxShare),
-        amountPx = minOf(with(density) { GlassLensAmount.toPx() }, shortSide * GlassLensAmountShare)
+        heightPx = minOf(with(density) { heightDp.toPx() }, shortSide * GlassLensMaxShare),
+        amountPx = minOf(with(density) { amountDp.toPx() }, shortSide * GlassLensAmountShare),
+        depthEffect = depthEffect,
+        chromaticAberration = chromaticAberration
     )
 }
 
@@ -591,39 +666,77 @@ private fun glassFrostEffect(
     marginPx: Float,
     resolutionScale: Float
 ): androidx.compose.ui.graphics.RenderEffect {
-    val lensEffect = if (lens != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+    // Blur first, then refract with the lens shader so edges stay crisply glassy (Exhale pipeline).
+    val blurEffect = if (blurPx > 0f) {
+        AndroidRenderEffect.createBlurEffect(blurPx, blurPx, AndroidShader.TileMode.CLAMP)
+    } else {
+        null
+    }
+    val lensEffect = if (lens != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        lens.heightPx > 0f && lens.amountPx > 0f
+    ) {
         GlassLens.effect(lens, panelSize, marginPx, resolutionScale)
     } else {
         null
     }
-    val blur = when {
-        blurPx <= 0f -> lensEffect
-        lensEffect != null -> AndroidRenderEffect.createBlurEffect(blurPx, blurPx, lensEffect, AndroidShader.TileMode.CLAMP)
-        else -> AndroidRenderEffect.createBlurEffect(blurPx, blurPx, AndroidShader.TileMode.CLAMP)
+    val combined = when {
+        blurEffect != null && lensEffect != null -> AndroidRenderEffect.createChainEffect(lensEffect, blurEffect)
+        lensEffect != null -> lensEffect
+        blurEffect != null -> blurEffect
+        else -> AndroidRenderEffect.createOffsetEffect(0f, 0f)
     }
-    return (blur ?: AndroidRenderEffect.createOffsetEffect(0f, 0f)).asComposeRenderEffect()
+    return combined.asComposeRenderEffect()
 }
 
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 private object GlassLens {
     private val shader by lazy(LazyThreadSafetyMode.NONE) { RuntimeShader(GLASS_LENS_AGSL) }
+    private val dispersionShader by lazy(LazyThreadSafetyMode.NONE) { RuntimeShader(GLASS_LENS_DISPERSION_AGSL) }
 
     fun effect(lens: GlassLensGeometry, panelSize: Size, marginPx: Float, resolutionScale: Float): AndroidRenderEffect {
-        shader.setFloatUniform("panelSize", panelSize.width * resolutionScale, panelSize.height * resolutionScale)
-        shader.setFloatUniform("panelOrigin", marginPx * resolutionScale, marginPx * resolutionScale)
-        shader.setFloatUniform("cornerRadius", lens.cornerRadiusPx * resolutionScale)
-        shader.setFloatUniform("bandHeight", (lens.heightPx * resolutionScale).coerceAtLeast(1f))
-        shader.setFloatUniform("amount", lens.amountPx * resolutionScale)
-        return AndroidRenderEffect.createRuntimeShaderEffect(shader, "content")
+        val active = if (lens.chromaticAberration) dispersionShader else shader
+        active.setFloatUniform("panelSize", panelSize.width * resolutionScale, panelSize.height * resolutionScale)
+        active.setFloatUniform("panelOrigin", marginPx * resolutionScale, marginPx * resolutionScale)
+        active.setFloatUniform("cornerRadius", lens.cornerRadiusPx * resolutionScale)
+        active.setFloatUniform("bandHeight", (lens.heightPx * resolutionScale).coerceAtLeast(1f))
+        active.setFloatUniform("amount", -(lens.amountPx * resolutionScale))
+        active.setFloatUniform("depthEffect", if (lens.depthEffect) 1f else 0f)
+        if (lens.chromaticAberration) {
+            active.setFloatUniform("chromaticAberration", 1f)
+        }
+        return AndroidRenderEffect.createRuntimeShaderEffect(active, "content")
     }
 }
 
 private const val GlassSampleMarginShare = 0.75f
-private val GlassLensMinSide = 56.dp
-private val GlassLensHeight = 14.dp
-private val GlassLensAmount = 7.dp
-private const val GlassLensMaxShare = 0.4f
-private const val GlassLensAmountShare = 0.16f
+private val GlassLensMinSide = 44.dp
+private val GlassLensHeight = 22.dp
+private val GlassLensAmount = 14.dp
+private const val GlassLensMaxShare = 0.50f
+private const val GlassLensAmountShare = 0.30f
+
+private const val GLASS_LENS_SDF = """
+float roundedBox(float2 p, float2 halfSize, float radius) {
+    float2 q = abs(p) - halfSize + radius;
+    return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - radius;
+}
+
+float2 gradRoundedBox(float2 p, float2 halfSize, float radius) {
+    float2 corner = abs(p) - (halfSize - float2(radius));
+    if (corner.x >= 0.0 || corner.y >= 0.0) {
+        float2 m = max(corner, 0.0);
+        return sign(p) * (m / max(length(m), 0.0001));
+    } else {
+        float gx = step(corner.y, corner.x);
+        return sign(p) * float2(gx, 1.0 - gx);
+    }
+}
+
+float circleMap(float x) {
+    float c = clamp(x, 0.0, 1.0);
+    return 1.0 - sqrt(max(0.0, 1.0 - c * c));
+}
+"""
 
 private const val GLASS_LENS_AGSL = """
 uniform shader content;
@@ -632,29 +745,67 @@ uniform float2 panelOrigin;
 uniform float cornerRadius;
 uniform float bandHeight;
 uniform float amount;
+uniform float depthEffect;
 
-float roundedBox(float2 p, float2 halfSize, float radius) {
-    float2 q = abs(p) - halfSize + radius;
-    return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - radius;
-}
+$GLASS_LENS_SDF
 
 half4 main(float2 coord) {
     float2 halfSize = panelSize * 0.5;
     float2 p = coord - panelOrigin - halfSize;
     float d = roundedBox(p, halfSize, cornerRadius);
-    if (d > 0.0 || d < -bandHeight) {
+    if (d > 0.0 || -d >= bandHeight) {
         return content.eval(coord);
     }
-    float2 gradient = float2(
-        roundedBox(p + float2(1.0, 0.0), halfSize, cornerRadius) - roundedBox(p - float2(1.0, 0.0), halfSize, cornerRadius),
-        roundedBox(p + float2(0.0, 1.0), halfSize, cornerRadius) - roundedBox(p - float2(0.0, 1.0), halfSize, cornerRadius)
-    );
-    float magnitude = length(gradient);
-    if (magnitude < 0.0001) {
+    float sd = min(d, 0.0);
+    float disp = circleMap(1.0 - -sd / bandHeight) * amount;
+    float gradRadius = min(cornerRadius * 1.5, min(halfSize.x, halfSize.y));
+    float2 gradBase = gradRoundedBox(p, halfSize, gradRadius);
+    float2 grad = gradBase;
+    if (depthEffect > 0.5) {
+        float2 radial = p / max(length(p), 0.0001);
+        float2 blended = gradBase + radial;
+        grad = blended / max(length(blended), 0.0001);
+    }
+    return content.eval(coord + disp * grad);
+}
+"""
+
+private const val GLASS_LENS_DISPERSION_AGSL = """
+uniform shader content;
+uniform float2 panelSize;
+uniform float2 panelOrigin;
+uniform float cornerRadius;
+uniform float bandHeight;
+uniform float amount;
+uniform float depthEffect;
+uniform float chromaticAberration;
+
+$GLASS_LENS_SDF
+
+half4 main(float2 coord) {
+    float2 halfSize = panelSize * 0.5;
+    float2 p = coord - panelOrigin - halfSize;
+    float d = roundedBox(p, halfSize, cornerRadius);
+    if (d > 0.0 || -d >= bandHeight) {
         return content.eval(coord);
     }
-    float t = 1.0 + d / bandHeight;
-    return content.eval(coord + (gradient / magnitude) * (t * t * amount));
+    float sd = min(d, 0.0);
+    float disp = circleMap(1.0 - -sd / bandHeight) * amount;
+    float gradRadius = min(cornerRadius * 1.5, min(halfSize.x, halfSize.y));
+    float2 gradBase = gradRoundedBox(p, halfSize, gradRadius);
+    float2 grad = gradBase;
+    if (depthEffect > 0.5) {
+        float2 radial = p / max(length(p), 0.0001);
+        float2 blended = gradBase + radial;
+        grad = blended / max(length(blended), 0.0001);
+    }
+    float2 refrCoord = coord + disp * grad;
+    float dispersion = chromaticAberration * ((p.x * p.y) / max(halfSize.x * halfSize.y, 1.0));
+    float2 offset = disp * grad * dispersion;
+    half4 base = content.eval(refrCoord);
+    half4 red = content.eval(refrCoord + offset);
+    half4 blue = content.eval(refrCoord - offset);
+    return half4(red.r, base.g, blue.b, base.a);
 }
 """
 

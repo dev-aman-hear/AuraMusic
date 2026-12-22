@@ -45,3 +45,12 @@
     public static **[] values();
     public static ** valueOf(java.lang.String);
 }
+
+-dontwarn com.fasterxml.jackson.databind.deser.std.StdDeserializer
+-dontwarn com.fasterxml.jackson.databind.ser.std.StdSerializer
+-dontwarn com.spotify.base.annotations.NotNull
+
+# Suppress SDK debug output during Spotify authorization.
+-assumenosideeffects class android.util.Log {
+    public static int d(...);
+}

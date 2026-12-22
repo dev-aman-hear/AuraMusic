@@ -127,6 +127,7 @@ import com.aman.auramusic.ui.theme.engine.ThemePreset
 import com.aman.auramusic.ui.theme.engine.ThemeProvider
 import com.aman.auramusic.ui.theme.engine.ThemeTokens
 import com.aman.auramusic.ui.theme.engine.glassFrost
+import com.aman.auramusic.ui.themes.applemusic.exhaleSpecularRim
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -222,7 +223,8 @@ fun LiquidCapsuleDockMorphContainer(
     }
     if (allEntries.isEmpty()) return
 
-    val searchEntry = if (style.separatesSearch) {
+    val separateSearch = style.floating && tuning.separateSearchOrb
+    val searchEntry = if (separateSearch) {
         allEntries.firstOrNull { it.destination == AuraNavDestination.SEARCH }
             ?: tabEntryFor(AuraNavDestination.SEARCH, tokens.preset)
     } else {
@@ -268,13 +270,19 @@ fun LiquidCapsuleDockMorphContainer(
     }
 
     val leftCapsuleContent: @Composable () -> Unit = {
-        val entriesForMain = if (style.separatesSearch && mainEntries.isNotEmpty()) mainEntries else allEntries
+        val entriesForMain = if (separateSearch && mainEntries.isNotEmpty()) mainEntries else allEntries
+        val barShape = if (morph > 0.72f) CircleShape else mainShape
+        // Keep outer Box unclipped so Exhale's lifted selection pill can rise past the capsule edge.
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(barHeight)
-                .navSurfaceMaterial(style, tuning, colors, glass, if (morph > 0.72f) CircleShape else mainShape, depth)
         ) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .navSurfaceMaterial(style, tuning, colors, glass, barShape, depth)
+            )
             if (morph < 0.96f) {
                 Box(
                     modifier = Modifier
@@ -289,8 +297,9 @@ fun LiquidCapsuleDockMorphContainer(
                         colors = colors,
                         motion = motion,
                         compaction = morph,
-                        indicatorAlpha = if (style.separatesSearch) 1f - detach.coerceIn(0f, 1f) else 1f,
+                        indicatorAlpha = if (separateSearch) 1f - detach.coerceIn(0f, 1f) else 1f,
                         enableDragScrub = morph < 0.1f,
+                        glass = glass,
                         onSelectTab = { tab ->
                             if (morph > 0.4f) onExpandDock() else onSelectTab(tab)
                         },
@@ -314,7 +323,7 @@ fun LiquidCapsuleDockMorphContainer(
                     Icon(
                         imageVector = activeMainEntry.selectedIcon,
                         contentDescription = "Expand navigation",
-                        tint = if (style == AuraNavStyle.LiquidCapsule) colors.mark else colors.onIndicator,
+                        tint = if (style == AuraNavStyle.LiquidCapsule || style == AuraNavStyle.ExhaleGlass) colors.mark else colors.onIndicator,
                         modifier = Modifier
                             .size(tuning.iconDp.dp)
                             .graphicsLayer {
@@ -478,7 +487,7 @@ private data class NavExpansionSpec(
 )
 
 private fun navExpansionFor(style: AuraNavStyle): NavExpansionSpec = when (style) {
-    AuraNavStyle.LiquidGlass, AuraNavStyle.LiquidCapsule -> NavExpansionSpec(0.95f, 11.5.sp, 6.dp, 4.dp)
+    AuraNavStyle.ExhaleGlass, AuraNavStyle.LiquidGlass, AuraNavStyle.LiquidCapsule -> NavExpansionSpec(0.95f, 11.5.sp, 6.dp, 4.dp)
     AuraNavStyle.YtMusic -> NavExpansionSpec(0.80f, 11.5.sp, 5.dp, 4.dp)
 }
 
@@ -603,6 +612,7 @@ private fun rememberStyledNavColors(
         tuning.surfaceTone,
         tuning.indicatorTone,
         tuning.inactiveAlpha,
+        tuning.puckOpacity,
         tuning.indicator,
         tokens,
         dynamicPrimary,
@@ -645,16 +655,17 @@ private fun rememberStyledNavColors(
             }
         }
 
+        val puckAlpha = (tuning.puckOpacity.coerceIn(10, 100) / 100f)
         val (indicator, onIndicatorSeed) = when (tuning.indicatorTone) {
             NavIndicatorTone.Tonal -> {
-                val fill = lerpColor(tintedSurface, accent, if (isLight) 0.20f else 0.28f)
+                val fill = lerpColor(tintedSurface, accent, if (isLight) (puckAlpha * 0.85f).coerceIn(0.10f, 0.55f) else (puckAlpha * 1.1f).coerceIn(0.12f, 0.65f))
                 fill to lerpColor(accent, baseContent, 0.35f)
             }
-            NavIndicatorTone.Vivid -> accent to (if (navContrastRatio(Color.Black, accent) > navContrastRatio(Color.White, accent)) Color.Black else Color.White)
+            NavIndicatorTone.Vivid -> accent.copy(alpha = (0.65f + 0.35f * puckAlpha).coerceIn(0.65f, 1f)) to (if (navContrastRatio(Color.Black, accent) > navContrastRatio(Color.White, accent)) Color.Black else Color.White)
             NavIndicatorTone.Neutral -> {
-                val fill = if (isLight) Color.White.copy(alpha = 0.94f) else Color.White.copy(alpha = 0.22f)
+                val fill = if (isLight) Color.White.copy(alpha = (0.55f + 0.43f * puckAlpha).coerceIn(0.55f, 0.98f)) else Color.White.copy(alpha = puckAlpha.coerceIn(0.12f, 0.65f))
                 val solidUnder = lerpColor(tintedSurface, fill.copy(alpha = 1f), fill.alpha)
-                fill to (if (style == AuraNavStyle.LiquidCapsule) accent else baseContent).navReadableOn(solidUnder, NavIconContrast)
+                fill to (if (style == AuraNavStyle.LiquidCapsule || style == AuraNavStyle.ExhaleGlass) accent else baseContent).navReadableOn(solidUnder, NavIconContrast)
             }
         }
 
@@ -736,35 +747,41 @@ private fun Modifier.navSurfaceMaterial(
     shape: Shape,
     depth: Float
 ): Modifier {
-    val liquid = style == AuraNavStyle.LiquidCapsule || style == AuraNavStyle.LiquidGlass
+    val liquid = style.floating
     val opacity = tuning.opacity.coerceIn(50, 100) / 100f
-    val elevation = if (style.floating) (8f + 10f * depth).dp else 0.dp
+    val elevation = if (style.floating) (14f + 10f * depth).dp else 0.dp
+    val rimStrength = (tuning.rimOpacity.coerceIn(0, 100) / 100f) * (if (colors.isLight) 0.85f else 1.12f)
 
     val shadowMod = if (style.floating) {
         Modifier.shadow(
             elevation = elevation,
             shape = shape,
-            ambientColor = Color.Black.copy(alpha = if (colors.isLight) 0.16f else 0.32f),
-            spotColor = Color.Black.copy(alpha = if (colors.isLight) 0.22f else 0.42f)
+            ambientColor = Color.Black.copy(alpha = if (colors.isLight) 0.12f else 0.28f),
+            spotColor = Color.Black.copy(alpha = if (colors.isLight) 0.18f else 0.36f)
         )
     } else {
         Modifier
     }
 
     val fillMod = if (liquid) {
-        val frosted = colors.surface.copy(alpha = opacity * (if (colors.isLight) 0.80f else 0.72f))
-        val fallback = colors.surface.copy(alpha = maxOf(opacity, 0.90f))
+        // Exhale DockGlassSpec: clear lens glass with smoky film scaled smoothly by Navigation Studio's Opacity slider.
+        val opacityT = ((opacity - 0.50f) / 0.50f).coerceIn(0f, 1f)
+        val filmColor = if (colors.isLight) Color(0xFFFAFAFA) else Color(0xFF1C1C20)
+        val frostedAlpha = if (colors.isLight) 0.32f + 0.44f * opacityT else 0.18f + 0.50f * opacityT
+        val frosted = filmColor.copy(alpha = frostedAlpha)
+        val fallback = colors.surface.copy(alpha = maxOf(opacity, 0.86f))
         val sheen = Brush.verticalGradient(
-            0f to Color.White.copy(alpha = if (colors.isLight) 0.50f else 0.22f),
-            0.44f to Color.Transparent,
+            0f to Color.White.copy(alpha = if (colors.isLight) 0.46f else 0.18f),
+            0.38f to Color.White.copy(alpha = if (colors.isLight) 0.10f else 0.03f),
             1f to Color.Black.copy(alpha = if (colors.isLight) 0.03f else 0.08f)
         )
         if (glass != null) {
             Modifier.glassFrost(
                 state = glass,
-                blurRadius = 32.dp,
+                blurRadius = tuning.blurDp.dp,
                 refractionShape = shape,
                 followsLook = true,
+                allowOutsideThemePreset = true,
                 onDrawFrosted = {
                     drawRect(frosted)
                     drawRect(sheen)
@@ -803,7 +820,7 @@ private fun Modifier.navSurfaceMaterial(
     }
 
     val borderMod = when {
-        liquid -> Modifier.border(1.dp, liquidCapsuleRim(!colors.isLight), shape)
+        liquid -> Modifier.exhaleSpecularRim(shape, strength = rimStrength.coerceIn(0f, 1f), width = 0.85.dp)
         style == AuraNavStyle.YtMusic -> Modifier
         style.floating -> Modifier.border(0.75.dp, colors.rim, shape)
         else -> Modifier.drawBehind {
@@ -849,7 +866,8 @@ fun LevyraStyledNavigationBar(
     }
     if (allEntries.isEmpty()) return
 
-    val searchEntry = if (style.separatesSearch) {
+    val separateSearch = style.floating && tuning.separateSearchOrb
+    val searchEntry = if (separateSearch) {
         allEntries.firstOrNull { it.destination == AuraNavDestination.SEARCH }
             ?: tabEntryFor(AuraNavDestination.SEARCH, tokens.preset)
     } else {
@@ -859,7 +877,7 @@ fun LevyraStyledNavigationBar(
         if (searchEntry == null) allEntries else allEntries.filterNot { it.destination == AuraNavDestination.SEARCH }
     }
 
-    val collapsible = style != AuraNavStyle.YtMusic
+    val collapsible = style.floating && tuning.scrollCollapse
     val targetHeight = if (isMinimized && collapsible) {
         (tuning.heightDp - 12).coerceAtLeast(48).dp
     } else {
@@ -881,7 +899,7 @@ fun LevyraStyledNavigationBar(
 
     val insetModifier = if (applySystemInset) Modifier.navigationBarsPadding() else Modifier
 
-    if (style.separatesSearch && searchEntry != null && mainEntries.isNotEmpty()) {
+    if (separateSearch && searchEntry != null && mainEntries.isNotEmpty()) {
         val searchSelected = selectedTab == searchEntry.tab
         val detach by animateFloatAsState(
             targetValue = if (searchSelected) 1f else 0f,
@@ -902,25 +920,34 @@ fun LevyraStyledNavigationBar(
                 ),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            StyledTabContainer(
-                entries = mainEntries,
-                selectedTab = selectedTab,
-                style = style,
-                tuning = tuning,
-                colors = colors,
-                motion = motion,
-                compaction = compaction,
-                indicatorAlpha = 1f - detach.coerceIn(0f, 1f),
-                enableDragScrub = true,
-                onSelectTab = { tab ->
-                    if (isMinimized) onExpandFromMinimized()
-                    onSelectTab(tab)
-                },
+            Box(
                 modifier = Modifier
                     .weight(1f)
                     .height(barHeight)
-                    .navSurfaceMaterial(style, tuning, colors, glass, mainShape, depth)
-            )
+            ) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .navSurfaceMaterial(style, tuning, colors, glass, mainShape, depth)
+                )
+                StyledTabContainer(
+                    entries = mainEntries,
+                    selectedTab = selectedTab,
+                    style = style,
+                    tuning = tuning,
+                    colors = colors,
+                    motion = motion,
+                    compaction = compaction,
+                    indicatorAlpha = 1f - detach.coerceIn(0f, 1f),
+                    enableDragScrub = true,
+                    glass = glass,
+                    onSelectTab = { tab ->
+                        if (isMinimized) onExpandFromMinimized()
+                        onSelectTab(tab)
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
             Spacer(modifier = Modifier.width(orbGap))
             StyledSearchOrb(
                 entry = searchEntry,
@@ -959,9 +986,12 @@ fun LevyraStyledNavigationBar(
             modifier = modifier
                 .fillMaxWidth()
                 .then(if (style.floating) insetModifier.then(outerPaddingMod) else Modifier)
-                .then(surfaceModifier)
-                .then(if (!style.floating) insetModifier else Modifier)
         ) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .then(surfaceModifier)
+            )
             StyledTabContainer(
                 entries = allEntries,
                 selectedTab = selectedTab,
@@ -972,12 +1002,14 @@ fun LevyraStyledNavigationBar(
                 compaction = compaction,
                 indicatorAlpha = 1f,
                 enableDragScrub = style.floating,
+                glass = glass,
                 onSelectTab = { tab ->
                     if (isMinimized) onExpandFromMinimized()
                     onSelectTab(tab)
                 },
                 modifier = Modifier
                     .fillMaxWidth()
+                    .then(if (!style.floating) insetModifier else Modifier)
                     .height(barHeight)
             )
         }
@@ -995,16 +1027,33 @@ private fun StyledTabContainer(
     compaction: Float,
     indicatorAlpha: Float,
     enableDragScrub: Boolean,
+    glass: GlassBackdropState?,
     onSelectTab: (AppleMusicTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val isRtl = androidx.compose.ui.platform.LocalLayoutDirection.current == LayoutDirection.Rtl
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     val selectedIndex = entries.indexOfFirst { it.tab == selectedTab }
     var parkedIndex by remember { mutableIntStateOf(0) }
     if (selectedIndex >= 0) {
         SideEffect { parkedIndex = selectedIndex }
     }
     val restingIndex = if (selectedIndex >= 0) selectedIndex else parkedIndex.coerceIn(0, entries.lastIndex)
+
+    val useExhaleLiftedPill = style.floating &&
+        tuning.liftedPill &&
+        (tuning.indicator == NavIndicator.Floating || tuning.indicator == NavIndicator.Pill || tuning.indicator == NavIndicator.Morph)
+    val exhalePill = remember(scope) { ExhalePillMotion(scope, restingIndex) }
+    exhalePill.reduceMotion = !motion.animated || !android.animation.ValueAnimator.areAnimatorsEnabled()
+    androidx.compose.runtime.LaunchedEffect(restingIndex, useExhaleLiftedPill) {
+        if (useExhaleLiftedPill) {
+            exhalePill.animateTo(restingIndex)
+        } else {
+            exhalePill.snapTo(restingIndex)
+        }
+    }
 
     var isDragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(restingIndex.toFloat()) }
@@ -1026,28 +1075,39 @@ private fun StyledTabContainer(
     val gap = tuning.spacingDp.dp
 
     val dragModifier = if (enableDragScrub && !useExpanding && entries.size > 1) {
-        Modifier.pointerInput(entries, selectedTab, tuning.haptics) {
+        Modifier.pointerInput(entries, selectedTab, tuning.haptics, useExhaleLiftedPill) {
             detectHorizontalDragGestures(
                 onDragStart = { start ->
                     isDragging = true
                     val slot = (size.width / entries.size.toFloat()).coerceAtLeast(1f)
-                    dragFraction = ((start.x / slot) - 0.5f).coerceIn(0f, entries.lastIndex.toFloat())
+                    val initial = ((start.x / slot) - 0.5f).coerceIn(0f, entries.lastIndex.toFloat())
+                    dragFraction = initial
+                    if (useExhaleLiftedPill) {
+                        exhalePill.startDrag()
+                        exhalePill.dragTo(initial)
+                    }
                 },
                 onHorizontalDrag = { change, _ ->
                     change.consume()
                     val slot = (size.width / entries.size.toFloat()).coerceAtLeast(1f)
-                    dragFraction = ((change.position.x / slot) - 0.5f).coerceIn(0f, entries.lastIndex.toFloat())
+                    val next = ((change.position.x / slot) - 0.5f).coerceIn(0f, entries.lastIndex.toFloat())
+                    dragFraction = next
+                    if (useExhaleLiftedPill) exhalePill.dragTo(next)
                 },
                 onDragEnd = {
                     val idx = dragFraction.roundToInt().coerceIn(0, entries.lastIndex)
                     isDragging = false
+                    if (useExhaleLiftedPill) exhalePill.release(idx)
                     val picked = entries[idx].tab
                     if (picked != selectedTab && tuning.haptics) {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     }
                     onSelectTab(picked)
                 },
-                onDragCancel = { isDragging = false }
+                onDragCancel = {
+                    isDragging = false
+                    if (useExhaleLiftedPill) exhalePill.release(restingIndex)
+                }
             )
         }
     } else {
@@ -1068,53 +1128,124 @@ private fun StyledTabContainer(
             )
         } else {
             val slotWidth = ((maxWidth - pad * 2 - gap * (entries.size - 1)) / entries.size).coerceAtLeast(0.dp)
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { alpha = indicatorAlpha }
-                    .drawBehind {
-                        drawStyledIndicator(
+            if (useExhaleLiftedPill) {
+                val barHeightPx = with(density) { maxHeight.toPx() }
+                val padPx = with(density) { pad.toPx() }
+                val gapPx = with(density) { gap.toPx() }
+                val slotPx = with(density) { slotWidth.toPx() }
+                val (insetPx, restW, restH) = with(density) {
+                    val inset = 4.dp.toPx()
+                    val scale = tuning.indicatorScale / 100f
+                    val w = (slotPx - 4.dp.toPx()).coerceAtLeast(38.dp.toPx()) * (0.90f + 0.10f * scale)
+                    val h = (barHeightPx - inset * 2f).coerceAtLeast(28.dp.toPx())
+                    Triple(inset, w, h)
+                }
+                val liftedH = barHeightPx + with(density) { ExhalePillLiftGrow.toPx() }
+                val liftedW = if (restH > 0f) liftedH * (restW / restH) else restW
+                exhalePill.stepDp = (slotPx + gapPx) / density.density
+                val restSize = Size(restW, restH)
+                val liftedSize = Size(liftedW, liftedH)
+                val centerFor: (Float) -> Offset = { pos ->
+                    val visual = if (isRtl) entries.lastIndex - pos else pos
+                    val cx = padPx + visual * (slotPx + gapPx) + slotPx / 2f
+                    Offset(cx, barHeightPx / 2f)
+                }
+                if (indicatorAlpha > 0.01f) {
+                    ExhaleSelectionLensPill(
+                        motion = exhalePill,
+                        fillColor = colors.indicator,
+                        isLightBar = colors.isLight,
+                        rimOpacity = tuning.rimOpacity / 100f,
+                        glass = glass,
+                        modifier = Modifier
+                            .matchParentSize()
+                            .graphicsLayer { alpha = indicatorAlpha }
+                            .exhalePillPlacement(
+                                center = { centerFor(exhalePill.position) },
+                                size = { exhalePill.liveSize(restSize, liftedSize) }
+                            )
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = pad)
+                        .selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(gap),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    entries.forEachIndexed { index, entry ->
+                        val isSelected = if (isDragging) {
+                            dragFraction.roundToInt().coerceIn(0, entries.lastIndex) == index
+                        } else {
+                            entry.tab == selectedTab
+                        }
+                        StyledTabButton(
+                            entry = entry,
+                            isSelected = isSelected,
                             tuning = tuning,
-                            floating = style.floating,
-                            startPx = pad.toPx(),
-                            slotPx = slotWidth.toPx(),
-                            gapPx = gap.toPx(),
-                            position = displayPos,
-                            restingIndex = restingIndex,
-                            lastIndex = entries.lastIndex,
-                            stretch = motion.stretch + dragLift * 0.14f,
-                            colors = colors
+                            colors = colors,
+                            motion = motion,
+                            compaction = compaction,
+                            onClick = {
+                                if (entry.tab != selectedTab && tuning.haptics) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                exhalePill.animateTo(index)
+                                onSelectTab(entry.tab)
+                            }
                         )
                     }
-            )
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = pad)
-                    .selectableGroup(),
-                horizontalArrangement = Arrangement.spacedBy(gap),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                entries.forEachIndexed { index, entry ->
-                    val isSelected = if (isDragging) {
-                        dragFraction.roundToInt().coerceIn(0, entries.lastIndex) == index
-                    } else {
-                        entry.tab == selectedTab
-                    }
-                    StyledTabButton(
-                        entry = entry,
-                        isSelected = isSelected,
-                        tuning = tuning,
-                        colors = colors,
-                        motion = motion,
-                        compaction = compaction,
-                        onClick = {
-                            if (entry.tab != selectedTab && tuning.haptics) {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            }
-                            onSelectTab(entry.tab)
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = indicatorAlpha }
+                        .drawBehind {
+                            drawStyledIndicator(
+                                tuning = tuning,
+                                floating = style.floating,
+                                startPx = pad.toPx(),
+                                slotPx = slotWidth.toPx(),
+                                gapPx = gap.toPx(),
+                                position = displayPos,
+                                restingIndex = restingIndex,
+                                lastIndex = entries.lastIndex,
+                                stretch = motion.stretch + dragLift * 0.14f,
+                                colors = colors
+                            )
                         }
-                    )
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = pad)
+                        .selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(gap),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    entries.forEachIndexed { index, entry ->
+                        val isSelected = if (isDragging) {
+                            dragFraction.roundToInt().coerceIn(0, entries.lastIndex) == index
+                        } else {
+                            entry.tab == selectedTab
+                        }
+                        StyledTabButton(
+                            entry = entry,
+                            isSelected = isSelected,
+                            tuning = tuning,
+                            colors = colors,
+                            motion = motion,
+                            compaction = compaction,
+                            onClick = {
+                                if (entry.tab != selectedTab && tuning.haptics) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                onSelectTab(entry.tab)
+                            }
+                        )
+                    }
                 }
             }
         }

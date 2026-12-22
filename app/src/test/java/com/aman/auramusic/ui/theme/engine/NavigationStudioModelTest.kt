@@ -115,4 +115,76 @@ class NavigationStudioModelTest {
             assertEquals(AuraNavStyle.LiquidCapsule, AuraNavStyle.from(removed))
         }
     }
+
+    @Test
+    fun exhaleGlassDefaultsAndOpticsRoundTripAndClampCleanly() {
+        val exhale = NavigationStudioSettings().withStyle(AuraNavStyle.ExhaleGlass)
+        val defaults = exhale.activeTuning()
+        assertTrue(exhale.style.floating)
+        assertTrue(defaults.liftedPill)
+        assertTrue(defaults.separateSearchOrb)
+        assertTrue(defaults.scrollCollapse)
+        assertTrue(defaults.depthEffect)
+        assertEquals(9, defaults.blurDp)
+        assertEquals(180, defaults.vibrancy)
+
+        val customized = exhale.updateTuning(AuraNavStyle.ExhaleGlass) {
+            it.copy(
+                blurDp = 16,
+                vibrancy = 195,
+                lensHeight = 72,
+                lensAmount = 84,
+                rimOpacity = 70,
+                puckOpacity = 32,
+                chromaticAberration = true,
+                depthEffect = false,
+                liftedPill = false,
+                separateSearchOrb = false,
+                scrollCollapse = false
+            )
+        }
+        val roundTripped = NavigationStudioSettings.decode(customized.encode())
+        assertEquals(AuraNavStyle.ExhaleGlass, roundTripped.style)
+        val t = roundTripped.activeTuning()
+        assertEquals(16, t.blurDp)
+        assertEquals(195, t.vibrancy)
+        assertEquals(72, t.lensHeight)
+        assertEquals(84, t.lensAmount)
+        assertEquals(70, t.rimOpacity)
+        assertEquals(32, t.puckOpacity)
+        assertTrue(t.chromaticAberration)
+        assertFalse(t.depthEffect)
+        assertFalse(t.liftedPill)
+        assertFalse(t.separateSearchOrb)
+        assertFalse(t.scrollCollapse)
+
+        val clamped = NavTuning(
+            blurDp = 999,
+            vibrancy = -5,
+            lensHeight = 140,
+            lensAmount = -10,
+            rimOpacity = 250,
+            puckOpacity = 1,
+            separateSearchOrb = true,
+            scrollCollapse = true
+        ).normalized(AuraNavStyle.YtMusic)
+        assertEquals(NavTuning.BLUR_RANGE.last, clamped.blurDp)
+        assertEquals(0, clamped.vibrancy)
+        assertEquals(100, clamped.lensHeight)
+        assertEquals(0, clamped.lensAmount)
+        assertEquals(100, clamped.rimOpacity)
+        assertEquals(NavTuning.PUCK_OPACITY_RANGE.first, clamped.puckOpacity)
+        assertFalse(clamped.separateSearchOrb)
+        assertFalse(clamped.scrollCollapse)
+    }
+
+    @Test
+    fun legacyJsonWithoutExhaleFieldsDecodesWithDefaults() {
+        val legacyJson = """{"version":1,"style":"liquid_glass","tunings":{"liquid_glass":{"height":68,"corner":32}}}"""
+        val decoded = NavigationStudioSettings.decode(legacyJson)
+        assertEquals(AuraNavStyle.LiquidGlass, decoded.style)
+        assertEquals(68, decoded.activeTuning().heightDp)
+        assertEquals(12, decoded.activeTuning().blurDp)
+        assertTrue(decoded.activeTuning().liftedPill)
+    }
 }

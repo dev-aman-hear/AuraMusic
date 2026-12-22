@@ -95,10 +95,11 @@ fun AppleMusicLibraryScreen(
     var importUrl by remember { mutableStateOf("") }
     var importTitle by remember { mutableStateOf("") }
 
+    val auraTokens = com.aman.auramusic.ui.theme.auratokens.AuraTheme.tokens
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(AppleMusicDesign.background)
+            .background(auraTokens.background)
     ) {
         LazyColumn(
             state = listState,
@@ -107,7 +108,7 @@ fun AppleMusicLibraryScreen(
                 top = statusBarTop + 8.dp,
                 bottom = contentPadding.calculateBottomPadding()
             ),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+            verticalArrangement = Arrangement.spacedBy(AppleMusicDesign.sectionGap)
         ) {
             item(key = "am-lib-title") {
                 AppleMusicLargeTitle(
@@ -122,11 +123,11 @@ fun AppleMusicLibraryScreen(
                             if (recentlyAddedItems.isNotEmpty()) {
                                 Text(
                                     text = if (isEditing) "Done" else "Edit",
-                                    color = AppleMusicDesign.accent,
+                                    color = auraTokens.activeTabAccent,
                                     fontSize = 17.sp,
                                     fontWeight = FontWeight.Normal,
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(AppleMusicDesign.cornerS))
+                                        .clip(RoundedCornerShape(auraTokens.thumbnailCornerRadius))
                                         .clickable { isEditing = !isEditing }
                                         .padding(horizontal = 8.dp, vertical = 6.dp)
                                 )
@@ -135,8 +136,8 @@ fun AppleMusicLibraryScreen(
                                 modifier = Modifier
                                     .size(34.dp)
                                     .clip(CircleShape)
-                                    .background(AppleMusicDesign.raised)
-                                    .border(0.5.dp, AppleMusicDesign.chromeStroke, CircleShape)
+                                    .background(auraTokens.elevatedSurface)
+                                    .border(auraTokens.cardBorderWidth, auraTokens.cardBorder, CircleShape)
                                     .clickable { showImportDialog = true },
                                 contentAlignment = Alignment.Center
                             ) {
@@ -401,7 +402,7 @@ fun AppleMusicLibraryScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Paste a YouTube Music playlist or album URL to add it to your Library.",
+                        text = "Paste a public Spotify playlist link or a YouTube Music playlist or album URL.",
                         fontSize = 13.sp
                     )
                     OutlinedTextField(

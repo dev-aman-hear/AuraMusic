@@ -1,32 +1,37 @@
 package com.aman.auramusic.ui.themes.applemusic
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.*
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.dp
-import com.aman.auramusic.online.model.AuraHomeFeed
-import com.aman.auramusic.online.model.OnlineSong
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.*
+import com.aman.auramusic.online.model.*
+import com.aman.auramusic.online.network.piped.BrowseItemKind
+import com.aman.auramusic.online.network.piped.BrowseSectionItem
+import com.aman.auramusic.online.network.piped.BrowseShelf
+import com.aman.auramusic.online.network.piped.CategoryBrowsePage
+import com.aman.auramusic.online.network.piped.MoodGenreCategory
 import com.aman.auramusic.ui.applemusic.ScrollMinimizeEffect
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun AppleMusicHomeScreen(
     contentPadding: PaddingValues,
+    releaseAlbums: List<com.aman.auramusic.online.model.OnlinePlaylist> = emptyList(),
+    community: List<com.aman.auramusic.online.model.OnlinePlaylist> = emptyList(),
+    openCollection: (com.aman.auramusic.online.model.OnlinePlaylist) -> Unit = {},
     onHeroClick: (title: String, subtitle: String) -> Unit,
     onCardClick: (title: String, subtitle: String) -> Unit,
     liveSongs: List<OnlineSong> = emptyList(),
@@ -34,6 +39,10 @@ fun AppleMusicHomeScreen(
     liveArtists: List<Pair<String, String?>> = emptyList(),
     homeFeed: AuraHomeFeed = AuraHomeFeed(),
     currentTrackId: String? = null,
+    nowPlayingArtworkUrl: String? = null,
+    moodCategories: List<MoodGenreCategory> = emptyList(),
+    onLoadMoodSongs: suspend (String) -> List<OnlineSong> = { emptyList() },
+    onLoadMoodCategoryPage: suspend (String, String?) -> CategoryBrowsePage = { _, _ -> CategoryBrowsePage("", emptyList()) },
     onOnlineSongClick: (OnlineSong, List<OnlineSong>) -> Unit = { _, _ -> },
     onMoreClick: (String, String) -> Unit = { _, _ -> },
     onArtistClick: (String) -> Unit = {},
@@ -43,269 +52,282 @@ fun AppleMusicHomeScreen(
     listState: LazyListState = rememberLazyListState(),
     modifier: Modifier = Modifier
 ) {
-    ScrollMinimizeEffect(listState = listState, onScrollMinimizeChange = onScrollMinimizeChange)
-    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val effectiveFeed = remember(homeFeed, liveSongs, recentlyPlayedSongs) {
-        if (liveSongs.isEmpty() && recentlyPlayedSongs.isEmpty()) {
-            com.aman.auramusic.online.model.AuraSeedCatalog.homeFeedFallback(homeFeed)
-        } else homeFeed
-    }
-    val year = effectiveFeed.year
-
-    val fallbackPool = remember(liveSongs, recentlyPlayedSongs, effectiveFeed) {
-        (liveSongs + recentlyPlayedSongs + effectiveFeed.trendingSongs).distinctBy { it.id }
-    }
-    val recentPool = remember(recentlyPlayedSongs, fallbackPool) {
-        recentlyPlayedSongs.ifEmpty { fallbackPool }.take(16)
-    }
-    val topSongsPool = remember(effectiveFeed.topSongsOfYear, effectiveFeed.trendingSongs, fallbackPool) {
-        effectiveFeed.topSongsOfYear.ifEmpty { effectiveFeed.trendingSongs }.ifEmpty { fallbackPool }.take(16)
-    }
-    val newAlbumsPool = remember(effectiveFeed.newAlbums, effectiveFeed.recentReleases) {
-        effectiveFeed.newAlbums.ifEmpty { effectiveFeed.recentReleases }
-            .distinctBy { (it.album.ifBlank { it.title }).trim().lowercase() }
-            .take(12)
-    }
-
-    // Build the editorial hero from real feed entries; fall back to seed catalog on first launch.
-    val heroPool = remember(
-        effectiveFeed.bestNewSongs,
-        effectiveFeed.newThisWeek,
-        effectiveFeed.trendingSongs,
-        liveSongs,
-        recentlyPlayedSongs
-    ) {
-        (effectiveFeed.bestNewSongs + effectiveFeed.newThisWeek + effectiveFeed.trendingSongs + liveSongs + recentlyPlayedSongs)
-            .distinctBy { it.id }
-            .take(5)
-    }
-    val heroItems = remember(heroPool) {
-        heroPool.mapIndexed { idx, song ->
-            AppleMusicHeroModel(
-                key = "am_live_hero_${song.id}",
-                heading = when (idx) {
-                    0 -> "FEATURED FOR YOU"
-                    1 -> "NEW MUSIC"
-                    else -> "TRENDING NOW"
-                },
-                title = song.title,
-                subtitle = song.artist,
-                description = song.album.takeIf { it.isNotBlank() } ?: "Listen now",
-                imageUrl = song.artworkUrl,
-                coverUrl = song.artworkUrl,
-                backgroundColor = null,
-                onClick = { onOnlineSongClick(song, heroPool) }
-            )
-        }
-    }
-
-    val newAlbumCards = remember(newAlbumsPool) {
-        newAlbumsPool.mapIndexed { idx, song ->
-            AppleMusicCardModel(
-                key = "am_ios27_alb_${song.id}_$idx",
-                title = song.album.ifBlank { song.title },
-                subtitle = song.artist,
-                artworkUrl = song.artworkUrl,
-                onClick = { onOnlineSongClick(song, newAlbumsPool) }
-            )
-        }
-    }
-
-    val updatedPlaylistCards = remember(homeFeed.updatedPlaylists) {
-        homeFeed.updatedPlaylists.take(10).mapIndexed { idx, playlist ->
-            AppleMusicCardModel(
-                key = "am_live_playlist_${playlist.id}_$idx",
-                title = playlist.title,
-                subtitle = playlist.subtitle,
-                artworkUrl = playlist.artworkUrl,
-                onClick = { onCardClick(playlist.title, playlist.subtitle) }
-            )
-        }
-    }
-
-    val dailyTopSongs = remember(homeFeed.dailyTop100, homeFeed.topSongsOfYear) {
-        homeFeed.dailyTop100.ifEmpty { homeFeed.topSongsOfYear }.distinctBy { it.id }.take(20)
-    }
-
-    val artistCards = remember(liveArtists) {
-        liveArtists.distinctBy { it.first.trim().lowercase() }.mapIndexed { idx, (name, url) ->
-            AppleMusicCardModel(
-                key = "am_live_artist_${idx}_$name",
-                title = name,
-                subtitle = "",
-                artworkUrl = url.orEmpty(),
-                circular = true,
-                onClick = { onArtistClick(name) }
-            )
-        }
-    }
-
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(AppleMusicDesign.background)
-    ) {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                top = statusBarTop + 8.dp,
-                bottom = contentPadding.calculateBottomPadding()
-            ),
-            verticalArrangement = Arrangement.spacedBy(AppleMusicDesign.sectionGap)
-        ) {
-            item(key = "am-home-title") {
-                AppleMusicLargeTitle(
-                    title = "Home",
-                    moreLabel = "Settings",
-                    onMore = onProfileClick
+    ScrollMinimizeEffect(listState, onScrollMinimizeChange)
+    // Snapshot state lists may mutate without changing their identity.
+    val history = recentlyPlayedSongs.toList()
+    val live = liveSongs.toList()
+    val feed = remember(homeFeed, live, history) { homePlan(homeFeed, live, history) }
+    val chips = remember(moodCategories) {
+        if (moodCategories.isNotEmpty()) {
+            moodCategories.take(10).map { cat ->
+                HomeMoodChip(
+                    id = cat.cacheKey,
+                    label = cat.title,
+                    tint = Color(cat.colorArgb)
                 )
             }
-
-            item(key = "am-home-heroes") {
-                AppleMusicHeroCarousel(heroItems)
-            }
-
-            if (recentPool.isNotEmpty()) {
-                item(key = "am-home-recent") {
-                    Column {
-                        AppleMusicSectionHeader(
-                            title = "Recently Played",
-                            onSeeAll = { onSectionClick("Recently Played") }
-                        )
-                        AppleMusicSongColumns(
-                            tracks = recentPool,
-                            rows = 4,
-                            currentId = currentTrackId,
-                            onPlay = { song -> onOnlineSongClick(song, recentPool) },
-                            onMore = { song -> onMoreClick(song.title, song.artist) }
-                        )
-                    }
-                }
-            }
-
-            if (topSongsPool.isNotEmpty()) {
-                item(key = "am-home-top-songs") {
-                    Column {
-                        AppleMusicSectionHeader(
-                            title = "Top Songs of $year",
-                            onSeeAll = { onSectionClick("Top Songs of $year") }
-                        )
-                        AppleMusicSongColumns(
-                            tracks = topSongsPool,
-                            rows = 4,
-                            currentId = currentTrackId,
-                            onPlay = { song -> onOnlineSongClick(song, topSongsPool) },
-                            onMore = { song -> onMoreClick(song.title, song.artist) }
-                        )
-                    }
-                }
-            }
-
-            if (newAlbumCards.isNotEmpty()) {
-                item(key = "am-home-new-albums") {
-                    Column {
-                        AppleMusicSectionHeader(
-                            title = "New Albums",
-                            onSeeAll = { onSectionClick("New Albums") }
-                        )
-                        AppleMusicCardCarousel(newAlbumCards, rows = 1)
-                    }
-                }
-            }
-
-            if (homeFeed.bestNewSongs.isNotEmpty()) {
-                item(key = "am-home-best-new-songs") {
-                    Column {
-                        AppleMusicSectionHeader(
-                            title = "Best New Songs",
-                            onSeeAll = { onSectionClick("Best New Songs") }
-                        )
-                        AppleMusicSongColumns(
-                            tracks = homeFeed.bestNewSongs.take(16),
-                            rows = 4,
-                            currentId = currentTrackId,
-                            onPlay = { song -> onOnlineSongClick(song, homeFeed.bestNewSongs) },
-                            onMore = { song -> onMoreClick(song.title, song.artist) }
-                        )
-                    }
-                }
-            }
-
-            if (updatedPlaylistCards.isNotEmpty()) {
-                item(key = "am-home-playlists") {
-                    Column {
-                        AppleMusicSectionHeader(
-                            title = "Updated Playlists",
-                            onSeeAll = { onSectionClick("Updated Playlists") }
-                        )
-                        AppleMusicCardCarousel(updatedPlaylistCards, rows = 2)
-                    }
-                }
-            }
-
-            if (homeFeed.trendingSongs.isNotEmpty()) {
-                item(key = "am-home-trending-songs") {
-                    Column {
-                        AppleMusicSectionHeader(
-                            title = "Trending Songs",
-                            onSeeAll = { onSectionClick("Trending Songs") }
-                        )
-                        AppleMusicSongColumns(
-                            tracks = homeFeed.trendingSongs.take(16),
-                            rows = 4,
-                            currentId = currentTrackId,
-                            onPlay = { song -> onOnlineSongClick(song, homeFeed.trendingSongs) },
-                            onMore = { song -> onMoreClick(song.title, song.artist) }
-                        )
-                    }
-                }
-            }
-
-            if (dailyTopSongs.isNotEmpty()) {
-                item(key = "am-home-charts") {
-                    Column {
-                        AppleMusicSectionHeader(
-                            title = "Daily Top 100",
-                            onSeeAll = { onSectionClick("Top 100: Global") }
-                        )
-                        AppleMusicSongColumns(
-                            tracks = dailyTopSongs,
-                            rows = 4,
-                            currentId = currentTrackId,
-                            onPlay = { song -> onOnlineSongClick(song, dailyTopSongs) },
-                            onMore = { song -> onMoreClick(song.title, song.artist) }
-                        )
-                    }
-                }
-            }
-
-            if (artistCards.isNotEmpty()) {
-                item(key = "am-home-artists") {
-                    Column {
-                        AppleMusicSectionHeader(
-                            title = "Artists You Love",
-                            onSeeAll = { onSectionClick("Artists You Love") }
-                        )
-                        AppleMusicCardCarousel(artistCards, rows = 1)
-                    }
-                }
-            }
+        } else {
+            ExhaleHomeMoodChips
         }
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(statusBarTop + 12.dp)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            AppleMusicDesign.background,
-                            AppleMusicDesign.background.copy(alpha = 0.92f),
-                            Color.Transparent
-                        )
-                    )
-                )
+    }
+    var selectedMood by remember { mutableStateOf<HomeMoodChip?>(null) }
+    var moodShelves by remember { mutableStateOf<List<BrowseShelf>>(emptyList()) }
+    var moodLoading by remember { mutableStateOf(false) }
+    BackHandler(enabled = selectedMood != null) { selectedMood = null }
+    LaunchedEffect(selectedMood?.id) {
+        val chip = selectedMood
+        if (chip == null) {
+            moodShelves = emptyList()
+            moodLoading = false
+            return@LaunchedEffect
+        }
+        moodLoading = true
+        val matched = moodCategories.firstOrNull {
+            it.cacheKey == chip.id || it.title.equals(chip.label, ignoreCase = true)
+        }
+        val browse = if (matched != null) {
+            runCatching { onLoadMoodCategoryPage(matched.browseId, matched.params) }.getOrNull()
+        } else null
+        val fallback = if (browse?.shelves?.any { it.items.isNotEmpty() } != true) {
+            runCatching { onLoadMoodSongs("${chip.label} music hits") }.getOrDefault(emptyList())
+        } else emptyList()
+        moodShelves = resolveChipShelves(chip.label, browse, fallback)
+        moodLoading = false
+    }
+    val openMoodItem: (BrowseSectionItem, List<BrowseSectionItem>) -> Unit = { item, shelfItems ->
+        when (item.kind) {
+            BrowseItemKind.SONG -> {
+                val queue = shelfItems.mapNotNull { it.song }
+                val target = item.song
+                if (target != null) onOnlineSongClick(target, queue.ifEmpty { listOf(target) })
+            }
+            BrowseItemKind.ALBUM, BrowseItemKind.PLAYLIST -> {
+                item.playlist?.let(openCollection)
+            }
+            BrowseItemKind.ARTIST -> onArtistClick(item.title)
+        }
+    }
+    val portraits = liveArtists.toList()
+    val artists = remember(portraits, history, live, feed) {
+        (portraits + (history + feed.picks + live).map {
+            it.artist.substringBefore(", ").substringBefore(" & ") to it.artworkUrl
+        }).filter { it.first.isNotBlank() }.distinctBy { it.first.trim().lowercase() }.take(16)
+    }
+    val inset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val scrolledPx: () -> Float = remember(listState) {
+        {
+            if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset.toFloat()
+            else 1200f
+        }
+    }
+    val pageBackground = AppleMusicDesign.background
+    Box(modifier.fillMaxSize().background(pageBackground)) {
+        ExhaleHomeAmbientArtwork(
+            artworkUrl = nowPlayingArtworkUrl,
+            pageBackground = pageBackground,
+            scrolledPx = scrolledPx
         )
+        ExhaleHomeChipBackdrop(
+            chip = selectedMood,
+            pageBackground = pageBackground,
+            scrolledPx = scrolledPx
+        )
+        LazyColumn(Modifier.fillMaxSize(), state = listState,
+            contentPadding = PaddingValues(top = inset + 8.dp, bottom = contentPadding.calculateBottomPadding() + 24.dp),
+            verticalArrangement = Arrangement.spacedBy(22.dp)) {
+            item("title") { AppleMusicLargeTitle("Home", "Settings", onProfileClick) }
+            item("mood-filters") {
+                ExhaleHomeMoodFilterRow(
+                    chips = chips,
+                    selectedChip = selectedMood,
+                    onSelect = { selectedMood = it }
+                )
+            }
+            val activeMood = selectedMood
+            if (activeMood != null) {
+                if (moodLoading) {
+                    item("mood-loading") {
+                        Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(Modifier.size(28.dp), color = AppleMusicDesign.accent)
+                        }
+                    }
+                } else if (moodShelves.isEmpty()) {
+                    item("mood-empty") {
+                        Text(
+                            "No picks found for ${activeMood.label}.",
+                            color = AppleMusicDesign.secondaryLabel,
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 24.dp)
+                        )
+                    }
+                } else {
+                    // Exhale-style multi-shelf chip feed (matching Search category pages):
+                    // shelf 0 renders as editorial wide cards; shelves 1+ render as titled horizontal carousels.
+                    moodShelves.forEachIndexed { index, shelf ->
+                        if (index == 0) {
+                            item(key = "mood-hero-${activeMood.id}") {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    if (shelf.title.isNotBlank()) {
+                                        AppleMusicSectionHeader(shelf.title)
+                                    }
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 20.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        items(shelf.items, key = { "mh_${it.kind}_${it.id}" }) { item ->
+                                            ExhaleEditorialBrowseCard(
+                                                item = item,
+                                                onClick = { openMoodItem(item, shelf.items) },
+                                                onMore = item.song?.let { s -> { onMoreClick(s.title, s.artist) } }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            item(key = "mood-shelf-${activeMood.id}-$index") {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    if (shelf.title.isNotBlank()) {
+                                        Text(
+                                            text = shelf.title,
+                                            fontSize = 22.sp,
+                                            lineHeight = 28.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            letterSpacing = (-0.26).sp,
+                                            color = AppleMusicDesign.label,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 20.dp)
+                                        )
+                                    }
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 20.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        items(shelf.items, key = { "ms${index}_${it.kind}_${it.id}" }) { item ->
+                                            ExhaleShelfBrowseCard(
+                                                item = item,
+                                                onClick = { openMoodItem(item, shelf.items) },
+                                                onMore = item.song?.let { s -> { onMoreClick(s.title, s.artist) } }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                if (feed.picks.isNotEmpty()) item("picks") {
+                    HomeRail("Top Picks", gap = 10.dp) {
+                        items(feed.picks, key = { it.id.ifBlank { it.title + it.artist } }) { song ->
+                            TopPick(song, currentTrackId == song.id, { onOnlineSongClick(song, feed.picks) },
+                                { onMoreClick(song.title, song.artist) })
+                        }
+                    }
+                }
+                if (artists.isNotEmpty()) item("artists") {
+                    HomeRail("Artists You Love", if (portraits.isEmpty()) null else ({ onSectionClick("Artists You Love") })) {
+                        items(artists, key = { it.first }) { (name, image) ->
+                            Column(Modifier.width(112.dp).clickable { onArtistClick(name) },
+                                horizontalAlignment = Alignment.CenterHorizontally) {
+                                AppleMusicArtworkFrame(image, name, CircleShape, Modifier.size(112.dp))
+                                Text(name, Modifier.padding(top = 7.dp), fontSize = 14.sp, color = AppleMusicDesign.label,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+                fun LazyListScope.songRail(key: String, title: String, songs: List<OnlineSong>) {
+                    if (songs.isEmpty()) return
+                    item(key) {
+                        HomeRail(title, { onSectionClick(title) }) {
+                            items(songs, key = { it.id.ifBlank { it.title + it.artist } }) { song ->
+                                val caption = song.title
+                                Column(Modifier.width(154.dp).combinedClickable(
+                                    onClick = { onOnlineSongClick(song, songs) },
+                                    onLongClick = { onMoreClick(song.title, song.artist) })) {
+                                    AppleMusicArtworkFrame(song.artworkUrl, caption, RoundedCornerShape(10.dp), Modifier.size(154.dp))
+                                    Text(caption, Modifier.padding(top = 6.dp), fontSize = 15.sp, fontWeight = FontWeight.Medium,
+                                        color = if (song.id == currentTrackId) AppleMusicDesign.accent else AppleMusicDesign.label,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(song.artist, fontSize = 14.sp, color = AppleMusicDesign.secondaryLabel,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    }
+                }
+                songRail("recent", "Recently Played", feed.recent)
+                fun LazyListScope.collections(title: String, entries: List<com.aman.auramusic.online.model.OnlinePlaylist>) {
+                    if (entries.isEmpty()) return
+                    item(title) {
+                        HomeRail(title, { onSectionClick(title) }) {
+                            items(entries.take(12), key = { it.id }) { entry ->
+                                Box(Modifier.width(154.dp)) {
+                                    AppleMusicSquareCard(AppleMusicCardModel(entry.id, entry.title, entry.subtitle, entry.artworkUrl) {
+                                        openCollection(entry)
+                                    })
+                                }
+                            }
+                        }
+                    }
+                }
+                collections("New Albums", releaseAlbums)
+                collections("Trending Community Playlists", community)
+                if (feed.trending.isNotEmpty()) item("trending") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AppleMusicSectionHeader("Trending Songs", { onSectionClick("Trending Songs") })
+                        AppleMusicSongColumns(feed.trending, rows = 4, currentId = currentTrackId,
+                            onPlay = { onOnlineSongClick(it, feed.trending) }, onMore = { onMoreClick(it.title, it.artist) })
+                    }
+                }
+                if (feed.playlists.isNotEmpty()) item("playlists") {
+                    HomeRail("Updated Playlists", { onSectionClick("Updated Playlists") }) {
+                        itemsIndexed(feed.playlists, key = { _, it -> it.title }) { _, playlist ->
+                            AppleMusicSquareCard(AppleMusicCardModel(playlist.id, playlist.title, playlist.subtitle, playlist.artworkUrl) {
+                                onCardClick(playlist.title, playlist.subtitle)
+                            }, Modifier.width(154.dp))
+                        }
+                    }
+                }
+                songRail("year", "Top Songs of ${homeFeed.year}", feed.popular)
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeRail(title: String, more: (() -> Unit)? = null, gap: Dp = 14.dp, content: LazyListScope.() -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        AppleMusicSectionHeader(title, more)
+        LazyRow(contentPadding = PaddingValues(horizontal = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(gap), content = content)
+    }
+}
+
+// Exhale HomeFigmaContent's 242 x 323 top pick with a reflected artwork footer.
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun TopPick(song: OnlineSong, current: Boolean, play: () -> Unit, more: () -> Unit) {
+    val shape = RoundedCornerShape(20.dp)
+    val width = minOf(242.dp, appleMusicViewportWidth() - 56.dp).coerceAtLeast(160.dp)
+    Column(Modifier.width(width).shadow(10.dp, shape, spotColor = Color.Black.copy(alpha = .16f))
+        .clip(shape).background(Color(0xff24242a)).combinedClickable(onClick = play, onLongClick = more)) {
+        AppleMusicArtworkFrame(song.artworkUrl, song.title, androidx.compose.ui.graphics.RectangleShape, Modifier.size(width))
+        Box(Modifier.fillMaxWidth().height(81.dp).clipToBounds(), contentAlignment = Alignment.Center) {
+            AppleMusicArtworkFrame(song.artworkUrl, null, androidx.compose.ui.graphics.RectangleShape,
+                Modifier.matchParentSize().scale(1.25f, -1.25f).blur(20.dp))
+            Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .42f),
+                Color.Black.copy(alpha = .6f)))))
+            Column(Modifier.padding(horizontal = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(song.title, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp,
+                    lineHeight = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(song.artist, color = Color.White.copy(alpha = .86f), fontSize = 13.sp, lineHeight = 18.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val detail = if (current) "Now Playing" else song.releaseName().ifBlank { song.year }
+                if (detail.isNotBlank()) Text(detail, fontSize = 13.sp, lineHeight = 18.sp,
+                    color = Color.White.copy(alpha = .72f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
     }
 }

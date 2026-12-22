@@ -1,4 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
     <exclude domain="sharedpref" path="aura_ytm_secure_prefs.xml"/>
+    <exclude domain="sharedpref" path="aura_auth_prefs.xml"/>
+    <exclude domain="sharedpref" path="apple_music_library_store.xml"/>
+    <exclude domain="sharedpref" path="spotify_link.xml"/>
+    <exclude domain="sharedpref" path="spotify_library_cache.xml"/>
+    <exclude domain="sharedpref" path="spotify_provider_credentials.xml"/>
 </full-backup-content>

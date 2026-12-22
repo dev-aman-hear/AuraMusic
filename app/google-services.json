@@ -1,0 +1,66 @@
+{
+  "project_info": {
+    "project_number": "322673701353",
+    "project_id": "aura-music-dev-aman",
+    "storage_bucket": "aura-music-dev-aman.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:322673701353:android:a32abf5275343217aadb78",
+        "android_client_info": {
+          "package_name": "com.aman.auramusic"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "322673701353-aufiu7r4k052rcenir372pipqrgub9vh.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aman.auramusic",
+            "certificate_hash": "825a28c94a215eafe68d0a4de75bfa31e1b831a5"
+          }
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDg25K5aIBBhb0Q1L-NiqOFe9MzhOMhg7M"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:322673701353:android:c9b659c0017367d9aadb78",
+        "android_client_info": {
+          "package_name": "com.aman.auramusic.debug"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "322673701353-lg0u0qelurc9nb2a58p2jhq84ksdjnhn.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aman.auramusic.debug",
+            "certificate_hash": "5c5d9bc37abdbc33d159f4302796c961c7d6e00b"
+          }
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDg25K5aIBBhb0Q1L-NiqOFe9MzhOMhg7M"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

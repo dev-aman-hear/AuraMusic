@@ -385,38 +385,39 @@ fun DockedSkinBottomBar(
             AppleMusicTab.SEARCH
         )
     }
-    val tokens = com.aman.auramusic.ui.theme.engine.ThemeProvider.tokens
-    val isSpotify = tokens.preset == com.aman.auramusic.ui.theme.engine.ThemePreset.SPOTIFY
-    val isYtm = tokens.preset == com.aman.auramusic.ui.theme.engine.ThemePreset.YOUTUBE_MUSIC
-    val barColor = tokens.navBarBackground
-    val activeColor = tokens.activeNavigation
-    val inactiveColor = tokens.inactiveNavigation
+    val auraTokens = com.aman.auramusic.ui.theme.auratokens.AuraTheme.tokens
+    val isAppleCapsule = auraTokens.preset == com.aman.auramusic.ui.theme.auratokens.AuraThemePreset.APPLE_MUSIC
+    val isSpotify = auraTokens.preset == com.aman.auramusic.ui.theme.auratokens.AuraThemePreset.SPOTIFY
+    val isYtm = auraTokens.preset == com.aman.auramusic.ui.theme.auratokens.AuraThemePreset.YOUTUBE_MUSIC
+    val barColor = if (isAppleCapsule) auraTokens.elevatedSurface else auraTokens.background
+    val activeColor = auraTokens.activeTabAccent
+    val inactiveColor = auraTokens.inactiveIconTint
     val haptic = LocalHapticFeedback.current
 
     Column(
         modifier = modifier
             .fillMaxWidth()
             .then(
-                if (isSpotify) {
-                    Modifier.background(
-                        androidx.compose.ui.graphics.Brush.verticalGradient(
-                            0f to Color.Transparent,
-                            0.25f to barColor.copy(alpha = 0.88f),
-                            1f to barColor
-                        )
-                    )
+                if (isAppleCapsule) {
+                    Modifier
+                        .navigationBarsPadding()
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                        .clip(auraTokens.capsuleShape)
+                        .background(barColor)
+                        .border(auraTokens.cardBorderWidth, auraTokens.cardBorder, auraTokens.capsuleShape)
                 } else {
-                    Modifier.background(barColor)
+                    Modifier
+                        .background(barColor)
+                        .navigationBarsPadding()
                 }
             )
-            .navigationBarsPadding()
     ) {
-        if (!isSpotify) {
+        if (isYtm) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(0.5.dp)
-                    .background(tokens.divider)
+                    .background(auraTokens.divider)
             )
         }
         Row(
@@ -452,7 +453,7 @@ fun DockedSkinBottomBar(
                                 .width(28.dp)
                                 .height(2.5.dp)
                                 .clip(RoundedCornerShape(bottomStart = 2.dp, bottomEnd = 2.dp))
-                                .background(tokens.accent)
+                                .background(auraTokens.activeTabAccent)
                         )
                     } else if (!isSpotify && !isYtm && isSelected) {
                         Box(
@@ -464,19 +465,20 @@ fun DockedSkinBottomBar(
                                 .background(activeColor)
                         )
                     }
+                    val labelPreset = com.aman.auramusic.ui.theme.engine.ThemeProvider.tokens.preset
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
                     ) {
                         Icon(
                             imageVector = tab.icon,
-                            contentDescription = tab.labelFor(tokens.preset),
+                            contentDescription = tab.labelFor(labelPreset),
                             tint = contentColor,
                             modifier = Modifier.size(23.dp)
                         )
                         Spacer(modifier = Modifier.height(3.dp))
                         Text(
-                            text = tab.labelFor(tokens.preset),
+                            text = tab.labelFor(labelPreset),
                             color = contentColor,
                             fontSize = 11.sp,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
@@ -616,6 +618,20 @@ fun PlaylistDetailPage(
         ?: ArtworkSmartCache.get("playlist:$title")
         ?: ArtworkSmartCache.get(title)
 
+    if (com.aman.auramusic.ui.theme.engine.ThemeProvider.tokens.preset == com.aman.auramusic.ui.theme.engine.ThemePreset.SPOTIFY) {
+        com.aman.auramusic.ui.themes.spotify.SpotifyCollection(
+            title, subtitle, heroArtwork, liveSongs, isLoading, contentPadding, onBack,
+            isSavedInLibrary, onToggleSaveInLibrary, onOnlineSongClick, onMoreClick, modifier
+        )
+        return
+    }
+    if (com.aman.auramusic.ui.theme.engine.ThemeProvider.tokens.preset == com.aman.auramusic.ui.theme.engine.ThemePreset.APPLE_MUSIC) {
+        com.aman.auramusic.ui.themes.applemusic.AppleCollection(
+            title, subtitle, heroArtwork, liveSongs, isLoading, contentPadding, onBack,
+            isSavedInLibrary, onToggleSaveInLibrary, onOnlineSongClick, onMoreClick, modifier
+        )
+        return
+    }
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
@@ -899,10 +915,18 @@ fun ArtistDetailPage(
     onSongClick: (title: String, artist: String) -> Unit,
     onPlaylistClick: (title: String, subtitle: String) -> Unit,
     artistPortraitUrl: String? = null,
+    animatedArt: Boolean = true,
+    currentArtistSong: OnlineSong? = null,
+    artistPlaying: Boolean = false,
+    toggleArtistPlayback: () -> Unit = {},
     isSavedArtist: Boolean = false,
     onToggleSaveArtist: () -> Unit = {},
     liveSongs: List<OnlineSong> = emptyList(),
     liveAlbums: List<com.aman.auramusic.online.model.OnlinePlaylist> = emptyList(),
+    artistBio: com.aman.auramusic.online.network.repository.ArtistBioData? = null,
+    artistAudience: String? = null,
+    similarArtists: List<com.aman.auramusic.online.network.repository.YouTubeArtist> = emptyList(),
+    onArtistClick: (String) -> Unit = {},
     isLoading: Boolean = false,
     onOnlineSongClick: (OnlineSong, List<OnlineSong>) -> Unit = { _, _ -> },
     onMoreClick: (String, String) -> Unit = { _, _ -> },
@@ -935,7 +959,23 @@ fun ArtistDetailPage(
     var showArtistInfo by remember { mutableStateOf(false) }
 
     Box(modifier = modifier.fillMaxSize()) {
-    LazyColumn(
+    if (com.aman.auramusic.ui.theme.engine.ThemeProvider.tokens.preset == com.aman.auramusic.ui.theme.engine.ThemePreset.SPOTIFY) {
+        com.aman.auramusic.ui.themes.spotify.SpotifyCollection(
+            artistName, "Artist", heroPortrait, liveSongs, isLoading, contentPadding, onBack,
+            isSavedArtist, onToggleSaveArtist, onOnlineSongClick, onMoreClick, Modifier,
+            displayAlbums, onPlaylistClick, info = { showArtistInfo = true }
+        )
+    } else if (com.aman.auramusic.ui.theme.engine.ThemeProvider.tokens.preset == com.aman.auramusic.ui.theme.engine.ThemePreset.APPLE_MUSIC) {
+        com.aman.auramusic.ui.themes.applemusic.AppleCollection(
+            artistName, "Artist", heroPortrait, liveSongs, isLoading, contentPadding, onBack,
+            isSavedArtist, onToggleSaveArtist, onOnlineSongClick, onMoreClick, Modifier,
+            displayAlbums, onPlaylistClick, info = { showArtistInfo = true },
+            animatedArt = animatedArt, currentArtistSong = currentArtistSong,
+            artistPlaying = artistPlaying, toggleArtistPlayback = toggleArtistPlayback,
+            artistBio = artistBio, artistAudience = artistAudience,
+            similarArtists = similarArtists, openArtist = onArtistClick
+        )
+    } else LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .background(AppleMusicTokens.BackgroundPrimary),
@@ -1367,55 +1407,19 @@ fun ArtistDetailPage(
         }
     }
 
-        // iOS 27 Artist Info Popover
+        // Exhale-style frosted glass Artist Info Dialog
         if (showArtistInfo) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.55f))
-                    .clickable { showArtistInfo = false },
-                contentAlignment = Alignment.Center
-            ) {
-                LiquidGlassSurface(
-                    modifier = Modifier
-                        .fillMaxWidth(0.84f)
-                        .clickable { showArtistInfo = false },
-                    shape = RoundedCornerShape(24.dp),
-                    darkTint = true,
-                    elevation = 20.dp
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(20.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        EmptyArtworkPlaceholder(
-                            modifier = Modifier.size(72.dp),
-                            artworkUrl = heroPortrait,
-                            cornerRadius = 36.dp,
-                            iconSize = 30.dp
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Text(
-                            text = artistName,
-                            color = AppleMusicTokens.TextPrimary,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = if (liveSongs.isNotEmpty()) {
-                                "YouTube Music Artist \u2022 ${liveSongs.size} Top Tracks"
-                            } else {
-                                "YouTube Music Artist"
-                            },
-                            color = AppleMusicTokens.TextSecondary,
-                            fontSize = 13.5.sp
-                        )
-                    }
-                }
-            }
+            com.aman.auramusic.ui.themes.applemusic.ExhaleGlassAboutArtistDialog(
+                artistName = artistName,
+                portraitUrl = heroPortrait,
+                bio = artistBio,
+                audience = artistAudience,
+                trackCount = liveSongs.size,
+                albumCount = displayAlbums.size,
+                isLoading = isLoading,
+                accent = AppleMusicTokens.AccentPink,
+                onDismiss = { showArtistInfo = false }
+            )
         }
     }
 }
@@ -1436,6 +1440,11 @@ fun LibraryCollectionPage(
     listState: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState(),
     modifier: Modifier = Modifier
 ) {
+    if (com.aman.auramusic.ui.theme.engine.ThemeProvider.tokens.preset == com.aman.auramusic.ui.theme.engine.ThemePreset.SPOTIFY) {
+        com.aman.auramusic.ui.themes.spotify.SpotifyFolder(title, itemsList, contentPadding, onBack, onItemClick,
+            onRemoveItem, isArtistCollection, onImportLink, listState, modifier)
+        return
+    }
     val rows = remember(itemsList) { itemsList.chunked(2) }
     var showImportDialog by remember { mutableStateOf(false) }
     var importUrl by remember { mutableStateOf("") }
@@ -1509,7 +1518,7 @@ fun LibraryCollectionPage(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            text = "Import from YouTube Music Link",
+                            text = "Import playlist or album",
                             color = AppleMusicTokens.TextPrimary,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.SemiBold
@@ -1517,7 +1526,7 @@ fun LibraryCollectionPage(
                         androidx.compose.material3.OutlinedTextField(
                             value = importUrl,
                             onValueChange = { importUrl = it },
-                            placeholder = { Text("Paste music.youtube.com link", fontSize = 13.sp) },
+                            placeholder = { Text("Spotify or YouTube Music link", fontSize = 13.sp) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -1816,6 +1825,10 @@ fun AppleMusicSettingsPage(
     contentPadding: PaddingValues,
     onBack: () -> Unit,
     dynamicColorsEnabled: Boolean = true,
+    squareArtwork: Boolean = false,
+    onSquareArtworkChange: (Boolean) -> Unit = {},
+    animatedArt: Boolean = true,
+    onAnimatedArtChange: (Boolean) -> Unit = {},
     onDynamicColorsChange: (Boolean) -> Unit = {},
     lyricBlurEnabled: Boolean = true,
     onLyricBlurChange: (Boolean) -> Unit = {},
@@ -1828,6 +1841,7 @@ fun AppleMusicSettingsPage(
     navBarStyle: com.aman.auramusic.ui.theme.engine.NavBarStyle = com.aman.auramusic.ui.theme.engine.NavBarStyle.LIQUID_CAPSULE,
     onNavBarStyleChange: (com.aman.auramusic.ui.theme.engine.NavBarStyle) -> Unit = {},
     navStudioSettings: com.aman.auramusic.ui.theme.engine.NavigationStudioSettings = com.aman.auramusic.ui.theme.engine.NavigationStudioSettings(),
+    onSelectAuraNavStyle: (com.aman.auramusic.ui.theme.engine.AuraNavStyle) -> Unit = {},
     onOpenNavigationStudio: () -> Unit = {},
     glassLookLevel: Int = com.aman.auramusic.ui.theme.engine.AuraGlassLook.DEFAULT,
     onGlassLookLevelChange: (Int) -> Unit = {},
@@ -1850,7 +1864,6 @@ fun AppleMusicSettingsPage(
     onSkipSilenceChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    var animatedArt by remember { mutableStateOf(true) }
     val themeTokens = com.aman.auramusic.ui.theme.engine.ThemeProvider.tokens
 
     LazyColumn(
@@ -2178,7 +2191,7 @@ fun AppleMusicSettingsPage(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { animatedArt = !animatedArt }
+                            .clickable { onAnimatedArtChange(!animatedArt) }
                             .padding(vertical = 8.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
@@ -2220,6 +2233,7 @@ fun AppleMusicSettingsPage(
                             onSelectPreset = { preset -> onAppSkinChange(preset.legacySkin) },
                             onThemeModeChange = onThemeModeChange,
                             onNavBarStyleChange = onNavBarStyleChange,
+                            onSelectAuraNavStyle = onSelectAuraNavStyle,
                             onOpenNavigationStudio = onOpenNavigationStudio,
                             glassLookLevel = glassLookLevel,
                             onGlassLookLevelChange = onGlassLookLevelChange,
@@ -2228,6 +2242,10 @@ fun AppleMusicSettingsPage(
                         )
                     }
                     Box(modifier = Modifier.fillMaxWidth().height(0.5.dp).background(themeTokens.divider))
+                    if (themeTokens.preset == com.aman.auramusic.ui.theme.engine.ThemePreset.APPLE_MUSIC) {
+                        ArtworkSelector(squareArtwork, onSquareArtworkChange)
+                        Box(modifier = Modifier.fillMaxWidth().height(0.5.dp).background(themeTokens.divider))
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -2280,7 +2298,7 @@ fun AppleMusicSettingsPage(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("Party Mode", color = themeTokens.primaryText, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                        Text("Offline & Online \u203A", color = themeTokens.accentSecondary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Local Wi-Fi & Online \u203A", color = themeTokens.accentSecondary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     }
                     Box(modifier = Modifier.fillMaxWidth().height(0.5.dp).background(themeTokens.divider))
                     Row(

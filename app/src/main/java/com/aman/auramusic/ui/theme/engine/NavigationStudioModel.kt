@@ -8,6 +8,11 @@ enum class AuraNavStyle(
     val title: String,
     val description: String
 ) {
+    ExhaleGlass(
+        storageId = "exhale_glass",
+        title = "Exhale Glass",
+        description = "Exhale's floating lens capsule with lifted refracting pill, specular bevel rim, and scroll collapse."
+    ),
     LiquidCapsule(
         storageId = "liquid_capsule",
         title = "Liquid Capsule",
@@ -25,11 +30,12 @@ enum class AuraNavStyle(
     );
 
     val floating: Boolean
-        get() = this == LiquidGlass ||
+        get() = this == ExhaleGlass ||
+            this == LiquidGlass ||
             this == LiquidCapsule
 
     val separatesSearch: Boolean
-        get() = this == LiquidCapsule
+        get() = this == ExhaleGlass || this == LiquidCapsule
 
     companion object {
         fun from(value: String?): AuraNavStyle =
@@ -172,7 +178,19 @@ data class NavTuning(
     val spacingDp: Int = 2,
     val paddingDp: Int = 5,
     val indicatorScale: Int = 100,
-    val haptics: Boolean = true
+    val haptics: Boolean = true,
+    // Exhale Glass optical & behavior tuning
+    val blurDp: Int = 9,
+    val vibrancy: Int = 150,
+    val lensHeight: Int = 60,
+    val lensAmount: Int = 69,
+    val rimOpacity: Int = 55,
+    val puckOpacity: Int = 24,
+    val depthEffect: Boolean = true,
+    val chromaticAberration: Boolean = false,
+    val liftedPill: Boolean = true,
+    val separateSearchOrb: Boolean = false,
+    val scrollCollapse: Boolean = false
 ) {
     fun visibleOrder(): List<AuraNavDestination> = order.filterNot { it in hidden }
 
@@ -194,7 +212,15 @@ data class NavTuning(
             cornerDp = cornerDp.coerceIn(spec.corner),
             spacingDp = spacingDp.coerceIn(SPACING_RANGE),
             paddingDp = paddingDp.coerceIn(PADDING_RANGE),
-            indicatorScale = indicatorScale.coerceIn(INDICATOR_SCALE_RANGE)
+            indicatorScale = indicatorScale.coerceIn(INDICATOR_SCALE_RANGE),
+            blurDp = blurDp.coerceIn(BLUR_RANGE),
+            vibrancy = vibrancy.coerceIn(VIBRANCY_RANGE),
+            lensHeight = lensHeight.coerceIn(0, 100),
+            lensAmount = lensAmount.coerceIn(0, 100),
+            rimOpacity = rimOpacity.coerceIn(0, 100),
+            puckOpacity = puckOpacity.coerceIn(PUCK_OPACITY_RANGE),
+            separateSearchOrb = if (style.floating) separateSearchOrb else false,
+            scrollCollapse = if (style.floating) scrollCollapse else false
         )
     }
 
@@ -230,6 +256,17 @@ data class NavTuning(
         put("padding", paddingDp)
         put("indicatorScale", indicatorScale)
         put("haptics", haptics)
+        put("blurDp", blurDp)
+        put("vibrancy", vibrancy)
+        put("lensHeight", lensHeight)
+        put("lensAmount", lensAmount)
+        put("rimOpacity", rimOpacity)
+        put("puckOpacity", puckOpacity)
+        put("depthEffect", depthEffect)
+        put("chromaticAberration", chromaticAberration)
+        put("liftedPill", liftedPill)
+        put("separateSearchOrb", separateSearchOrb)
+        put("scrollCollapse", scrollCollapse)
     }
 
     companion object {
@@ -239,6 +276,9 @@ data class NavTuning(
         val SPACING_RANGE = 0..16
         val PADDING_RANGE = 0..24
         val INDICATOR_SCALE_RANGE = 80..120
+        val BLUR_RANGE = 0..24
+        val VIBRANCY_RANGE = 0..200
+        val PUCK_OPACITY_RANGE = 10..100
         const val DEFAULT_ACCENT = 0xFFFA2D48.toInt()
         private const val OPAQUE = 0xFF000000.toInt()
 
@@ -266,7 +306,18 @@ data class NavTuning(
                 spacingDp = json.optInt("spacing", defaults.spacingDp),
                 paddingDp = json.optInt("padding", defaults.paddingDp),
                 indicatorScale = json.optInt("indicatorScale", defaults.indicatorScale),
-                haptics = json.optBoolean("haptics", defaults.haptics)
+                haptics = json.optBoolean("haptics", defaults.haptics),
+                blurDp = json.optInt("blurDp", defaults.blurDp),
+                vibrancy = json.optInt("vibrancy", defaults.vibrancy),
+                lensHeight = json.optInt("lensHeight", defaults.lensHeight),
+                lensAmount = json.optInt("lensAmount", defaults.lensAmount),
+                rimOpacity = json.optInt("rimOpacity", defaults.rimOpacity),
+                puckOpacity = json.optInt("puckOpacity", defaults.puckOpacity),
+                depthEffect = json.optBoolean("depthEffect", defaults.depthEffect),
+                chromaticAberration = json.optBoolean("chromaticAberration", defaults.chromaticAberration),
+                liftedPill = json.optBoolean("liftedPill", defaults.liftedPill),
+                separateSearchOrb = json.optBoolean("separateSearchOrb", defaults.separateSearchOrb),
+                scrollCollapse = json.optBoolean("scrollCollapse", defaults.scrollCollapse)
             ).normalized(style)
         }
     }
@@ -299,6 +350,7 @@ data class NavigationStudioSettings(
     )
 
     fun toLegacyNavBarStyle(): NavBarStyle = when (style) {
+        AuraNavStyle.ExhaleGlass,
         AuraNavStyle.LiquidCapsule,
         AuraNavStyle.LiquidGlass -> NavBarStyle.LIQUID_CAPSULE
         AuraNavStyle.YtMusic -> NavBarStyle.DOCKED_CLASSIC
@@ -315,10 +367,42 @@ data class NavigationStudioSettings(
     companion object {
         const val STORAGE_VERSION = 1
 
+        private val exhaleGlassSpec = NavStyleSpec(
+            height = 58..78,
+            corner = 26..40,
+            indicators = listOf(NavIndicator.Floating, NavIndicator.Pill, NavIndicator.Morph, NavIndicator.Circle, NavIndicator.Dot, NavIndicator.Line, NavIndicator.None),
+            backgrounds = listOf(NavBackground.Translucent),
+            defaults = NavTuning(
+                labels = NavLabelMode.Always,
+                indicator = NavIndicator.Floating,
+                background = NavBackground.Translucent,
+                indicatorTone = NavIndicatorTone.Neutral,
+                iconDp = 24,
+                heightDp = 68,
+                motion = NavMotion.Spring,
+                intensity = 65,
+                opacity = 58,
+                cornerDp = 40,
+                spacingDp = 0,
+                paddingDp = 4,
+                blurDp = 9,
+                vibrancy = 180,
+                lensHeight = 60,
+                lensAmount = 69,
+                rimOpacity = 58,
+                puckOpacity = 26,
+                depthEffect = true,
+                chromaticAberration = false,
+                liftedPill = true,
+                separateSearchOrb = true,
+                scrollCollapse = true
+            )
+        )
+
         private val liquidGlassSpec = NavStyleSpec(
             height = 56..76,
             corner = 20..40,
-            indicators = listOf(NavIndicator.Floating, NavIndicator.Pill, NavIndicator.Circle, NavIndicator.Dot, NavIndicator.Line),
+            indicators = listOf(NavIndicator.Floating, NavIndicator.Pill, NavIndicator.Morph, NavIndicator.Circle, NavIndicator.Dot, NavIndicator.Line),
             backgrounds = listOf(NavBackground.Translucent),
             defaults = NavTuning(
                 labels = NavLabelMode.Expanding,
@@ -331,7 +415,18 @@ data class NavigationStudioSettings(
                 opacity = 68,
                 cornerDp = 40,
                 spacingDp = 2,
-                paddingDp = 6
+                paddingDp = 6,
+                blurDp = 12,
+                vibrancy = 140,
+                lensHeight = 52,
+                lensAmount = 58,
+                rimOpacity = 55,
+                puckOpacity = 24,
+                depthEffect = false,
+                chromaticAberration = false,
+                liftedPill = true,
+                separateSearchOrb = false,
+                scrollCollapse = false
             )
         )
 
@@ -346,7 +441,17 @@ data class NavigationStudioSettings(
                 opacity = 60,
                 cornerDp = 40,
                 spacingDp = 2,
-                paddingDp = 5
+                paddingDp = 5,
+                blurDp = 9,
+                vibrancy = 155,
+                lensHeight = 60,
+                lensAmount = 65,
+                rimOpacity = 62,
+                puckOpacity = 22,
+                depthEffect = true,
+                liftedPill = true,
+                separateSearchOrb = true,
+                scrollCollapse = true
             )
         )
 
@@ -368,11 +473,15 @@ data class NavigationStudioSettings(
                 surfaceTone = NavSurfaceTone.Amoled,
                 cornerDp = 0,
                 spacingDp = 0,
-                paddingDp = 0
+                paddingDp = 0,
+                liftedPill = false,
+                separateSearchOrb = false,
+                scrollCollapse = false
             )
         )
 
         fun spec(style: AuraNavStyle): NavStyleSpec = when (style) {
+            AuraNavStyle.ExhaleGlass -> exhaleGlassSpec
             AuraNavStyle.LiquidCapsule -> liquidCapsuleSpec
             AuraNavStyle.LiquidGlass -> liquidGlassSpec
             AuraNavStyle.YtMusic -> ytMusicSpec

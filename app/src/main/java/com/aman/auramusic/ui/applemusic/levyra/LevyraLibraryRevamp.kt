@@ -658,7 +658,7 @@ fun LevyraLibraryTab(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        "Paste a YouTube Music playlist or album URL to add it to your Library.",
+                        "Paste a public Spotify playlist link or a YouTube Music playlist or album URL.",
                         fontSize = 13.sp
                     )
                     OutlinedTextField(

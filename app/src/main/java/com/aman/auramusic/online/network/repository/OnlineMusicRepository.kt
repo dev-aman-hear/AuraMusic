@@ -69,6 +69,8 @@ class OnlineMusicRepository(
             return nowMs + STREAM_CACHE_DEFAULT_TTL_MS
         }
     }
+    suspend fun searchImportCandidates(query: String) = pipedService.searchImportCandidates(query)
+
     suspend fun search(query: String, source: AudioSource): List<OnlineSong> = coroutineScope {
         val now = System.currentTimeMillis()
         val cacheKey = "${source.name}_${query.trim().lowercase()}"

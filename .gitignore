@@ -21,6 +21,9 @@ signing.properties
 # APKs
 *.apk
 
+# Local source snapshots can include machine-specific configuration
+/phase1-*.zip
+
 # Android build outputs
 /build/
 /app/build/

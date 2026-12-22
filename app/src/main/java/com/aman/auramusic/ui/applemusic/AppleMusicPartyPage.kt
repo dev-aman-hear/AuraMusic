@@ -181,8 +181,8 @@ fun AppleMusicPartyPage(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         val modes = listOf(
-                            Triple(PartyConnectionMode.LOCAL_WIFI, "Offline (Wi-Fi)", Icons.Rounded.Wifi),
-                            Triple(PartyConnectionMode.INTERNET, "Online (Internet)", Icons.Rounded.Public)
+                            Triple(PartyConnectionMode.LOCAL_WIFI, "Local Wi-Fi", Icons.Rounded.Wifi),
+                            Triple(PartyConnectionMode.INTERNET, "Internet", Icons.Rounded.Public)
                         )
                         modes.forEach { (mode, label, icon) ->
                             val active = selectedMode == mode
@@ -236,7 +236,7 @@ fun AppleMusicPartyPage(
                         )
                         if (selectedMode == PartyConnectionMode.INTERNET && !isOnlineConfigured) {
                             Text(
-                                text = "Online Party backend URL is not configured; Offline Wi-Fi/Hotspot mode works without internet.",
+                                text = "Internet Party backend URL is not configured; Local Wi-Fi mode works on the same network (online tracks only).",
                                 color = AppleMusicTokens.TextTertiary,
                                 fontSize = 12.5.sp
                             )
@@ -259,7 +259,7 @@ fun AppleMusicPartyPage(
                                 Icon(Icons.Rounded.Groups, contentDescription = null, tint = Color.Black, modifier = Modifier.size(20.dp))
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = if (selectedMode == PartyConnectionMode.LOCAL_WIFI) "Host Offline Party" else "Host Online Party",
+                                    text = if (selectedMode == PartyConnectionMode.LOCAL_WIFI) "Host Local Wi-Fi Party" else "Host Internet Party",
                                     color = Color.Black,
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.SemiBold

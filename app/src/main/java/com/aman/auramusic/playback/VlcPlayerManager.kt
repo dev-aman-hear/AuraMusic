@@ -18,6 +18,7 @@ class VlcPlayerManager(context: Context) {
     interface PlayerListener {
         fun onProgress(position: Long, duration: Long)
         fun onPlaybackState(isPlaying: Boolean)
+        fun onFailure() {}
         fun onEnd()
     }
 
@@ -138,6 +139,7 @@ class VlcPlayerManager(context: Context) {
                 }
                 MediaPlayer.Event.EncounteredError -> {
                     Log.e("AuraPlaybackDebug", "VLC Error encountered")
+                    listeners.forEach { it.onFailure() }
                     isTransitioning = false
                     listeners.forEach { it.onPlaybackState(false) }
                 }
@@ -242,10 +244,10 @@ class VlcPlayerManager(context: Context) {
         pendingSeekMs = if (positionMs > 0) positionMs else null
     }
 
-    fun play(path: String) {
+    fun play(path: String, startMs: Long = 0L) {
         Log.d("AuraPlaybackDebug", "VlcPlayerManager.play() called: $path")
         isTransitioning = true
-        pendingSeekMs = null
+        pendingSeekMs = startMs.takeIf { it > 0L }
         shouldResumeOnFocusGain = false
 
         if (smartAudioFocusEnabled) {
@@ -253,18 +255,21 @@ class VlcPlayerManager(context: Context) {
         }
 
         try {
-            if (mediaPlayer.isPlaying) {
-                mediaPlayer.stop()
-            }
+            mediaPlayer.stop()
         } catch (e: Exception) {
             Log.e("AuraPlaybackDebug", "Error stopping active media before transition", e)
         }
 
-        val media = createMedia(path)
-        mediaPlayer.media = media
-        media.release()
-
-        mediaPlayer.play()
+        try {
+            val media = createMedia(path)
+            try { mediaPlayer.media = media } finally { media.release() }
+            mediaPlayer.volume = 100
+            mediaPlayer.play()
+        } catch (error: Exception) {
+            isTransitioning = false
+            Log.e("AuraPlaybackDebug", "VLC could not open media", error)
+            listeners.forEach { it.onFailure() }
+        }
     }
 
     private fun createMedia(path: String): Media {
@@ -327,6 +332,7 @@ class VlcPlayerManager(context: Context) {
             listeners.forEach { it.onPlaybackState(false) } // Notify immediately
         } else {
             if (smartAudioFocusEnabled) requestAudioFocus()
+            mediaPlayer.volume = 100
             mediaPlayer.play()
             listeners.forEach { it.onPlaybackState(true) } // Notify immediately
         }
@@ -358,7 +364,8 @@ class VlcPlayerManager(context: Context) {
     }
 
     fun seekTo(positionMs: Long) {
-        mediaPlayer.time = positionMs.coerceAtLeast(0L)
+        if (isTransitioning) pendingSeekMs = positionMs.coerceAtLeast(0L)
+        else mediaPlayer.time = positionMs.coerceAtLeast(0L)
     }
 
     fun setVolume(volume: Int) {

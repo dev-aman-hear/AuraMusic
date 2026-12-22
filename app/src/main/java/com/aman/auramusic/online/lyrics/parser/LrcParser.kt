@@ -91,7 +91,9 @@ object LrcParser {
                     LyricsLine(
                         lineText = cleanedText,
                         startMs = startMs,
-                        words = words
+                        words = words,
+                        singerPrefix = if (words.isEmpty()) null else content.substringBefore('<').trim()
+                            .takeIf { it.isNotEmpty() }
                     )
                 )
             }

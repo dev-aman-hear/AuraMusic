@@ -26,7 +26,12 @@ object ThemeRepository {
         }
         val legacy = context.getSharedPreferences(LEGACY_PREFS_NAME, Context.MODE_PRIVATE)
             .getString(LEGACY_KEY_SKIN, null)
-        return ThemePreset.fromKey(legacy)
+        // Older builds could save only the compact theme selector.
+        val fallback = if (legacy.isNullOrBlank()) {
+            context.getSharedPreferences("aura_theme_tokens_prefs", Context.MODE_PRIVATE)
+                .getString("active_theme_preset", null)
+        } else legacy
+        return ThemePreset.fromKey(fallback)
     }
 
     fun savePreset(context: Context, preset: ThemePreset) {
@@ -36,7 +41,7 @@ object ThemeRepository {
             .apply()
         context.getSharedPreferences(LEGACY_PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .putString(LEGACY_KEY_SKIN, preset.legacySkin.name)
+            .putString(LEGACY_KEY_SKIN, preset.legacySkin.key)
             .apply()
     }
 
@@ -98,7 +103,11 @@ object ThemeRepository {
         if (!raw.isNullOrBlank()) {
             return NavigationStudioSettings.decode(raw)
         }
-        return NavigationStudioSettings.fromLegacyStyle(loadNavBarStyle(context))
+        val legacy = NavigationStudioSettings.fromLegacyStyle(loadNavBarStyle(context))
+        if (!prefs.contains(KEY_NAV_BAR_STYLE) && loadPreset(context) == ThemePreset.APPLE_MUSIC) {
+            return legacy.withStyle(AuraNavStyle.LiquidGlass)
+        }
+        return legacy
     }
 
     fun saveNavStudioSettings(context: Context, settings: NavigationStudioSettings) {

@@ -31,7 +31,9 @@ android {
             ?: "https://auramusic-party-server.onrender.com"
         buildConfigField("String", "PARTY_API_BASE_URL", "\"$partyApiBaseUrl\"")
         buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"322673701353-sqa00vap5dpb5r46ovdth2tq5j9i4417.apps.googleusercontent.com\"")
-
+        val spotifyId = providers.gradleProperty("spotifyClientId").orNull?.trim()?.takeIf { it.isNotEmpty() }
+            ?: "729b9eedc1be4579be5b0da073194463"
+        buildConfigField("String", "SPOTIFY_CLIENT_ID", "\"" + spotifyId + "\"")
         manifestPlaceholders["appName"] = "Aura Music"
     }
 
@@ -144,6 +146,7 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.palette)
     implementation("androidx.media3:media3-exoplayer:1.2.1")
+    implementation("androidx.media3:media3-exoplayer-hls:1.2.1")
     implementation("androidx.media3:media3-common:1.2.1")
     implementation("androidx.media3:media3-datasource:1.2.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
@@ -158,6 +161,8 @@ dependencies {
     implementation("androidx.navigation:navigation-compose:2.9.0")
     implementation("androidx.datastore:datastore-preferences:1.1.7")
     implementation("androidx.media:media:1.7.0")
+    implementation("androidx.browser:browser:1.8.0")
+    implementation(files("libs/spotify-app-remote-release-0.8.0.aar"))
 
     // Credential Manager, Google ID & Firebase Auth
     implementation("androidx.credentials:credentials:1.3.0")

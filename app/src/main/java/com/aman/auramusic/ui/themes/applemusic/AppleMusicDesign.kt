@@ -22,7 +22,7 @@ object AppleMusicDesign {
     val opaqueSeparator: Color get() = if (light) Color(0xFFC6C6C8) else Color(0xFF38383A)
     val fill: Color get() = if (light) Color(0x1F767680) else Color(0x3D767680)
     val secondaryFill: Color get() = if (light) Color(0x29787880) else Color(0x52787880)
-    val chrome: Color get() = if (light) Color(0xF2F5F5F7) else Color(0xF2262628)
+    val chrome: Color get() = if (light) Color(0xFFF5F5F7) else Color(0xFF262628)
     val chromeStroke: Color get() = if (light) Color(0x1A000000) else Color(0x33FFFFFF)
     val artworkStroke: Color get() = if (light) Color(0x1A000000) else Color(0x1AFFFFFF)
     val placeholder: Color get() = if (light) Color(0xFFE5E5EA) else Color(0xFF2C2C2E)

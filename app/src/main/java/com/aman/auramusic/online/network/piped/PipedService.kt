@@ -6,6 +6,8 @@ import com.aman.auramusic.online.model.OnlinePlaylist
 import com.aman.auramusic.online.util.ArtworkQualityOptimizer
 import com.google.gson.JsonParser
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
@@ -56,6 +58,11 @@ class PipedService(
     private fun markInstanceFailed(baseUrl: String, nowMs: Long = System.currentTimeMillis()) {
         quarantinedInstances[baseUrl] = nowMs + INSTANCE_COOLDOWN_MS
         activeInstanceIndex = (activeInstanceIndex + 1) % instances.size
+    }
+
+    // Bulk imports should not retry every Piped instance for each missing track.
+    suspend fun searchImportCandidates(query: String): List<OnlineSong> = withContext(Dispatchers.IO) {
+        executeInnertubeSearch(query, "EgWKAQIIAWoQEAMQBBAJEAoQBRAREBAQFQ%3D%3D", 5)
     }
 
     suspend fun searchSongs(query: String): List<OnlineSong> = withContext(Dispatchers.IO) {
@@ -136,19 +143,39 @@ class PipedService(
      * Unlike song search, this preserves the provider's collection ID so we can
      * browse the collection and load its real track list.
      */
+    private val moodCategoryCache = mutableListOf<MoodGenreCategory>()
+    private val categoryArtCache = ConcurrentHashMap<String, String>()
+    private val categoryArtMisses = java.util.Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
+    private val categoryBrowseCache = ConcurrentHashMap<String, CategoryBrowsePage>()
+    private val categoryArtSemaphore = Semaphore(4)
+
+    suspend fun newReleases(): List<OnlinePlaylist> =
+        collections("", 32, browseId = "FEmusic_new_releases_albums")
+            .filter { it.id.startsWith("ytmusic:MPRE") || it.id.contains("OLAK") }
+
+    suspend fun communityPlaylists(query: String): List<OnlinePlaylist> =
+        collections(query, 20, params = "EgeKAQQoAEABagoQAxAEEAoQCRAF")
+            .filter { it.id.startsWith("ytmusic:VLPL") || it.id.startsWith("ytmusic:PL") }
+
+    suspend fun searchAlbums(query: String): List<OnlinePlaylist> =
+        collections(query, 20, params = "EgWKAQIYAWoKEAkQChAFEAMQBA%3D%3D")
+            .filter { it.id.startsWith("ytmusic:MPRE") || it.id.contains("OLAK") }
+
     suspend fun searchMusicCollections(query: String, limit: Int = 12): List<OnlinePlaylist> =
+        collections(query, limit)
+
+    private suspend fun collections(query: String, limit: Int, browseId: String? = null, params: String? = null): List<OnlinePlaylist> =
         withContext(Dispatchers.IO) {
             try {
-                val payload = """
-                    {
-                      "context": {"client": {"clientName":"WEB_REMIX","clientVersion":"1.20250601.01.00","hl":"en","gl":"IN"}},
-                      "query": "${query.replace("\\", "\\\\").replace("\"", "\\\"")}"
-                    }
-                """.trimIndent()
+                val body = com.google.gson.JsonObject().apply {
+                    add("context", JsonParser.parseString("""{"client":{"clientName":"WEB_REMIX","clientVersion":"1.20250601.01.00","hl":"en","gl":"IN"}}"""))
+                    if (browseId != null) addProperty("browseId", browseId) else addProperty("query", query)
+                    if (params != null) addProperty("params", params)
+                }
+                val action = if (browseId == null) "search" else "browse"
                 val request = Request.Builder()
-                    .url("https://music.youtube.com/youtubei/v1/search?prettyPrint=false")
-                    .post(payload.toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull()))
-                    .header("Content-Type", "application/json")
+                    .url("https://music.youtube.com/youtubei/v1/$action?prettyPrint=false")
+                    .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull()))
                     .header("Origin", "https://music.youtube.com")
                     .header("Referer", "https://music.youtube.com/")
                     .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36")
@@ -166,6 +193,25 @@ class PipedService(
                             .joinToString("")
                             .replace('\u00A0', ' ')
                             .trim()
+                    }
+                    fun thumbUrlOf(node: com.google.gson.JsonObject?): String {
+                        if (node == null) return ""
+                        val arr = node.getAsJsonObject("musicThumbnailRenderer")
+                            ?.getAsJsonObject("thumbnail")?.getAsJsonArray("thumbnails")
+                            ?: node.getAsJsonObject("croppedSquareThumbnailRenderer")
+                                ?.getAsJsonObject("thumbnail")?.getAsJsonArray("thumbnails")
+                            ?: node.getAsJsonObject("thumbnail")?.getAsJsonArray("thumbnails")
+                            ?: node.getAsJsonArray("thumbnails")
+                        val raw = runCatching {
+                            arr?.lastOrNull()?.asJsonObject?.get("url")?.asString.orEmpty()
+                        }.getOrDefault("")
+                        val normalized = when {
+                            raw.startsWith("//") -> "https:$raw"
+                            raw.startsWith("http://") -> raw.replaceFirst("http://", "https://")
+                            else -> raw
+                        }
+                        if (normalized.isBlank()) return ""
+                        return ArtworkQualityOptimizer.optimizeUrl(normalized).ifBlank { normalized }
                     }
                     fun walk(element: com.google.gson.JsonElement) {
                         if (found.size >= limit * 3) return
@@ -185,11 +231,7 @@ class PipedService(
                                 val pageType = navigation?.getAsJsonObject("browseEndpointContextSupportedConfigs")
                                     ?.getAsJsonObject("browseEndpointContextMusicConfig")
                                     ?.get("pageType")?.asString.orEmpty()
-                                val thumbnails = renderer.getAsJsonObject("thumbnailRenderer")
-                                    ?.getAsJsonObject("musicThumbnailRenderer")
-                                    ?.getAsJsonObject("thumbnail")
-                                    ?.getAsJsonArray("thumbnails")
-                                val artwork = try { thumbnails?.last()?.asJsonObject?.get("url")?.asString.orEmpty() } catch (_: Exception) { "" }
+                                val artwork = thumbUrlOf(renderer.getAsJsonObject("thumbnailRenderer"))
                                 val looksLikeCollection = browseId.isNotBlank() &&
                                     (pageType.contains("ALBUM", true) || pageType.contains("PLAYLIST", true) ||
                                      browseId.startsWith("MPRE") || browseId.startsWith("VL") ||
@@ -199,7 +241,7 @@ class PipedService(
                                         id = "ytmusic:$browseId",
                                         title = title,
                                         subtitle = subtitle,
-                                        artworkUrl = ArtworkQualityOptimizer.optimizeUrl(artwork),
+                                        artworkUrl = artwork,
                                         songCount = 0,
                                         source = AudioSource.YOUTUBE
                                     ))
@@ -224,17 +266,13 @@ class PipedService(
                                 if (isCollection) {
                                     val title = textOf(cardRenderer.getAsJsonObject("title"))
                                     val subtitle = textOf(cardRenderer.getAsJsonObject("subtitle"))
-                                    val thumbs = cardRenderer.getAsJsonObject("thumbnail")
-                                        ?.getAsJsonObject("musicThumbnailRenderer")
-                                        ?.getAsJsonObject("thumbnail")
-                                        ?.getAsJsonArray("thumbnails")
-                                    val artwork = try { thumbs?.last()?.asJsonObject?.get("url")?.asString.orEmpty() } catch (_: Exception) { "" }
+                                    val artwork = thumbUrlOf(cardRenderer.getAsJsonObject("thumbnail"))
                                     if (title.isNotBlank()) {
                                         found.putIfAbsent(bId, OnlinePlaylist(
                                             id = "ytmusic:$bId",
                                             title = title,
                                             subtitle = subtitle,
-                                            artworkUrl = ArtworkQualityOptimizer.optimizeUrl(artwork),
+                                            artworkUrl = artwork,
                                             songCount = 0,
                                             source = AudioSource.YOUTUBE
                                         ))
@@ -269,17 +307,13 @@ class PipedService(
                                     val subtitle = if (flex != null && flex.size() > 1) {
                                         textOf(flex[1].asJsonObject.getAsJsonObject("musicResponsiveListItemFlexColumnRenderer")?.getAsJsonObject("text"))
                                     } else ""
-                                    val thumbs = responsiveRenderer.getAsJsonObject("thumbnail")
-                                        ?.getAsJsonObject("musicThumbnailRenderer")
-                                        ?.getAsJsonObject("thumbnail")
-                                        ?.getAsJsonArray("thumbnails")
-                                    val artwork = try { thumbs?.last()?.asJsonObject?.get("url")?.asString.orEmpty() } catch (_: Exception) { "" }
+                                    val artwork = thumbUrlOf(responsiveRenderer.getAsJsonObject("thumbnail"))
                                     if (title.isNotBlank()) {
                                         found.putIfAbsent(bId, OnlinePlaylist(
                                             id = "ytmusic:$bId",
                                             title = title,
                                             subtitle = subtitle,
-                                            artworkUrl = ArtworkQualityOptimizer.optimizeUrl(artwork),
+                                            artworkUrl = artwork,
                                             songCount = 0,
                                             source = AudioSource.YOUTUBE
                                         ))
@@ -762,7 +796,15 @@ class PipedService(
      * valid collection is not shown as empty just because YouTube changed its renderer.
      */
     private fun parseMusicCollectionTracks(jsonString: String): List<OnlineSong> {
-        val musicTracks = parseInnertubeSearch(jsonString)
+        // Album pages also contain videos and recommendations outside the track shelf.
+        fun shelf(node: com.google.gson.JsonElement): com.google.gson.JsonElement? {
+            if (node.isJsonArray) return node.asJsonArray.firstNotNullOfOrNull(::shelf)
+            if (!node.isJsonObject) return null
+            val obj = node.asJsonObject
+            return obj.get("musicPlaylistShelfRenderer") ?: obj.get("musicShelfRenderer")
+                ?: obj.entrySet().firstNotNullOfOrNull { shelf(it.value) }
+        }
+        val musicTracks = parseInnertubeSearch(shelf(JsonParser.parseString(jsonString))?.toString() ?: jsonString)
         if (musicTracks.isNotEmpty()) return musicTracks
 
         val tracks = linkedMapOf<String, OnlineSong>()
@@ -839,7 +881,7 @@ class PipedService(
         return executeInnertubeSearch(query = query, params = null)
     }
 
-    private fun executeInnertubeSearch(query: String, params: String?): List<OnlineSong> {
+    private fun executeInnertubeSearch(query: String, params: String?, timeoutSeconds: Long? = null): List<OnlineSong> {
         return try {
             val paramsField = if (params != null) ""","params": "$params"""" else ""
             val payload = """
@@ -867,7 +909,9 @@ class PipedService(
                 .header("Referer", "https://music.youtube.com/")
                 .build()
 
-            client.newCall(request).execute().use { resp ->
+            client.newCall(request).apply {
+                timeoutSeconds?.let { timeout().timeout(it, TimeUnit.SECONDS) }
+            }.execute().use { resp ->
                 if (!resp.isSuccessful) return emptyList()
                 val json = resp.body?.string() ?: return emptyList()
                 parseInnertubeSearch(json)
@@ -1178,7 +1222,362 @@ class PipedService(
         return baseSong
     }
 
+    suspend fun fetchMoodAndGenres(): List<MoodGenreCategory> = withContext(Dispatchers.IO) {
+        synchronized(moodCategoryCache) {
+            if (moodCategoryCache.isNotEmpty()) return@withContext moodCategoryCache.toList()
+        }
+        try {
+            val body = com.google.gson.JsonObject().apply {
+                add("context", JsonParser.parseString("""{"client":{"clientName":"WEB_REMIX","clientVersion":"1.20250601.01.00","hl":"en","gl":"IN"}}"""))
+                addProperty("browseId", "FEmusic_moods_and_genres")
+            }
+            val request = Request.Builder()
+                .url("https://music.youtube.com/youtubei/v1/browse?prettyPrint=false")
+                .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull()))
+                .header("Origin", "https://music.youtube.com")
+                .header("Referer", "https://music.youtube.com/")
+                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36")
+                .build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@withContext emptyList()
+                val raw = response.body?.string() ?: return@withContext emptyList()
+                val parsed = parseMoodAndGenres(raw)
+                if (parsed.isNotEmpty()) {
+                    synchronized(moodCategoryCache) {
+                        moodCategoryCache.clear()
+                        moodCategoryCache.addAll(parsed)
+                    }
+                }
+                parsed
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    suspend fun fetchCategoryBrowsePage(browseId: String, params: String? = null): CategoryBrowsePage =
+        withContext(Dispatchers.IO) {
+            val key = "$browseId|${params.orEmpty()}"
+            categoryBrowseCache[key]?.let { return@withContext it }
+            try {
+                val body = com.google.gson.JsonObject().apply {
+                    add("context", JsonParser.parseString("""{"client":{"clientName":"WEB_REMIX","clientVersion":"1.20250601.01.00","hl":"en","gl":"IN"}}"""))
+                    addProperty("browseId", browseId)
+                    if (!params.isNullOrBlank()) addProperty("params", params)
+                }
+                val request = Request.Builder()
+                    .url("https://music.youtube.com/youtubei/v1/browse?prettyPrint=false")
+                    .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull()))
+                    .header("Origin", "https://music.youtube.com")
+                    .header("Referer", "https://music.youtube.com/")
+                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36")
+                    .build()
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) return@withContext CategoryBrowsePage("", emptyList())
+                    val raw = response.body?.string() ?: return@withContext CategoryBrowsePage("", emptyList())
+                    val page = parseCategoryBrowsePage(raw)
+                    if (page.shelves.isNotEmpty()) {
+                        categoryBrowseCache[key] = page
+                    }
+                    page
+                }
+            } catch (_: Exception) {
+                CategoryBrowsePage("", emptyList())
+            }
+        }
+
+    suspend fun fetchCategoryPreviewArtwork(browseId: String, params: String? = null): String? {
+        val key = "$browseId|${params.orEmpty()}"
+        categoryArtCache[key]?.let { return it }
+        if (categoryArtMisses.contains(key)) return null
+        return categoryArtSemaphore.withPermit {
+            categoryArtCache[key]?.let { return@withPermit it }
+            val page = fetchCategoryBrowsePage(browseId, params)
+            val allItems = page.shelves.asSequence().flatMap { it.items.asSequence() }
+            val bestUrl = allItems
+                .filter { it.artworkUrl.isNotBlank() }
+                .sortedBy {
+                    when (it.kind) {
+                        BrowseItemKind.ARTIST -> 0
+                        BrowseItemKind.PLAYLIST, BrowseItemKind.ALBUM -> 1
+                        BrowseItemKind.SONG -> 2
+                    }
+                }
+                .firstOrNull()
+                ?.artworkUrl
+            if (!bestUrl.isNullOrBlank()) {
+                categoryArtCache[key] = bestUrl
+            } else if (page.shelves.isNotEmpty()) {
+                categoryArtMisses.add(key)
+            }
+            bestUrl
+        }
+    }
+
+    internal fun parseMoodAndGenres(jsonString: String): List<MoodGenreCategory> {
+        return try {
+            val root = JsonParser.parseString(jsonString).asJsonObject
+            val sections = root.getAsJsonObject("contents")
+                ?.getAsJsonObject("singleColumnBrowseResultsRenderer")
+                ?.getAsJsonArray("tabs")
+                ?.firstOrNull()?.asJsonObject
+                ?.getAsJsonObject("tabRenderer")
+                ?.getAsJsonObject("content")
+                ?.getAsJsonObject("sectionListRenderer")
+                ?.getAsJsonArray("contents")
+                ?: return emptyList()
+            val results = linkedMapOf<String, MoodGenreCategory>()
+            fun textOf(obj: com.google.gson.JsonObject?): String {
+                val runs = obj?.getAsJsonArray("runs") ?: return obj?.get("simpleText")?.asString.orEmpty()
+                return runs.mapNotNull { it.takeIf { e -> e.isJsonObject }?.asJsonObject?.get("text")?.asString }
+                    .joinToString("").replace('\u00A0', ' ').trim()
+            }
+            for (sectionEl in sections) {
+                val gridItems = sectionEl.takeIf { it.isJsonObject }?.asJsonObject
+                    ?.getAsJsonObject("gridRenderer")
+                    ?.getAsJsonArray("items") ?: continue
+                for (itemEl in gridItems) {
+                    val btn = itemEl.takeIf { it.isJsonObject }?.asJsonObject
+                        ?.getAsJsonObject("musicNavigationButtonRenderer") ?: continue
+                    val title = textOf(btn.getAsJsonObject("buttonText"))
+                    val endpoint = btn.getAsJsonObject("clickCommand")
+                        ?.getAsJsonObject("browseEndpoint") ?: continue
+                    val browseId = endpoint.get("browseId")?.asString.orEmpty()
+                    val params = endpoint.get("params")?.asString
+                    if (title.isBlank() || browseId.isBlank()) continue
+                    val rawColor = btn.getAsJsonObject("solid")?.get("leftStripeColor")?.asLong ?: 0xFF315470L
+                    val opaqueColor = rawColor or 0xFF000000L
+                    val key = "$browseId|${params.orEmpty()}"
+                    results.putIfAbsent(key, MoodGenreCategory(title, opaqueColor, browseId, params))
+                }
+            }
+            results.values.toList()
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    internal fun parseCategoryBrowsePage(jsonString: String): CategoryBrowsePage {
+        return try {
+            val root = JsonParser.parseString(jsonString).asJsonObject
+            fun textOf(element: com.google.gson.JsonElement?): String {
+                if (element == null || !element.isJsonObject) return ""
+                val obj = element.asJsonObject
+                obj.get("simpleText")?.takeIf { !it.isJsonNull }?.asString?.let {
+                    return it.replace('\u00A0', ' ').trim()
+                }
+                val runs = obj.getAsJsonArray("runs") ?: return ""
+                return runs.mapNotNull { run ->
+                    run.takeIf { it.isJsonObject }?.asJsonObject
+                        ?.get("text")?.takeIf { !it.isJsonNull }?.asString
+                }.joinToString("").replace('\u00A0', ' ').trim()
+            }
+            fun largestThumb(thumbs: com.google.gson.JsonArray?): String {
+                val url = runCatching {
+                    thumbs?.lastOrNull()?.asJsonObject?.get("url")?.asString.orEmpty()
+                }.getOrDefault("")
+                return ArtworkQualityOptimizer.optimizeUrl(url)
+            }
+            fun parseTwoRow(renderer: com.google.gson.JsonObject): BrowseSectionItem? {
+                val title = textOf(renderer.get("title"))
+                if (title.isBlank()) return null
+                val subtitle = textOf(renderer.get("subtitle"))
+                val thumb = largestThumb(
+                    renderer.getAsJsonObject("thumbnailRenderer")
+                        ?.getAsJsonObject("musicThumbnailRenderer")
+                        ?.getAsJsonObject("thumbnail")
+                        ?.getAsJsonArray("thumbnails")
+                )
+                val nav = renderer.getAsJsonObject("navigationEndpoint")
+                    ?: renderer.getAsJsonObject("title")?.getAsJsonArray("runs")?.firstOrNull()
+                        ?.takeIf { it.isJsonObject }?.asJsonObject?.getAsJsonObject("navigationEndpoint")
+                val watch = nav?.getAsJsonObject("watchEndpoint")
+                val videoId = watch?.get("videoId")?.asString.orEmpty()
+                if (videoId.isNotBlank()) {
+                    val artist = subtitle.substringBefore(" • ").ifBlank { "YouTube Artist" }
+                    val song = OnlineSong(
+                        id = videoId,
+                        title = title,
+                        artist = artist,
+                        artworkUrl = thumb,
+                        source = AudioSource.YOUTUBE
+                    )
+                    return BrowseSectionItem(BrowseItemKind.SONG, videoId, title, subtitle, thumb, song = song)
+                }
+                val browse = nav?.getAsJsonObject("browseEndpoint") ?: return null
+                val browseId = browse.get("browseId")?.asString.orEmpty()
+                if (browseId.isBlank()) return null
+                val pageType = browse.getAsJsonObject("browseEndpointContextSupportedConfigs")
+                    ?.getAsJsonObject("browseEndpointContextMusicConfig")
+                    ?.get("pageType")?.asString.orEmpty()
+                return when {
+                    pageType.contains("ARTIST", true) || browseId.startsWith("UC") ->
+                        BrowseSectionItem(BrowseItemKind.ARTIST, browseId, title, subtitle, thumb)
+                    pageType.contains("ALBUM", true) || browseId.startsWith("MPRE") || browseId.startsWith("OLAK") -> {
+                        val pl = OnlinePlaylist("ytmusic:$browseId", title, subtitle, thumb, 0, AudioSource.YOUTUBE)
+                        BrowseSectionItem(BrowseItemKind.ALBUM, browseId, title, subtitle, thumb, playlist = pl)
+                    }
+                    pageType.contains("PLAYLIST", true) || browseId.startsWith("VL") || browseId.startsWith("PL") || browseId.startsWith("RDCLAK") -> {
+                        val pl = OnlinePlaylist("ytmusic:$browseId", title, subtitle, thumb, 0, AudioSource.YOUTUBE)
+                        BrowseSectionItem(BrowseItemKind.PLAYLIST, browseId, title, subtitle, thumb, playlist = pl)
+                    }
+                    else -> null
+                }
+            }
+            fun parseResponsive(renderer: com.google.gson.JsonObject): BrowseSectionItem? {
+                val flexCols = renderer.getAsJsonArray("flexColumns") ?: return null
+                fun colText(index: Int): String = flexCols.get(index)?.takeIf { it.isJsonObject }?.asJsonObject
+                    ?.getAsJsonObject("musicResponsiveListItemFlexColumnRenderer")
+                    ?.let { textOf(it.get("text")) }.orEmpty()
+                val title = if (flexCols.size() > 0) colText(0) else ""
+                if (title.isBlank()) return null
+                val meta = if (flexCols.size() > 1) colText(1) else ""
+                val thumb = largestThumb(
+                    renderer.getAsJsonObject("thumbnail")
+                        ?.getAsJsonObject("musicThumbnailRenderer")
+                        ?.getAsJsonObject("thumbnail")
+                        ?.getAsJsonArray("thumbnails")
+                )
+                val videoId = renderer.getAsJsonObject("playlistItemData")?.get("videoId")?.asString.orEmpty()
+                    .ifBlank {
+                        renderer.getAsJsonObject("overlay")
+                            ?.getAsJsonObject("musicItemThumbnailOverlayRenderer")
+                            ?.getAsJsonObject("content")
+                            ?.getAsJsonObject("musicPlayButtonRenderer")
+                            ?.getAsJsonObject("playNavigationEndpoint")
+                            ?.getAsJsonObject("watchEndpoint")
+                            ?.get("videoId")?.asString.orEmpty()
+                    }
+                if (videoId.isNotBlank()) {
+                    val parts = meta.split(" • ").map { it.trim() }.filter { it.isNotBlank() }
+                    val artist = parts.firstOrNull {
+                        !it.equals("Song", true) && !it.equals("Video", true) && !it.contains("views", true)
+                    }.orEmpty().ifBlank { "YouTube Artist" }
+                    val duration = parts.lastOrNull()?.let {
+                        com.aman.auramusic.online.filter.TrendingSongFilter.parseDurationToSeconds(it)
+                    } ?: 0L
+                    val song = OnlineSong(
+                        id = videoId,
+                        title = title,
+                        artist = artist,
+                        artworkUrl = thumb,
+                        durationSeconds = duration,
+                        source = AudioSource.YOUTUBE
+                    )
+                    return BrowseSectionItem(BrowseItemKind.SONG, videoId, title, artist, thumb, song = song)
+                }
+                val browse = renderer.getAsJsonObject("navigationEndpoint")?.getAsJsonObject("browseEndpoint") ?: return null
+                val browseId = browse.get("browseId")?.asString.orEmpty()
+                if (browseId.isBlank()) return null
+                val pageType = browse.getAsJsonObject("browseEndpointContextSupportedConfigs")
+                    ?.getAsJsonObject("browseEndpointContextMusicConfig")
+                    ?.get("pageType")?.asString.orEmpty()
+                return when {
+                    pageType.contains("ARTIST", true) || browseId.startsWith("UC") ->
+                        BrowseSectionItem(BrowseItemKind.ARTIST, browseId, title, meta, thumb)
+                    pageType.contains("ALBUM", true) || browseId.startsWith("MPRE") || browseId.startsWith("OLAK") -> {
+                        val pl = OnlinePlaylist("ytmusic:$browseId", title, meta, thumb, 0, AudioSource.YOUTUBE)
+                        BrowseSectionItem(BrowseItemKind.ALBUM, browseId, title, meta, thumb, playlist = pl)
+                    }
+                    pageType.contains("PLAYLIST", true) || browseId.startsWith("VL") || browseId.startsWith("PL") -> {
+                        val pl = OnlinePlaylist("ytmusic:$browseId", title, meta, thumb, 0, AudioSource.YOUTUBE)
+                        BrowseSectionItem(BrowseItemKind.PLAYLIST, browseId, title, meta, thumb, playlist = pl)
+                    }
+                    else -> null
+                }
+            }
+
+            val header = root.getAsJsonObject("header")
+            val pageTitle = textOf(header?.getAsJsonObject("musicHeaderRenderer")?.get("title"))
+                .ifBlank { textOf(header?.getAsJsonObject("musicVisualHeaderRenderer")?.get("title")) }
+                .ifBlank { textOf(header?.getAsJsonObject("musicImmersiveHeaderRenderer")?.get("title")) }
+
+            val sections = root.getAsJsonObject("contents")
+                ?.getAsJsonObject("singleColumnBrowseResultsRenderer")
+                ?.getAsJsonArray("tabs")
+                ?.firstOrNull()?.asJsonObject
+                ?.getAsJsonObject("tabRenderer")
+                ?.getAsJsonObject("content")
+                ?.getAsJsonObject("sectionListRenderer")
+                ?.getAsJsonArray("contents")
+                ?: return CategoryBrowsePage(pageTitle, emptyList())
+
+            val shelves = mutableListOf<BrowseShelf>()
+            for (contentEl in sections) {
+                if (!contentEl.isJsonObject) continue
+                val content = contentEl.asJsonObject
+                val grid = content.getAsJsonObject("gridRenderer")
+                if (grid != null) {
+                    val shelfTitle = textOf(grid.getAsJsonObject("header")?.getAsJsonObject("gridHeaderRenderer")?.get("title"))
+                    val items = grid.getAsJsonArray("items")?.mapNotNull { el ->
+                        el.takeIf { it.isJsonObject }?.asJsonObject
+                            ?.getAsJsonObject("musicTwoRowItemRenderer")?.let(::parseTwoRow)
+                    }.orEmpty().distinctBy { it.kind to it.id }
+                    if (items.isNotEmpty()) shelves.add(BrowseShelf(shelfTitle, items))
+                    continue
+                }
+                val carousel = content.getAsJsonObject("musicCarouselShelfRenderer")
+                if (carousel != null) {
+                    val shelfTitle = textOf(carousel.getAsJsonObject("header")?.getAsJsonObject("musicCarouselShelfBasicHeaderRenderer")?.get("title"))
+                    val items = carousel.getAsJsonArray("contents")?.mapNotNull { el ->
+                        val obj = el.takeIf { it.isJsonObject }?.asJsonObject ?: return@mapNotNull null
+                        obj.getAsJsonObject("musicTwoRowItemRenderer")?.let(::parseTwoRow)
+                            ?: obj.getAsJsonObject("musicResponsiveListItemRenderer")?.let(::parseResponsive)
+                    }.orEmpty().distinctBy { it.kind to it.id }
+                    if (items.isNotEmpty()) shelves.add(BrowseShelf(shelfTitle, items))
+                    continue
+                }
+                val listShelf = content.getAsJsonObject("musicShelfRenderer")
+                    ?: content.getAsJsonObject("itemSectionRenderer")?.getAsJsonArray("contents")
+                        ?.firstOrNull { it.isJsonObject && it.asJsonObject.has("musicShelfRenderer") }
+                        ?.asJsonObject?.getAsJsonObject("musicShelfRenderer")
+                if (listShelf != null) {
+                    val shelfTitle = textOf(listShelf.get("title"))
+                    val items = listShelf.getAsJsonArray("contents")?.mapNotNull { el ->
+                        el.takeIf { it.isJsonObject }?.asJsonObject
+                            ?.getAsJsonObject("musicResponsiveListItemRenderer")?.let(::parseResponsive)
+                    }.orEmpty().distinctBy { it.kind to it.id }
+                    if (items.isNotEmpty()) shelves.add(BrowseShelf(shelfTitle, items))
+                }
+            }
+            CategoryBrowsePage(pageTitle, shelves)
+        } catch (_: Exception) {
+            CategoryBrowsePage("", emptyList())
+        }
+    }
+
     private companion object {
         const val INSTANCE_COOLDOWN_MS = 5L * 60L * 1000L
     }
 }
+
+enum class BrowseItemKind { SONG, ALBUM, PLAYLIST, ARTIST }
+
+data class MoodGenreCategory(
+    val title: String,
+    val colorArgb: Long,
+    val browseId: String,
+    val params: String? = null
+) {
+    val cacheKey: String get() = "$browseId|${params.orEmpty()}"
+}
+
+data class BrowseSectionItem(
+    val kind: BrowseItemKind,
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val artworkUrl: String,
+    val song: OnlineSong? = null,
+    val playlist: OnlinePlaylist? = null
+)
+
+data class BrowseShelf(
+    val title: String,
+    val items: List<BrowseSectionItem>
+)
+
+data class CategoryBrowsePage(
+    val title: String,
+    val shelves: List<BrowseShelf>
+)

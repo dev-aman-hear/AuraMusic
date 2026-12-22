@@ -33,7 +33,13 @@ class MainActivity : ComponentActivity() {
     private fun handleIntent(intent: Intent?) {
         if (intent?.action == Intent.ACTION_VIEW) {
             intent.data?.let { uri ->
-                musicViewModel.handleExternalUri(uri)
+                if (uri.scheme == "auramusic") {
+                    intent.data = null
+                    val handledByManager = com.aman.auramusic.spotify.SpotifyManager.handleCallback(this, uri)
+                    if (!handledByManager) {
+                        com.aman.auramusic.spotify.SpotifyAccount.callback(this, uri)
+                    }
+                } else musicViewModel.handleExternalUri(uri)
             }
         }
     }

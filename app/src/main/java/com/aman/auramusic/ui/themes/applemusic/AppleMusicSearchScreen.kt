@@ -11,6 +11,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -75,6 +76,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aman.auramusic.online.model.OnlineSong
+import com.aman.auramusic.online.network.piped.MoodGenreCategory
 import com.aman.auramusic.ui.applemusic.ScrollMinimizeEffect
 
 private val AppleSearchTitleBarHeight = 55.dp
@@ -82,7 +84,7 @@ private val AppleSearchFieldHeight = 48.dp
 private val AppleSearchFieldPadding = 10.dp
 private val AppleSearchActiveTop = 16.dp
 private val AppleSearchGridTop = 16.dp
-private val AppleSearchGridGap = 12.dp
+private val AppleSearchGridGap = 8.dp
 private val AppleResultArtwork = 56.dp
 private val AppleResultInset = 16.dp
 private val AppleResultTextGap = 10.dp
@@ -102,7 +104,12 @@ private fun Modifier.appleGutterBleed(gutter: Dp = AppleMusicDesign.gutter): Mod
 @Composable
 fun AppleMusicSearchScreen(
     contentPadding: PaddingValues,
+    onAlbumClick: (OnlineSong) -> Unit,
     onCategoryClick: (title: String, subtitle: String) -> Unit,
+    moodCategories: List<MoodGenreCategory> = emptyList(),
+    categoryArtwork: Map<String, String> = emptyMap(),
+    onLoadCategoryArtwork: (MoodGenreCategory) -> Unit = {},
+    onMoodCategoryClick: (MoodGenreCategory) -> Unit = { onCategoryClick(it.title, "Mood & Genre") },
     searchQuery: String = "",
     onSearchQueryChange: (String) -> Unit = {},
     searchResults: List<OnlineSong> = emptyList(),
@@ -145,39 +152,28 @@ fun AppleMusicSearchScreen(
         label = "apple-search-title-alpha"
     )
 
-    val categories = remember {
-        listOf(
-            "Spatial Audio" to Color(0xFF4A2CB8),
-            "Charts" to Color(0xFFC9253C),
-            "Pop" to Color(0xFF1F66C2),
-            "Hip-Hop" to Color(0xFFC86919),
-            "Chill" to Color(0xFF1D7A67),
-            "R&B" to Color(0xFF7B2B9B),
-            "Electronic" to Color(0xFF0C7493),
-            "Indie" to Color(0xFF6B4E71),
-            "Workout" to Color(0xFFB72F3C),
-            "Focus" to Color(0xFF2B4D6B)
-        )
-    }
+    val categories = appleCategories
     val filters = remember { listOf("All", "Songs", "Artists", "Albums") }
     val displayResults = remember(searchResults, searchFilter) {
         when (searchFilter) {
             "Artists" -> searchResults.distinctBy { it.artist.lowercase() }
-            "Albums" -> searchResults.filter { it.album.isNotBlank() }.distinctBy { it.album.lowercase() }
+            "Albums" -> searchResults.filter { it.releaseName().isNotBlank() }.distinctBy { it.album.lowercase() to it.artist.lowercase() }
             else -> searchResults
         }
     }
 
-    Box(
+    val auraTokens = com.aman.auramusic.ui.theme.auratokens.AuraTheme.tokens
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .background(AppleMusicDesign.background)
+            .background(auraTokens.background)
     ) {
+        val gridColumns = maxOf(2, ((maxWidth - 24.dp) / 189.dp).toInt())
         LazyColumn(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = AppleMusicDesign.gutter),
+                .padding(horizontal = auraTokens.horizontalGutter),
             contentPadding = PaddingValues(
                 top = statusBarTop + 4.dp,
                 bottom = contentPadding.calculateBottomPadding()
@@ -196,9 +192,10 @@ fun AppleMusicSearchScreen(
                             Text(
                                 text = "Search",
                                 color = AppleMusicDesign.label,
-                                fontSize = 20.sp,
-                                lineHeight = 24.sp,
-                                fontWeight = FontWeight.Normal,
+                                fontSize = 34.sp,
+                                lineHeight = 41.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = (-0.6).sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier
@@ -231,8 +228,8 @@ fun AppleMusicSearchScreen(
                             .padding(vertical = AppleSearchFieldPadding)
                             .fillMaxWidth()
                             .height(AppleSearchFieldHeight)
-                            .clip(RoundedCornerShape(AppleMusicDesign.cornerL))
-                            .background(AppleMusicDesign.fill),
+                            .clip(auraTokens.cardShape)
+                            .background(auraTokens.elevatedSurface),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (active) {
@@ -309,29 +306,57 @@ fun AppleMusicSearchScreen(
             }
 
             if (searchQuery.isBlank()) {
-                itemsIndexed(
-                    items = categories.chunked(2),
-                    key = { index, _ -> "am-search-cat-$index" }
-                ) { index, row ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(
-                                top = if (index == 0) AppleSearchGridTop else AppleSearchGridGap
-                            ),
-                        horizontalArrangement = Arrangement.spacedBy(AppleSearchGridGap)
-                    ) {
-                        row.forEachIndexed { colIdx, (label, tint) ->
-                            val art = liveSongs.getOrNull((index * 2 + colIdx) % liveSongs.size.coerceAtLeast(1))?.artworkUrl
-                            AppleMusicCategoryTile(
-                                label = label,
-                                artworkUrl = art,
-                                tint = tint,
-                                onClick = { onCategoryClick(label, "Mood & Genre") },
-                                modifier = Modifier.weight(1f)
-                            )
+                if (moodCategories.isNotEmpty()) {
+                    itemsIndexed(
+                        items = moodCategories.chunked(gridColumns),
+                        key = { index, row -> "am-mood-cat-$index-${row.first().cacheKey}" }
+                    ) { index, row ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(
+                                    top = if (index == 0) AppleSearchGridTop else AppleSearchGridGap
+                                ),
+                            horizontalArrangement = Arrangement.spacedBy(AppleSearchGridGap)
+                        ) {
+                            row.forEach { cat ->
+                                LaunchedEffect(cat.cacheKey) { onLoadCategoryArtwork(cat) }
+                                AppleMusicCategoryTile(
+                                    label = cat.title,
+                                    artworkUrl = categoryArtwork[cat.cacheKey],
+                                    tint = Color(cat.colorArgb),
+                                    onClick = { onMoodCategoryClick(cat) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            repeat(gridColumns - row.size) { Spacer(Modifier.weight(1f)) }
                         }
-                        repeat(2 - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                } else {
+                    itemsIndexed(
+                        items = categories.chunked(gridColumns),
+                        key = { index, _ -> "am-search-cat-$index" }
+                    ) { index, row ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(
+                                    top = if (index == 0) AppleSearchGridTop else AppleSearchGridGap
+                                ),
+                            horizontalArrangement = Arrangement.spacedBy(AppleSearchGridGap)
+                        ) {
+                            row.forEachIndexed { colIdx, (label, tint) ->
+                                val art = liveSongs.getOrNull((index * gridColumns + colIdx) % liveSongs.size.coerceAtLeast(1))?.artworkUrl
+                                AppleMusicCategoryTile(
+                                    label = label,
+                                    artworkUrl = art,
+                                    tint = tint,
+                                    onClick = { onCategoryClick(label, "Mood & Genre") },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            repeat(gridColumns - row.size) { Spacer(Modifier.weight(1f)) }
+                        }
                     }
                 }
             } else {
@@ -387,7 +412,7 @@ fun AppleMusicSearchScreen(
                             onClick = {
                                 when {
                                     isArtistRow -> onArtistClick(song.artist)
-                                    isAlbumRow -> onCategoryClick(song.album, "Album")
+                                    isAlbumRow -> onAlbumClick(song)
                                     else -> onOnlineSongClick(song, searchResults)
                                 }
                             },

@@ -57,6 +57,9 @@ fun defaultNavBindingFor(preset: ThemePreset): ThemeNavBinding = when (preset) {
 @Composable
 fun ThemedHomeScreen(
     contentPadding: PaddingValues,
+    releaseAlbums: List<com.aman.auramusic.online.model.OnlinePlaylist> = emptyList(),
+    community: List<com.aman.auramusic.online.model.OnlinePlaylist> = emptyList(),
+    openCollection: (com.aman.auramusic.online.model.OnlinePlaylist) -> Unit = {},
     onHeroClick: (title: String, subtitle: String) -> Unit,
     onCardClick: (title: String, subtitle: String) -> Unit,
     liveSongs: List<OnlineSong> = emptyList(),
@@ -64,6 +67,12 @@ fun ThemedHomeScreen(
     liveArtists: List<Pair<String, String?>> = emptyList(),
     homeFeed: AuraHomeFeed = AuraHomeFeed(),
     currentTrackId: String? = null,
+    nowPlayingArtworkUrl: String? = null,
+    moodCategories: List<com.aman.auramusic.online.network.piped.MoodGenreCategory> = emptyList(),
+    onLoadMoodSongs: suspend (String) -> List<OnlineSong> = { emptyList() },
+    onLoadMoodCategoryPage: suspend (String, String?) -> com.aman.auramusic.online.network.piped.CategoryBrowsePage = { _, _ ->
+        com.aman.auramusic.online.network.piped.CategoryBrowsePage("", emptyList())
+    },
     onOnlineSongClick: (OnlineSong, List<OnlineSong>) -> Unit = { _, _ -> },
     onMoreClick: (String, String) -> Unit = { _, _ -> },
     onArtistClick: (String) -> Unit = {},
@@ -74,6 +83,7 @@ fun ThemedHomeScreen(
     modifier: Modifier = Modifier
 ) = when (ThemeProvider.tokens.preset) {
     ThemePreset.APPLE_MUSIC -> AppleMusicHomeScreen(
+        releaseAlbums = releaseAlbums, community = community, openCollection = openCollection,
         contentPadding = contentPadding,
         onHeroClick = onHeroClick,
         onCardClick = onCardClick,
@@ -82,6 +92,10 @@ fun ThemedHomeScreen(
         liveArtists = liveArtists,
         homeFeed = homeFeed,
         currentTrackId = currentTrackId,
+        nowPlayingArtworkUrl = nowPlayingArtworkUrl,
+        moodCategories = moodCategories,
+        onLoadMoodSongs = onLoadMoodSongs,
+        onLoadMoodCategoryPage = onLoadMoodCategoryPage,
         onOnlineSongClick = onOnlineSongClick,
         onMoreClick = onMoreClick,
         onArtistClick = onArtistClick,
@@ -92,6 +106,7 @@ fun ThemedHomeScreen(
         modifier = modifier
     )
     ThemePreset.SPOTIFY -> SpotifyHomeScreen(
+        onMoreClick = onMoreClick,
         contentPadding = contentPadding,
         onHeroClick = onHeroClick,
         onCardClick = onCardClick,
@@ -143,6 +158,8 @@ fun ThemedHomeScreen(
 
 @Composable
 fun ThemedExploreScreen(
+    appleHomeFeed: AuraHomeFeed = AuraHomeFeed(),
+    appleHomeHistory: List<OnlineSong> = emptyList(),
     contentPadding: PaddingValues,
     onSongClick: (title: String, artist: String) -> Unit,
     onPlaylistClick: (title: String, subtitle: String) -> Unit,
@@ -151,6 +168,9 @@ fun ThemedExploreScreen(
     latestReleaseSongs: List<OnlineSong> = emptyList(),
     musicVideoSongs: List<OnlineSong> = emptyList(),
     exploreFeed: AuraExploreFeed = AuraExploreFeed(),
+    dailyCharts: List<com.aman.auramusic.online.network.apple.AppleDailyChart> = emptyList(),
+    cityCharts: List<com.aman.auramusic.online.network.apple.AppleCityChart> = emptyList(),
+    onOpenChart: (com.aman.auramusic.ui.themes.applemusic.AuraChartRef) -> Unit = {},
     currentTrackId: String? = null,
     onOnlineSongClick: (OnlineSong, List<OnlineSong>) -> Unit = { _, _ -> },
     onMoreClick: (String, String) -> Unit = { _, _ -> },
@@ -161,6 +181,8 @@ fun ThemedExploreScreen(
     modifier: Modifier = Modifier
 ) = when (ThemeProvider.tokens.preset) {
     ThemePreset.APPLE_MUSIC -> AppleMusicExploreScreen(
+        homeFeed = appleHomeFeed,
+        homeHistory = appleHomeHistory,
         contentPadding = contentPadding,
         onSongClick = onSongClick,
         onPlaylistClick = onPlaylistClick,
@@ -169,6 +191,9 @@ fun ThemedExploreScreen(
         latestReleaseSongs = latestReleaseSongs,
         musicVideoSongs = musicVideoSongs,
         exploreFeed = exploreFeed,
+        dailyCharts = dailyCharts,
+        cityCharts = cityCharts,
+        onOpenChart = onOpenChart,
         currentTrackId = currentTrackId,
         onOnlineSongClick = onOnlineSongClick,
         onMoreClick = onMoreClick,
@@ -311,8 +336,13 @@ fun ThemedLibraryScreen(
 
 @Composable
 fun ThemedSearchScreen(
+    onAlbumClick: (OnlineSong) -> Unit = {},
     contentPadding: PaddingValues,
     onCategoryClick: (title: String, subtitle: String) -> Unit,
+    moodCategories: List<com.aman.auramusic.online.network.piped.MoodGenreCategory> = emptyList(),
+    categoryArtwork: Map<String, String> = emptyMap(),
+    onLoadCategoryArtwork: (com.aman.auramusic.online.network.piped.MoodGenreCategory) -> Unit = {},
+    onMoodCategoryClick: (com.aman.auramusic.online.network.piped.MoodGenreCategory) -> Unit = { onCategoryClick(it.title, "Mood & Genre") },
     searchQuery: String = "",
     onSearchQueryChange: (String) -> Unit = {},
     searchResults: List<OnlineSong> = emptyList(),
@@ -330,8 +360,13 @@ fun ThemedSearchScreen(
     modifier: Modifier = Modifier
 ) = when (ThemeProvider.tokens.preset) {
     ThemePreset.APPLE_MUSIC -> AppleMusicSearchScreen(
+        onAlbumClick = onAlbumClick,
         contentPadding = contentPadding,
         onCategoryClick = onCategoryClick,
+        moodCategories = moodCategories,
+        categoryArtwork = categoryArtwork,
+        onLoadCategoryArtwork = onLoadCategoryArtwork,
+        onMoodCategoryClick = onMoodCategoryClick,
         searchQuery = searchQuery,
         onSearchQueryChange = onSearchQueryChange,
         searchResults = searchResults,

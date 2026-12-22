@@ -3,6 +3,7 @@ package com.aman.auramusic.ui.applemusic
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -31,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -42,6 +44,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.aman.auramusic.ui.components.AuraPlayPauseGlyph
+import com.aman.auramusic.ui.components.AuraSpringIconButton
 
 @Composable
 fun AppleMusicMiniPlayer(
@@ -85,7 +89,6 @@ private fun DockedSkinMiniPlayer(
     modifier: Modifier = Modifier
 ) {
     val tokens = com.aman.auramusic.ui.theme.engine.ThemeProvider.tokens
-    val isAtelier = tokens.preset == com.aman.auramusic.ui.theme.engine.ThemePreset.AURA_DEFAULT
     val isSpotify = tokens.preset == com.aman.auramusic.ui.theme.engine.ThemePreset.SPOTIFY
     val isYtm = tokens.preset == com.aman.auramusic.ui.theme.engine.ThemePreset.YOUTUBE_MUSIC
     val isApple = tokens.preset == com.aman.auramusic.ui.theme.engine.ThemePreset.APPLE_MUSIC
@@ -103,21 +106,22 @@ private fun DockedSkinMiniPlayer(
         animationSpec = tween(400),
         label = "docked_mini_bg"
     )
+    val auraTokens = com.aman.auramusic.ui.theme.auratokens.AuraTheme.tokens
     val shape = when {
-        isAtelier -> RoundedCornerShape(12.dp)
-        isSpotify -> RoundedCornerShape(8.dp)
+        isApple -> auraTokens.capsuleShape
+        isSpotify -> auraTokens.cardShape
         else -> RoundedCornerShape(0.dp)
     }
     val horizontalInset = when {
-        isAtelier -> 10.dp
+        isApple -> 20.dp
         isSpotify -> 8.dp
         else -> 0.dp
     }
-    val artworkCorner = when {
-        isAtelier -> 3.dp
-        isYtm -> 2.dp
-        isApple -> 5.dp
-        else -> 4.dp
+    val artworkCorner = if (isApple) 5.dp else auraTokens.thumbnailCornerRadius
+    val containerColor = when {
+        isApple -> com.aman.auramusic.ui.themes.applemusic.AppleMusicDesign.chrome
+        isSpotify -> animatedContainer
+        else -> tokens.miniPlayerBackground
     }
     val haptics = LocalHapticFeedback.current
     var dragOffsetX by remember(track.title) { mutableFloatStateOf(0f) }
@@ -126,15 +130,17 @@ private fun DockedSkinMiniPlayer(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = horizontalInset)
-            .height(AppleMusicTokens.MiniPlayerHeight)
-            .clip(shape)
-            .background(animatedContainer)
+            .height(if (isApple) 48.dp else AppleMusicTokens.MiniPlayerHeight)
             .then(
-                if (isAtelier) {
-                    Modifier.background(
-                        if (tokens.isDark) com.aman.auramusic.ui.applemusic.atelier.AtelierTokens.Panel
-                        else tokens.miniPlayerBackground
-                    )
+                if (auraTokens.cardElevation > 0.dp) {
+                    Modifier.shadow(auraTokens.cardElevation, shape)
+                } else Modifier
+            )
+            .clip(shape)
+            .background(containerColor)
+            .then(
+                if (auraTokens.cardBorderWidth > 0.dp && isApple) {
+                    Modifier.border(0.5.dp, com.aman.auramusic.ui.themes.applemusic.AppleMusicDesign.chromeStroke, shape)
                 } else Modifier
             )
             .pointerInput(track.title) {
@@ -165,13 +171,13 @@ private fun DockedSkinMiniPlayer(
                 onClick = onExpand
             )
     ) {
-        if (isApple || isYtm || isAtelier) {
+        if (isYtm) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
                     .height(0.6.dp)
-                    .background(tokens.divider)
+                    .background(auraTokens.divider)
             )
         }
         Row(
@@ -181,7 +187,7 @@ private fun DockedSkinMiniPlayer(
             verticalAlignment = Alignment.CenterVertically
         ) {
             EmptyArtworkPlaceholder(
-                modifier = Modifier.size(40.dp),
+                modifier = Modifier.size(if (isApple) 36.dp else 40.dp),
                 artworkUrl = track.artworkUrl,
                 cornerRadius = artworkCorner,
                 iconSize = 20.dp
@@ -192,9 +198,10 @@ private fun DockedSkinMiniPlayer(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = track.title,
-                    color = tokens.primaryText,
-                    fontSize = 14.sp,
-                    fontWeight = if (isAtelier) FontWeight.Medium else FontWeight.SemiBold,
+                    color = auraTokens.primaryText,
+                    fontSize = if (isApple) 12.sp else 14.sp,
+                    lineHeight = 16.sp,
+                    fontWeight = if (isApple) FontWeight.Medium else FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
@@ -202,8 +209,9 @@ private fun DockedSkinMiniPlayer(
                 if (track.artist.isNotBlank()) {
                     Text(
                         text = track.artist,
-                        color = tokens.secondaryText,
+                        color = auraTokens.secondaryText,
                         fontSize = 12.sp,
+                        lineHeight = 16.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
@@ -211,41 +219,46 @@ private fun DockedSkinMiniPlayer(
                 }
             }
 
-            GlassIconButton(
-                icon = if (track.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                contentDescription = if (track.isPlaying) "Pause" else "Play",
+            AuraSpringIconButton(
                 onClick = onTogglePlayPause,
-                size = 36.dp,
-                iconSize = 24.dp,
-                tint = tokens.primaryText,
-                showGlassBackground = false
-            )
+                contentDescription = if (track.isPlaying) "Pause" else "Play",
+                modifier = Modifier.size(36.dp)
+            ) {
+                AuraPlayPauseGlyph(
+                    playing = track.isPlaying,
+                    color = auraTokens.iconTint,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
 
-            GlassIconButton(
-                icon = Icons.Rounded.FastForward,
-                contentDescription = "Next",
+            AuraSpringIconButton(
                 onClick = onNext,
-                size = 36.dp,
-                iconSize = 22.dp,
-                tint = tokens.primaryText,
-                showGlassBackground = false
-            )
+                contentDescription = "Next",
+                modifier = Modifier.size(36.dp)
+            ) {
+                androidx.compose.material3.Icon(
+                    imageVector = Icons.Rounded.FastForward,
+                    contentDescription = null,
+                    tint = auraTokens.iconTint,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
         }
 
-        // Bottom progress indicator line per theme
+        // Bottom progress indicator line strictly from AuraTheme.tokens
         Box(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .fillMaxWidth()
-                .padding(horizontal = if (isSpotify || isAtelier) 8.dp else 0.dp)
+                .padding(horizontal = if (isSpotify || isApple) 12.dp else 0.dp)
                 .height(2.dp)
-                .background(tokens.progressTrack)
+                .background(auraTokens.divider)
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth(track.progress.coerceIn(0f, 1f))
                     .fillMaxHeight()
-                    .background(tokens.progressActive)
+                    .background(auraTokens.progressBarAccent)
             )
         }
     }

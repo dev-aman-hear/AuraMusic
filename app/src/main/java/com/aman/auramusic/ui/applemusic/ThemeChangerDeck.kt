@@ -78,6 +78,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aman.auramusic.data.model.ThemeMode
+import com.aman.auramusic.ui.theme.engine.AuraNavStyle
 import com.aman.auramusic.ui.theme.engine.NavBarStyle
 import com.aman.auramusic.ui.theme.engine.NavigationStudioSettings
 import com.aman.auramusic.ui.theme.engine.ThemePaletteFactory
@@ -107,6 +108,7 @@ fun ThemeChangerDeck(
     onSelectPreset: (ThemePreset) -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
     onNavBarStyleChange: (NavBarStyle) -> Unit,
+    onSelectAuraNavStyle: (AuraNavStyle) -> Unit = {},
     onOpenNavigationStudio: () -> Unit = {},
     glassLookLevel: Int,
     onGlassLookLevelChange: (Int) -> Unit,
@@ -141,42 +143,7 @@ fun ThemeChangerDeck(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Appearance Mode Selector (System / Light / Dark)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(activeTokens.inputBackground)
-                .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            listOf(
-                ThemeMode.SYSTEM to "System",
-                ThemeMode.LIGHT to "Light",
-                ThemeMode.DARK to "Dark"
-            ).forEach { (modeOption, label) ->
-                val isModeSelected = themeMode == modeOption
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(if (isModeSelected) activeTokens.accent else Color.Transparent)
-                        .clickable {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onThemeModeChange(modeOption)
-                        }
-                        .padding(vertical = 8.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = label,
-                        color = if (isModeSelected) activeTokens.onAccent else activeTokens.secondaryText,
-                        fontSize = 12.5.sp,
-                        fontWeight = if (isModeSelected) FontWeight.Bold else FontWeight.Medium
-                    )
-                }
-            }
-        }
+        AppearancePreview(themeMode, onThemeModeChange, activeTokens)
 
         // Overlapping Phone Preview Deck Stage
         SkinPhoneDeckStage(
@@ -230,6 +197,10 @@ fun ThemeChangerDeck(
             onSelectStyle = { style ->
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onNavBarStyleChange(style)
+            },
+            onSelectAuraStyle = { auraStyle ->
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onSelectAuraNavStyle(auraStyle)
             },
             onOpenStudio = {
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -930,6 +901,7 @@ private fun NavigationStyleSelectorCard(
     navStudioSettings: NavigationStudioSettings,
     activeTokens: ThemeTokens,
     onSelectStyle: (NavBarStyle) -> Unit,
+    onSelectAuraStyle: (AuraNavStyle) -> Unit,
     onOpenStudio: () -> Unit
 ) {
     Column(
@@ -966,6 +938,47 @@ private fun NavigationStyleSelectorCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+        }
+
+        // Quick nav style selector chips (Exhale Glass / Liquid Capsule / Liquid Glass / Classic Dock)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            AuraNavStyle.studioOrder.forEach { option ->
+                val isSelected = navStudioSettings.style == option
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            if (isSelected) activeTokens.accent.copy(alpha = 0.20f)
+                            else activeTokens.inputBackground
+                        )
+                        .border(
+                            width = if (isSelected) 1.dp else 0.5.dp,
+                            color = if (isSelected) activeTokens.accent else activeTokens.divider,
+                            shape = RoundedCornerShape(10.dp)
+                        )
+                        .clickable { onSelectAuraStyle(option) }
+                        .padding(horizontal = 4.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = when (option) {
+                            AuraNavStyle.ExhaleGlass -> "Exhale"
+                            AuraNavStyle.LiquidCapsule -> "Capsule"
+                            AuraNavStyle.LiquidGlass -> "Glass"
+                            AuraNavStyle.YtMusic -> "Classic"
+                        },
+                        color = if (isSelected) activeTokens.accent else activeTokens.secondaryText,
+                        fontSize = 11.5.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
 

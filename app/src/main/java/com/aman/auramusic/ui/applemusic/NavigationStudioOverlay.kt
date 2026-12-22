@@ -448,8 +448,8 @@ fun NavigationStudioOverlay(
                     }
                 }
 
-                // All Levyra customization groups
-                navStudioOptionGroups(tuning, spec, tokens, preview, commit)
+                // All Exhale Glass + Navigation Studio customization groups
+                navStudioOptionGroups(style, tuning, spec, tokens, preview, commit)
 
                 item(key = "nav-reset-current") {
                     val hasChanges = style in settings.normalized().tunings
@@ -511,12 +511,144 @@ fun NavigationStudioOverlay(
 }
 
 private fun LazyListScope.navStudioOptionGroups(
+    style: AuraNavStyle,
     tuning: NavTuning,
     spec: NavStyleSpec,
     tokens: ThemeTokens,
     preview: (NavTuning) -> Unit,
     commit: (NavTuning) -> Unit
 ) {
+    if (style.floating) {
+        item(key = "group-exhale-optics") {
+            NavStudioGroupCard("Exhale Glass Optics", tokens) {
+                NavGroupCaption("Glass Presets", tokens)
+                val presets = listOf(
+                    "Exhale Clear" to tuning.copy(
+                        blurDp = 9, vibrancy = 180, lensHeight = 60, lensAmount = 69,
+                        rimOpacity = 58, puckOpacity = 26, opacity = 56, depthEffect = true,
+                        chromaticAberration = false, liftedPill = true
+                    ),
+                    "Balanced" to tuning.copy(
+                        blurDp = 12, vibrancy = 140, lensHeight = 52, lensAmount = 58,
+                        rimOpacity = 55, puckOpacity = 24, opacity = 66, depthEffect = true,
+                        chromaticAberration = false, liftedPill = true
+                    ),
+                    "Frosted" to tuning.copy(
+                        blurDp = 20, vibrancy = 115, lensHeight = 36, lensAmount = 32,
+                        rimOpacity = 42, puckOpacity = 28, opacity = 82, depthEffect = false,
+                        chromaticAberration = false, liftedPill = true
+                    ),
+                    "Prism" to tuning.copy(
+                        blurDp = 8, vibrancy = 195, lensHeight = 76, lensAmount = 88,
+                        rimOpacity = 78, puckOpacity = 22, opacity = 54, depthEffect = true,
+                        chromaticAberration = true, liftedPill = true
+                    )
+                )
+                NavChipRow(
+                    options = presets,
+                    selected = presets.firstOrNull { (_, p) ->
+                        p.blurDp == tuning.blurDp &&
+                            p.lensAmount == tuning.lensAmount &&
+                            p.chromaticAberration == tuning.chromaticAberration &&
+                            p.depthEffect == tuning.depthEffect
+                    } ?: ("" to tuning),
+                    label = { it.first },
+                    tokens = tokens,
+                    onSelect = { commit(it.second) }
+                )
+                NavStudioSliderRow(
+                    title = "Glass Blur",
+                    value = tuning.blurDp,
+                    range = NavTuning.BLUR_RANGE,
+                    unit = "dp",
+                    tokens = tokens,
+                    onPreview = { preview(tuning.copy(blurDp = it)) },
+                    onCommit = { commit(tuning.copy(blurDp = it)) }
+                )
+                NavStudioSliderRow(
+                    title = "Vibrancy",
+                    value = tuning.vibrancy,
+                    range = NavTuning.VIBRANCY_RANGE,
+                    unit = "%",
+                    tokens = tokens,
+                    onPreview = { preview(tuning.copy(vibrancy = it)) },
+                    onCommit = { commit(tuning.copy(vibrancy = it)) }
+                )
+                NavStudioSliderRow(
+                    title = "Lens Height",
+                    value = tuning.lensHeight,
+                    range = 0..100,
+                    unit = "%",
+                    tokens = tokens,
+                    onPreview = { preview(tuning.copy(lensHeight = it)) },
+                    onCommit = { commit(tuning.copy(lensHeight = it)) }
+                )
+                NavStudioSliderRow(
+                    title = "Refraction Amount",
+                    value = tuning.lensAmount,
+                    range = 0..100,
+                    unit = "%",
+                    tokens = tokens,
+                    onPreview = { preview(tuning.copy(lensAmount = it)) },
+                    onCommit = { commit(tuning.copy(lensAmount = it)) }
+                )
+                NavStudioSliderRow(
+                    title = "Rim Highlight",
+                    value = tuning.rimOpacity,
+                    range = 0..100,
+                    unit = "%",
+                    tokens = tokens,
+                    onPreview = { preview(tuning.copy(rimOpacity = it)) },
+                    onCommit = { commit(tuning.copy(rimOpacity = it)) }
+                )
+                NavStudioSliderRow(
+                    title = "Pill Fill Opacity",
+                    value = tuning.puckOpacity,
+                    range = NavTuning.PUCK_OPACITY_RANGE,
+                    unit = "%",
+                    tokens = tokens,
+                    onPreview = { preview(tuning.copy(puckOpacity = it)) },
+                    onCommit = { commit(tuning.copy(puckOpacity = it)) }
+                )
+                NavStudioToggleRow(
+                    title = "3D Depth Bend",
+                    subtitle = "Radial corner lens curvature from Exhale Glass",
+                    checked = tuning.depthEffect,
+                    tokens = tokens,
+                    onCheckedChange = { commit(tuning.copy(depthEffect = it)) }
+                )
+                NavStudioToggleRow(
+                    title = "Chromatic Dispersion",
+                    subtitle = "Subtle RGB prism split along refracted rims",
+                    checked = tuning.chromaticAberration,
+                    tokens = tokens,
+                    onCheckedChange = { commit(tuning.copy(chromaticAberration = it)) }
+                )
+                NavStudioToggleRow(
+                    title = "Lifted Glass Pill",
+                    subtitle = "Active pill rises and stretches into glass on tap or drag",
+                    checked = tuning.liftedPill,
+                    tokens = tokens,
+                    onCheckedChange = { commit(tuning.copy(liftedPill = it)) }
+                )
+                NavStudioToggleRow(
+                    title = "Detached Search Orb",
+                    subtitle = "Pair capsule with a separate floating circular Search button",
+                    checked = tuning.separateSearchOrb,
+                    tokens = tokens,
+                    onCheckedChange = { commit(tuning.copy(separateSearchOrb = it)) }
+                )
+                NavStudioToggleRow(
+                    title = "Collapse on Scroll",
+                    subtitle = "Fold bar compactly beside the mini-player while scrolling",
+                    checked = tuning.scrollCollapse,
+                    tokens = tokens,
+                    onCheckedChange = { commit(tuning.copy(scrollCollapse = it)) }
+                )
+            }
+        }
+    }
+
     item(key = "group-indicator") {
         NavStudioGroupCard("Indicator", tokens) {
             NavChipRow(
@@ -778,7 +910,7 @@ private fun NavStudioStage(
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 0.7.sp
             )
-            val isCollapsibleStyle = settings.style == AuraNavStyle.LiquidCapsule
+            val isCollapsibleStyle = settings.style.floating && settings.activeTuning().scrollCollapse
             if (isCollapsibleStyle) {
                 Box(
                     modifier = Modifier
@@ -841,7 +973,7 @@ private fun NavStudioStage(
                         settings = settings,
                         track = demoTrack,
                         selectedTab = selectedTab,
-                        compactionFraction = if (settings.style == AuraNavStyle.LiquidCapsule) stageMorph else 0f,
+                        compactionFraction = if (settings.style.floating && settings.activeTuning().scrollCollapse) stageMorph else 0f,
                         onExpandDock = { if (previewCompact) onToggleCompact() },
                         onSelectTab = onSelectTab,
                         onExpandPlayer = {},
@@ -1166,6 +1298,46 @@ private fun NavCustomColorPicker(
                 thumbColor = Color(accentArgb),
                 activeTrackColor = Color(accentArgb),
                 inactiveTrackColor = tokens.progressTrack
+            )
+        )
+    }
+}
+
+@Composable
+private fun NavStudioToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    tokens: ThemeTokens,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(vertical = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+            Text(
+                text = title,
+                color = tokens.primaryText,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium
+            )
+            Text(
+                text = subtitle,
+                color = tokens.secondaryText,
+                fontSize = 11.5.sp
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = tokens.onAccent,
+                checkedTrackColor = tokens.accent
             )
         )
     }

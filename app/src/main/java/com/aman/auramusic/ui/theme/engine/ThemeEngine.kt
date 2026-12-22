@@ -8,6 +8,8 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import com.aman.auramusic.ui.theme.auratokens.LocalAuraThemeTokens
+import com.aman.auramusic.ui.theme.auratokens.componentTokens
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -267,6 +269,7 @@ fun AuraThemeProvider(
 
     CompositionLocalProvider(
         LocalThemeTokens provides tokens,
+        LocalAuraThemeTokens provides tokens.componentTokens(),
         LocalThemeShapes provides shapes,
         LocalThemeTypography provides typography,
         LocalThemeMode provides themeMode,

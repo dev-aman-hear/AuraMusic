@@ -194,7 +194,25 @@ class YouTubeArtistRepositoryImpl @Inject constructor(
     }
 
     override suspend fun getArtistCatalogue(artistName: String, artistId: String?): ArtistCatalogue = withContext(Dispatchers.IO) {
-        val browseId = artistId?.trim().orEmpty()
+        var browseId = artistId?.trim().orEmpty()
+        var resolvedAudience: String? = null
+        if (browseId.isBlank() || browseId.startsWith("local_") || browseId.startsWith("yt_artist_") || browseId.startsWith("artist_")) {
+            val found = runCatching { searchArtists(artistName) }.getOrDefault(emptyList())
+            val target = artistName.trim().lowercase(java.util.Locale.ROOT).filter { it.isLetterOrDigit() }
+            val matched = found.firstOrNull {
+                it.name.trim().equals(artistName.trim(), ignoreCase = true)
+            } ?: found.firstOrNull {
+                it.name.lowercase(java.util.Locale.ROOT).filter { ch -> ch.isLetterOrDigit() } == target
+            }
+            if (matched != null && matched.id.isNotBlank() &&
+                !matched.id.startsWith("local_") &&
+                !matched.id.startsWith("yt_artist_") &&
+                !matched.id.startsWith("artist_")
+            ) {
+                browseId = matched.id
+                resolvedAudience = matched.subscriberCountText
+            }
+        }
         if (browseId.isBlank() || browseId.startsWith("local_") || browseId.startsWith("yt_artist_") || browseId.startsWith("artist_")) {
             var lookupFailed = false
             val fallbackTracks = try {
@@ -213,9 +231,12 @@ class YouTubeArtistRepositoryImpl @Inject constructor(
             }
             val tracks = filterAndRankArtistTracks(fallbackTracks, artistName)
             val albums = filterArtistAlbums(fallbackAlbums, artistName)
+            val bio = runCatching { resolveArtistExtraMetadata(artistName, null) }.getOrNull()
             return@withContext ArtistCatalogue(
                 songs = tracks,
                 albums = albums,
+                subscriberCountText = resolvedAudience,
+                bio = bio,
                 loadErrorMessage = if (tracks.isEmpty() && albums.isEmpty() && lookupFailed) {
                     "Unable to load this artist's catalogue. Check your connection and try again."
                 } else if (tracks.isEmpty() && albums.isEmpty()) {

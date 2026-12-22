@@ -89,6 +89,7 @@ import com.aman.auramusic.ui.theme.engine.ThemePreset
 import com.aman.auramusic.ui.theme.engine.ThemeProvider
 import com.aman.auramusic.ui.theme.engine.ThemeTokens
 import com.aman.auramusic.ui.theme.engine.glassFrost
+import com.aman.auramusic.ui.themes.applemusic.exhaleSpecularRim
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -98,8 +99,8 @@ private val LiquidCapsuleCorner = 40.dp
 private val LiquidCapsuleOrbGap = 10.dp
 private val LiquidCapsuleHorizontalPadding = 16.dp
 private val LiquidCapsuleBottomPadding = 8.dp
-private val LiquidCapsuleBlur = 32.dp
-private val MiniCapsuleBlur = 30.dp
+private val LiquidCapsuleBlur = 8.dp
+private val MiniCapsuleBlur = 8.dp
 
 @Immutable
 private data class LiquidNavTabEntry(
@@ -139,10 +140,10 @@ internal fun rememberLiquidCapsuleColors(tokens: ThemeTokens): LiquidCapsuleColo
     }
 
     val surfaceTint = when {
-        !isDark -> Color(0xFFF8F8FC).copy(alpha = 0.68f)
-        isSpotify -> Color(0xFF222A25).copy(alpha = 0.64f)
-        isYtm -> Color(0xFF26262C).copy(alpha = 0.64f)
-        else -> Color(0xFF2B2B38).copy(alpha = 0.62f)
+        !isDark -> Color(0xFFFAFAFA).copy(alpha = 0.50f)
+        isSpotify -> Color(0xFF1A241E).copy(alpha = 0.34f)
+        isYtm -> Color(0xFF1C1C20).copy(alpha = 0.34f)
+        else -> Color(0xFF1C1C20).copy(alpha = 0.32f)
     }
 
     val fallbackSurface = when {
@@ -195,6 +196,7 @@ internal fun Modifier.liquidCapsuleGlass(
             blurRadius = LiquidCapsuleBlur,
             refractionShape = shape,
             followsLook = true,
+            allowOutsideThemePreset = true,
             onDrawFrosted = {
                 drawRect(colors.surfaceTint)
                 drawRect(sheen)
@@ -214,12 +216,12 @@ internal fun Modifier.liquidCapsuleGlass(
         .shadow(
             elevation = elevation,
             shape = shape,
-            ambientColor = Color.Black.copy(alpha = if (colors.isDark) 0.34f else 0.16f),
-            spotColor = Color.Black.copy(alpha = if (colors.isDark) 0.42f else 0.22f)
+            ambientColor = Color.Black.copy(alpha = if (colors.isDark) 0.28f else 0.12f),
+            spotColor = Color.Black.copy(alpha = if (colors.isDark) 0.36f else 0.18f)
         )
         .clip(shape)
         .then(baseGlass)
-        .border(width = 1.dp, brush = colors.rimBrush, shape = shape)
+        .exhaleSpecularRim(shape, strength = if (colors.isDark) 0.62f else 0.48f, width = 0.85.dp)
 }
 
 @Composable

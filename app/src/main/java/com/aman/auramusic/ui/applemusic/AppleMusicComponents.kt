@@ -3,6 +3,8 @@ package com.aman.auramusic.ui.applemusic
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -83,6 +85,12 @@ object AppleMusicLibraryStore {
                 put("album", s.album)
                 put("artworkUrl", s.artworkUrl)
                 put("durationSeconds", s.durationSeconds)
+                put("source", s.source.name)
+                put("streamUrl", s.streamUrl)
+                put("bitrate", s.bitrate)
+                put("format", s.format)
+                put("extractorTier", s.extractorTier)
+                put("audioCodec", s.audioCodec)
             })
         }
         prefs(context).edit().putString(key, arr.toString()).apply()
@@ -94,6 +102,10 @@ object AppleMusicLibraryStore {
             val arr = JSONArray(raw)
             List(arr.length()) { i ->
                 val o = arr.getJSONObject(i)
+                val sourceName = o.optString("source")
+                val resolvedSource = runCatching {
+                    if (sourceName.isNotBlank()) AudioSource.valueOf(sourceName) else AudioSource.YOUTUBE
+                }.getOrDefault(AudioSource.YOUTUBE)
                 val song = OnlineSong(
                     id = o.optString("id"),
                     title = o.optString("title"),
@@ -101,7 +113,12 @@ object AppleMusicLibraryStore {
                     album = o.optString("album"),
                     artworkUrl = o.optString("artworkUrl"),
                     durationSeconds = o.optLong("durationSeconds", 0L),
-                    source = AudioSource.YOUTUBE
+                    source = resolvedSource,
+                    streamUrl = o.optString("streamUrl"),
+                    bitrate = o.optString("bitrate"),
+                    format = o.optString("format"),
+                    extractorTier = o.optString("extractorTier"),
+                    audioCodec = o.optString("audioCodec")
                 )
                 ArtworkSmartCache.put("${song.title}|${song.artist}", song.artworkUrl)
                 ArtworkSmartCache.put(song.title, song.artworkUrl)
@@ -155,6 +172,32 @@ object AppleMusicLibraryStore {
 
     fun saveLyricSize(context: Context, size: String) {
         prefs(context).edit().putString("lyric_size", size).apply()
+    }
+
+    fun animatedArtwork(context: Context) = prefs(context).getBoolean("apple_animated_artwork", true)
+
+    fun saveAnimatedArtwork(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("apple_animated_artwork", enabled).apply()
+    }
+
+    fun squareArtwork(context: Context) = prefs(context).getBoolean("apple_square_artwork", false)
+
+    fun saveSquareArtwork(context: Context, square: Boolean) {
+        prefs(context).edit().putBoolean("apple_square_artwork", square).apply()
+    }
+
+    fun loadLocalOnlyMode(context: Context): Boolean =
+        prefs(context).getBoolean("local_only_mode", false)
+
+    fun saveLocalOnlyMode(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("local_only_mode", enabled).apply()
+    }
+
+    fun loadAllowedLocalFolders(context: Context): Set<String> =
+        prefs(context).getStringSet("allowed_local_folders", emptySet())?.toSet() ?: emptySet()
+
+    fun saveAllowedLocalFolders(context: Context, folders: Set<String>) {
+        prefs(context).edit().putStringSet("allowed_local_folders", folders).apply()
     }
 
     fun loadLyricSize(context: Context): String =
@@ -576,8 +619,10 @@ fun AppleMusicTrackOptionsSheet(
     isDownloaded: Boolean = false,
     downloadLabel: String = if (isDownloaded) "Remove Download" else "Download",
     showQueueActions: Boolean = true,
+    artworkSelector: (@Composable () -> Unit)? = null,
     showAddToSongs: Boolean = true,
     showGoToArtist: Boolean = true,
+    sourceDetail: String = "YouTube Music",
     onDismiss: () -> Unit,
     onPlayNext: () -> Unit,
     onAddToQueue: () -> Unit,
@@ -614,6 +659,7 @@ fun AppleMusicTrackOptionsSheet(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .then(if (artworkSelector != null) Modifier.verticalScroll(rememberScrollState()) else Modifier)
                     .padding(18.dp)
             ) {
                 var showInfo by remember { mutableStateOf(false) }
@@ -663,12 +709,13 @@ fun AppleMusicTrackOptionsSheet(
                     ) {
                         Text("Title: $title", color = AppleMusicTokens.TextPrimary, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text("Artist: $artist", color = AppleMusicTokens.TextSecondary, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("Source: YouTube Music • Lossless (ALAC)", color = AppleMusicTokens.TextTertiary, fontSize = 12.sp)
+                        Text("Source: $sourceDetail", color = AppleMusicTokens.TextTertiary, fontSize = 12.sp)
                     }
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))
 
+                artworkSelector?.invoke()
                 val options = buildList {
                     if (showQueueActions) {
                         add("Play Next" to onPlayNext)
