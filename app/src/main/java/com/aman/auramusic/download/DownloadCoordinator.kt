@@ -111,4 +111,37 @@ class DownloadCoordinator(context: Context) {
     }
 
     fun getSafDownloadDirectory(): Uri? = repository.fileManager.getSafDirectoryUri()
+
+    fun clearAllDownloads() {
+        scope.launch {
+            repository.getAll().forEach { item ->
+                queueManager.cancel(item.songId)
+                repository.deleteDownload(item.songId)
+            }
+        }
+    }
+
+    /**
+     * Queues every track in [songs] on the coordinator's own background scope so
+     * leaving the album/playlist screen never cancels the batch download.
+     */
+    fun enqueueAll(
+        songs: List<OnlineSong>,
+        onComplete: ((queued: Int, skipped: Int) -> Unit)? = null
+    ) {
+        if (songs.isEmpty()) {
+            onComplete?.invoke(0, 0)
+            return
+        }
+        val snapshot = songs.toList()
+        scope.launch {
+            var queued = 0
+            var skipped = 0
+            for (song in snapshot) {
+                val res = requestDownload(song)
+                if (res.isSuccess) queued++ else skipped++
+            }
+            onComplete?.invoke(queued, skipped)
+        }
+    }
 }

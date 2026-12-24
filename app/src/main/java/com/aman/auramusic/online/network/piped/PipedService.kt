@@ -147,7 +147,26 @@ class PipedService(
     private val categoryArtCache = ConcurrentHashMap<String, String>()
     private val categoryArtMisses = java.util.Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
     private val categoryBrowseCache = ConcurrentHashMap<String, CategoryBrowsePage>()
+    private val collectionTrackCountCache = ConcurrentHashMap<String, Int>()
     private val categoryArtSemaphore = Semaphore(4)
+    private val albumCountSemaphore = Semaphore(4)
+
+    fun cachedCollectionTrackCount(collectionId: String): Int? =
+        collectionTrackCountCache[collectionId]
+
+    suspend fun getCollectionTrackCount(collection: OnlinePlaylist): Int? {
+        collectionTrackCountCache[collection.id]?.let { return it }
+        return albumCountSemaphore.withPermit {
+            collectionTrackCountCache[collection.id]?.let { return@withPermit it }
+            val tracks = getMusicCollectionSongs(collection)
+            if (tracks.isNotEmpty()) {
+                collectionTrackCountCache[collection.id] = tracks.size
+                tracks.size
+            } else {
+                null
+            }
+        }
+    }
 
     suspend fun newReleases(): List<OnlinePlaylist> =
         collections("", 32, browseId = "FEmusic_new_releases_albums")
@@ -158,8 +177,25 @@ class PipedService(
             .filter { it.id.startsWith("ytmusic:VLPL") || it.id.startsWith("ytmusic:PL") }
 
     suspend fun searchAlbums(query: String): List<OnlinePlaylist> =
-        collections(query, 20, params = "EgWKAQIYAWoKEAkQChAFEAMQBA%3D%3D")
+        collections(query, 20, params = "EgWKAQIYAWoKEAkQChAFEAMQBA==")
             .filter { it.id.startsWith("ytmusic:MPRE") || it.id.contains("OLAK") }
+
+    suspend fun findBestAlbum(albumTitle: String, artist: String): OnlinePlaylist? {
+        val cleanTitle = albumTitle.trim()
+        if (cleanTitle.isBlank()) return null
+        val primaryArtist = artist.substringBefore(",").substringBefore("feat.").substringBefore("ft.").trim()
+        val firstPass = if (primaryArtist.isNotBlank()) {
+            searchAlbums("$cleanTitle $primaryArtist")
+        } else {
+            searchAlbums(cleanTitle)
+        }
+        bestAlbumMatch(cleanTitle, artist, firstPass)?.let { return it }
+        if (primaryArtist.isNotBlank()) {
+            val secondPass = searchAlbums(cleanTitle)
+            return bestAlbumMatch(cleanTitle, artist, secondPass)
+        }
+        return null
+    }
 
     suspend fun searchMusicCollections(query: String, limit: Int = 12): List<OnlinePlaylist> =
         collections(query, limit)
@@ -698,6 +734,71 @@ class PipedService(
         playlists.distinctBy { it.id }
     }
 
+    /**
+     * Exhale-style normalized album matcher: strips edition noise, punctuation, and diacritics,
+     * scores title and artist overlap, and prefers official YouTube Music `MPRE` album IDs.
+     */
+    internal fun bestAlbumMatch(
+        albumTitle: String,
+        artist: String,
+        candidates: List<OnlinePlaylist>
+    ): OnlinePlaylist? {
+        if (candidates.isEmpty() || albumTitle.isBlank()) return null
+        val targetRaw = normalizeAlbumToken(albumTitle)
+        val targetCore = stripAlbumEdition(albumTitle)
+        val targetArtists = artistTokens(artist)
+        var best: OnlinePlaylist? = null
+        var bestScore = 0
+        for (candidate in candidates) {
+            val candRaw = normalizeAlbumToken(candidate.title)
+            val candCore = stripAlbumEdition(candidate.title)
+            val titleScore = when {
+                targetRaw.isNotBlank() && candRaw == targetRaw -> 60
+                targetCore.isNotBlank() && candCore == targetCore -> 48
+                targetCore.length >= 4 && (candCore.contains(targetCore) || targetCore.contains(candCore)) -> 26
+                else -> 0
+            }
+            if (titleScore == 0) continue
+            val candSub = normalizeAlbumToken(candidate.subtitle)
+            val artistScore = when {
+                targetArtists.isEmpty() -> 15
+                targetArtists.all { it in candSub } -> 35
+                targetArtists.any { it in candSub } -> 22
+                else -> -45
+            }
+            if (artistScore < 0) continue
+            val officialBonus = if (candidate.id.contains("MPRE")) 15 else 0
+            val score = titleScore + artistScore + officialBonus
+            if (score > bestScore) {
+                bestScore = score
+                best = candidate
+            }
+        }
+        return if (bestScore >= 50) best else null
+    }
+
+    private fun normalizeAlbumToken(value: String): String {
+        val decomposed = java.text.Normalizer.normalize(value.lowercase(), java.text.Normalizer.Form.NFD)
+        return decomposed
+            .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+            .replace(Regex("[^a-z0-9]+"), " ")
+            .trim()
+    }
+
+    private fun stripAlbumEdition(value: String): String {
+        val stripped = value
+            .replace(Regex("\\((?:deluxe|expanded|special|collector|bonus|anniversary|remaster(?:ed)?|explicit|clean|edition|version)[^)]*\\)", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("\\[(?:deluxe|expanded|special|bonus|remaster(?:ed)?|explicit|clean|edition|version)[^]]*]", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("\\s+-\\s+(?:single|ep|deluxe|remaster(?:ed)?)$", RegexOption.IGNORE_CASE), "")
+        return normalizeAlbumToken(stripped)
+    }
+
+    private fun artistTokens(value: String): List<String> =
+        value.split(",", "&", "feat.", "Feat.", "ft.", "Ft.", " x ", " X ")
+            .map { normalizeAlbumToken(it) }
+            .filter { it.length >= 2 }
+            .distinct()
+
     /** Browse a YouTube Music album/playlist and return the tracks actually in it. */
     suspend fun getMusicCollectionSongs(
         collection: OnlinePlaylist,
@@ -779,9 +880,14 @@ class PipedService(
                             source = AudioSource.YOUTUBE
                         )
                     }
-                    if (parsed.isNotEmpty()) parsed
-                    else if (!oauthAccessToken.isNullOrBlank()) fetchYouTubeDataApiPlaylistItems(collection.id, oauthAccessToken)
-                    else emptyList()
+                    if (parsed.isNotEmpty()) {
+                        collectionTrackCountCache[collection.id] = parsed.size
+                        parsed
+                    } else if (!oauthAccessToken.isNullOrBlank()) {
+                        fetchYouTubeDataApiPlaylistItems(collection.id, oauthAccessToken).also {
+                            if (it.isNotEmpty()) collectionTrackCountCache[collection.id] = it.size
+                        }
+                    } else emptyList()
                 }
             } catch (_: Exception) {
                 if (!oauthAccessToken.isNullOrBlank()) fetchYouTubeDataApiPlaylistItems(collection.id, oauthAccessToken)

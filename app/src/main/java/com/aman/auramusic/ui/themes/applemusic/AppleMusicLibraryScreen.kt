@@ -29,7 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForwardIos
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DownloadDone
@@ -86,10 +86,20 @@ fun AppleMusicLibraryScreen(
             AppleLibraryCategory("Artists", Icons.Rounded.Person),
             AppleLibraryCategory("Albums", Icons.Rounded.Album),
             AppleLibraryCategory("Songs", Icons.Rounded.MusicNote),
-            AppleLibraryCategory("Downloaded", Icons.Rounded.DownloadDone)
+            AppleLibraryCategory("Local Songs", Icons.Rounded.PhoneAndroid),
+            AppleLibraryCategory("FLAC", Icons.Rounded.GraphicEq),
+            AppleLibraryCategory("Downloaded", Icons.Rounded.DownloadDone),
+            AppleLibraryCategory("Most Played", Icons.Rounded.BarChart),
+            AppleLibraryCategory("History", Icons.Rounded.History)
         )
     }
 
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val prefs = remember(context) { context.getSharedPreferences("aura_library_display",android.content.Context.MODE_PRIVATE) }
+    var pins by remember { mutableStateOf(prefs.getStringSet("pins",emptySet()).orEmpty().toSet()) }
+    var hidden by remember { mutableStateOf(prefs.getStringSet("hidden",emptySet()).orEmpty().toSet()) }
+    val pinned = recentlyAddedItems.filter { it.first in pins }
+    val recent = recentlyAddedItems.filterNot { it.first in pins }.take(12)
     var isEditing by remember { mutableStateOf(false) }
     var showImportDialog by remember { mutableStateOf(false) }
     var importUrl by remember { mutableStateOf("") }
@@ -120,7 +130,7 @@ fun AppleMusicLibraryScreen(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (recentlyAddedItems.isNotEmpty()) {
+                            if (categories.isNotEmpty()) {
                                 Text(
                                     text = if (isEditing) "Done" else "Edit",
                                     color = auraTokens.activeTabAccent,
@@ -159,11 +169,16 @@ fun AppleMusicLibraryScreen(
                         .fillMaxWidth()
                         .padding(horizontal = AppleMusicDesign.gutter)
                 ) {
-                    categories.forEach { category ->
+                    categories.filter { isEditing || it.label !in hidden }.forEach { category ->
                         AppleMusicLinkRow(
-                            label = category.label,
+                            label = if (isEditing) (if (category.label in hidden) "Show " else "Hide ") + category.label else category.label,
                             icon = category.icon,
-                            onClick = { onCategoryClick(category.label) }
+                            onClick = {
+                                if (!isEditing) onCategoryClick(category.label) else {
+                                    hidden = if (category.label in hidden) hidden - category.label else hidden + category.label
+                                    prefs.edit().putStringSet("hidden",hidden).apply()
+                                }
+                            }
                         )
                     }
                 }
@@ -231,9 +246,11 @@ fun AppleMusicLibraryScreen(
                 }
             }
 
-            item(key = "am-lib-recent-title") {
+            listOf("Pinned" to pinned,"Recently Added" to recent).forEach { (section, entries) ->
+            if (entries.isNotEmpty() || (recentlyAddedItems.isEmpty() && section == "Recently Added")) {
+            item(key = "am-lib-title-$section") {
                 Text(
-                    text = "Recently Added",
+                    text = section,
                     color = AppleMusicDesign.label,
                     fontSize = 22.sp,
                     fontWeight = FontWeight.Bold,
@@ -259,8 +276,8 @@ fun AppleMusicLibraryScreen(
                 }
             } else {
                 items(
-                    items = recentlyAddedItems.take(12).chunked(2),
-                    key = { pair -> "am_lib_row_${pair.joinToString("_") { it.first }}" }
+                    items = entries.chunked(if (section == "Pinned") 3 else 2),
+                    key = { pair -> section + pair.first().first }
                 ) { row ->
                     Row(
                         modifier = Modifier
@@ -289,6 +306,15 @@ fun AppleMusicLibraryScreen(
                                         modifier = Modifier.fillMaxSize()
                                     )
                                     if (isEditing) {
+                                        Box(Modifier.align(Alignment.TopStart).padding(6.dp).size(36.dp)
+                                            .clip(CircleShape).background(AppleMusicDesign.accent)
+                                            .clickable {
+                                                pins = if (title in pins) pins-title else pins+title
+                                                prefs.edit().putStringSet("pins",pins).apply()
+                                            }, contentAlignment = Alignment.Center) {
+                                            Icon(if (title in pins) Icons.Rounded.Remove else Icons.Rounded.PushPin,
+                                                if (title in pins) "Unpin" else "Pin",tint=Color.White,modifier=Modifier.size(18.dp))
+                                        }
                                         Box(
                                             modifier = Modifier
                                                 .align(Alignment.TopEnd)
@@ -325,11 +351,13 @@ fun AppleMusicLibraryScreen(
                                 )
                             }
                         }
-                        repeat(2 - row.size) { Spacer(Modifier.weight(1f)) }
+                        repeat((if (section == "Pinned") 3 else 2) - row.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
             }
 
+            }
+            }
             if (recommendedItems.isNotEmpty()) {
                 item(key = "am-lib-rec") {
                     Column {

@@ -366,7 +366,7 @@ internal fun ExhaleArtistActionRow(
                 .size(73.dp)
                 .shadow(14.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.26f), spotColor = Color.Black.copy(alpha = 0.34f))
                 .clip(CircleShape)
-                .background(playFillColor.copy(alpha = if (playable) 1f else 0.45f))
+                .background(playFillColor.copy(alpha = if (playable) 1f else 0.78f))
                 .exhaleSpecularRim(CircleShape, strength = if (dark) 0.30f else 0.45f, width = 0.75.dp)
                 .exhaleBounceClick(enabled = playable, pressedScale = 0.94f, onClick = onPlay)
                 .semantics { contentDescription = if (isPlaying) "Pause" else "Play" }
@@ -426,6 +426,8 @@ internal fun ExhaleFeaturedReleaseCard(
     } else {
         AppleMusicDesign.fill
     }
+    val primaryInk = if (dark) Color.White else AppleMusicDesign.label
+    val secondaryInk = if (dark) Color.White.copy(alpha = 0.72f) else AppleMusicDesign.secondaryLabel
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
@@ -448,7 +450,7 @@ internal fun ExhaleFeaturedReleaseCard(
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
             Text(
                 text = caption,
-                color = AppleMusicDesign.secondaryLabel,
+                color = secondaryInk,
                 fontSize = 14.sp,
                 lineHeight = 18.sp,
                 maxLines = 1,
@@ -456,7 +458,7 @@ internal fun ExhaleFeaturedReleaseCard(
             )
             Text(
                 text = title,
-                color = AppleMusicDesign.label,
+                color = primaryInk,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 17.sp,
                 lineHeight = 22.sp,
@@ -466,7 +468,7 @@ internal fun ExhaleFeaturedReleaseCard(
             if (subtitle.isNotBlank()) {
                 Text(
                     text = subtitle,
-                    color = AppleMusicDesign.secondaryLabel,
+                    color = secondaryInk,
                     fontSize = 14.sp,
                     lineHeight = 18.sp,
                     maxLines = 1,
@@ -514,6 +516,10 @@ internal fun ExhaleArtistBiographySection(
     var isExpanded by rememberSaveable(artistName) { mutableStateOf(false) }
     var hasOverflow by remember(artistName, description) { mutableStateOf(false) }
 
+    val primaryInk = if (dark) Color.White else AppleMusicDesign.label
+    val secondaryInk = if (dark) Color.White.copy(alpha = 0.74f) else AppleMusicDesign.secondaryLabel
+    val dividerColor = if (dark) Color.White.copy(alpha = 0.14f) else AppleMusicDesign.separator.copy(alpha = 0.55f)
+
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -523,7 +529,7 @@ internal fun ExhaleArtistBiographySection(
     ) {
         Text(
             text = "About $artistName",
-            color = AppleMusicDesign.label,
+            color = primaryInk,
             fontSize = 22.sp,
             lineHeight = 28.sp,
             letterSpacing = (-0.26).sp,
@@ -551,14 +557,14 @@ internal fun ExhaleArtistBiographySection(
                     ) {
                         Text(
                             text = label,
-                            color = AppleMusicDesign.secondaryLabel,
+                            color = secondaryInk,
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.Medium
                         )
                         Spacer(Modifier.width(12.dp))
                         Text(
                             text = value,
-                            color = AppleMusicDesign.label,
+                            color = primaryInk,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
                             textAlign = TextAlign.End,
@@ -568,7 +574,7 @@ internal fun ExhaleArtistBiographySection(
                         )
                     }
                     if (index < metaItems.lastIndex) {
-                        HorizontalDivider(thickness = 0.5.dp, color = AppleMusicDesign.separator.copy(alpha = 0.55f))
+                        HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
                     }
                 }
             }
@@ -577,7 +583,7 @@ internal fun ExhaleArtistBiographySection(
         if (description.isNotBlank()) {
             Text(
                 text = description,
-                color = AppleMusicDesign.secondaryLabel,
+                color = secondaryInk,
                 fontSize = 15.sp,
                 lineHeight = 22.sp,
                 maxLines = if (isExpanded) Int.MAX_VALUE else 6,
@@ -600,7 +606,7 @@ internal fun ExhaleArtistBiographySection(
                 ) {
                     Text(
                         text = if (isExpanded) "Show Less" else "Show More",
-                        color = AppleMusicDesign.label,
+                        color = primaryInk,
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -617,8 +623,12 @@ internal fun ExhaleArtistBiographySection(
 internal fun ExhaleRelatedArtistRow(
     artist: YouTubeArtist,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    dark: Boolean = false
 ) {
+    val primaryInk = if (dark) Color.White else AppleMusicDesign.label
+    val secondaryInk = if (dark) Color.White.copy(alpha = 0.70f) else AppleMusicDesign.secondaryLabel
+    val chevronInk = if (dark) Color.White.copy(alpha = 0.45f) else AppleMusicDesign.tertiaryLabel
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
@@ -637,7 +647,7 @@ internal fun ExhaleRelatedArtistRow(
         Column(Modifier.weight(1f)) {
             Text(
                 text = artist.name,
-                color = AppleMusicDesign.label,
+                color = primaryInk,
                 fontSize = 17.sp,
                 lineHeight = 22.sp,
                 letterSpacing = (-0.3).sp,
@@ -650,7 +660,7 @@ internal fun ExhaleRelatedArtistRow(
             if (!sub.isNullOrBlank()) {
                 Text(
                     text = sub,
-                    color = AppleMusicDesign.secondaryLabel,
+                    color = secondaryInk,
                     fontSize = 13.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -660,7 +670,7 @@ internal fun ExhaleRelatedArtistRow(
         Icon(
             Icons.Rounded.ChevronRight,
             contentDescription = null,
-            tint = AppleMusicDesign.tertiaryLabel,
+            tint = chevronInk,
             modifier = Modifier.size(18.dp)
         )
     }
@@ -910,16 +920,20 @@ internal fun rememberExhaleDominantColor(url: String?): Int? {
 
 /**
  * Animated Exhale Album / Playlist palette derived from [artworkUrl].
+ * When [dynamicBackground] is false, returns the neutral theme surface palette.
  */
 @Composable
-internal fun rememberExhaleAlbumPagePalette(artworkUrl: String?): ExhaleAlbumPagePalette {
-    val seed = rememberExhaleDominantColor(artworkUrl)
+internal fun rememberExhaleAlbumPagePalette(
+    artworkUrl: String?,
+    dynamicBackground: Boolean = true
+): ExhaleAlbumPagePalette {
+    val seed = if (dynamicBackground) rememberExhaleDominantColor(artworkUrl) else null
     val dark = AppleMusicDesign.background.let { (0.2126f * it.red + 0.7152f * it.green + 0.0722f * it.blue) < 0.5f }
-    val target = remember(seed, dark) {
-        if (seed != null) {
+    val target = remember(seed, dark, dynamicBackground) {
+        if (dynamicBackground && seed != null) {
             exhaleAlbumPagePalette(seed)
         } else {
-            val baseBg = if (dark) Color(0xFF141418) else Color(0xFFF5F5F7)
+            val baseBg = AppleMusicDesign.background
             val baseElevated = if (dark) Color(0xFF222228) else Color(0xFFEAEAEF)
             ExhaleAlbumPagePalette(
                 background = baseBg,
@@ -970,6 +984,12 @@ internal fun ExhaleCollectionDetailHeader(
     onMore: (() -> Unit)?,
     searchQuery: String? = null,
     onSearchQueryChange: ((String) -> Unit)? = null,
+    fullBleed: Boolean = false,
+    showSubtitle: Boolean = true,
+    showMetadata: Boolean = true,
+    showShuffle: Boolean = true,
+    showSave: Boolean = true,
+    showMore: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val foreground = palette.onBackground
@@ -978,20 +998,114 @@ internal fun ExhaleCollectionDetailHeader(
     val artShape = RoundedCornerShape(16.dp)
     val actionHeight = 52.dp
 
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    0f to palette.elevated.copy(alpha = 0.86f),
-                    0.55f to palette.background.copy(alpha = 0.96f),
-                    1f to palette.background
-                )
+    val detailsAndActions: @Composable () -> Unit = {
+        Text(
+            text = title,
+            color = foreground,
+            fontSize = if (fullBleed) 26.sp else 23.sp,
+            lineHeight = if (fullBleed) 31.sp else 28.sp,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 24.dp).semantics { heading() }
+        )
+        if (showSubtitle && subtitle.isNotBlank()) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = subtitle,
+                color = palette.accent,
+                fontSize = 18.sp,
+                lineHeight = 22.sp,
+                fontWeight = FontWeight.Normal,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 24.dp)
             )
-            .padding(top = 64.dp, bottom = 22.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Spacer(Modifier.height(22.dp))
+        }
+        if (showMetadata && metadata.isNotBlank()) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = metadata,
+                color = secondary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 24.dp)
+            )
+        }
+
+        Spacer(Modifier.height(18.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 28.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (showShuffle) {
+                ExhaleGlassCircleButton(
+                    onClick = onShuffle,
+                    contentDescription = "Shuffle",
+                    size = actionHeight,
+                    dark = isDarkPage
+                ) {
+                    Icon(Icons.Rounded.Shuffle, contentDescription = null, tint = foreground, modifier = Modifier.size(22.dp))
+                }
+            }
+
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(actionHeight)
+                    .shadow(12.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.28f), spotColor = Color.Black.copy(alpha = 0.34f))
+                    .clip(CircleShape)
+                    .background(foreground.copy(alpha = if (enabled) 1f else 0.42f))
+                    .exhaleBounceClick(enabled = enabled, pressedScale = 0.96f, onClick = onPlay)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        tint = palette.background,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = if (playing) "Pause" else "Play",
+                        color = palette.background,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = (-0.3).sp
+                    )
+                }
+            }
+
+            if (showSave && onSave != null) {
+                ExhaleGlassCircleButton(
+                    onClick = onSave,
+                    contentDescription = if (saved) "Remove from library" else "Add to library",
+                    size = actionHeight,
+                    dark = isDarkPage
+                ) {
+                    Icon(
+                        imageVector = if (saved) Icons.Rounded.Check else Icons.Rounded.Add,
+                        contentDescription = null,
+                        tint = if (saved) palette.accent else foreground,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+            } else if (showShuffle) {
+                Spacer(Modifier.size(actionHeight))
+            }
+        }
+    }
+
+    val searchBar: @Composable () -> Unit = {
         if (searchQuery != null && onSearchQueryChange != null) {
             Row(
                 modifier = Modifier
@@ -999,7 +1113,7 @@ internal fun ExhaleCollectionDetailHeader(
                     .padding(horizontal = 20.dp)
                     .height(40.dp)
                     .clip(RoundedCornerShape(20.dp))
-                    .background(foreground.copy(alpha = if (isDarkPage) 0.12f else 0.07f))
+                    .background(foreground.copy(alpha = if (isDarkPage) 0.14f else 0.08f))
                     .exhaleSpecularRim(RoundedCornerShape(20.dp), strength = if (isDarkPage) 0.24f else 0.14f, width = 0.6.dp)
                     .padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -1033,6 +1147,71 @@ internal fun ExhaleCollectionDetailHeader(
                     }
                 }
             }
+        }
+    }
+
+    if (fullBleed) {
+        androidx.compose.foundation.layout.BoxWithConstraints(
+            modifier = modifier.fillMaxWidth()
+        ) {
+            val side = maxWidth
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(side * 1.06f)
+            ) {
+                AppleMusicArtworkFrame(
+                    artworkUrl = artworkUrl.orEmpty(),
+                    contentDescription = title,
+                    shape = RoundedCornerShape(0.dp),
+                    modifier = Modifier.fillMaxWidth().height(side * 1.06f)
+                )
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0f to Color.Black.copy(alpha = 0.34f),
+                                0.30f to Color.Transparent,
+                                0.56f to palette.background.copy(alpha = 0.25f),
+                                0.80f to palette.background.copy(alpha = 0.82f),
+                                1f to palette.background
+                            )
+                        )
+                )
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = (side * 0.74f).coerceAtLeast(220.dp), bottom = 20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                detailsAndActions()
+                if (searchQuery != null && onSearchQueryChange != null) {
+                    Spacer(Modifier.height(16.dp))
+                    searchBar()
+                }
+            }
+        }
+        return
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(
+                Brush.verticalGradient(
+                    0f to palette.elevated.copy(alpha = 0.86f),
+                    0.55f to palette.background.copy(alpha = 0.96f),
+                    1f to palette.background
+                )
+            )
+            .padding(top = 64.dp, bottom = 22.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Spacer(Modifier.height(22.dp))
+        if (searchQuery != null && onSearchQueryChange != null) {
+            searchBar()
             Spacer(Modifier.height(18.dp))
         }
 
@@ -1066,116 +1245,6 @@ internal fun ExhaleCollectionDetailHeader(
         }
 
         Spacer(Modifier.height(22.dp))
-        Text(
-            text = title,
-            color = foreground,
-            fontSize = 23.sp,
-            lineHeight = 28.sp,
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 24.dp).semantics { heading() }
-        )
-        if (subtitle.isNotBlank()) {
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = subtitle,
-                color = palette.accent,
-                fontSize = 18.sp,
-                lineHeight = 22.sp,
-                fontWeight = FontWeight.Normal,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 24.dp)
-            )
-        }
-        if (metadata.isNotBlank()) {
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = metadata,
-                color = secondary,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 24.dp)
-            )
-        }
-
-        Spacer(Modifier.height(18.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 28.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            ExhaleGlassCircleButton(
-                onClick = onShuffle,
-                contentDescription = "Shuffle",
-                size = actionHeight,
-                dark = isDarkPage
-            ) {
-                Icon(Icons.Rounded.Shuffle, contentDescription = null, tint = foreground, modifier = Modifier.size(22.dp))
-            }
-
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(actionHeight)
-                    .shadow(12.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.28f), spotColor = Color.Black.copy(alpha = 0.34f))
-                    .clip(CircleShape)
-                    .background(foreground.copy(alpha = if (enabled) 1f else 0.42f))
-                    .exhaleBounceClick(enabled = enabled, pressedScale = 0.96f, onClick = onPlay)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Icon(
-                        imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = null,
-                        tint = palette.background,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Text(
-                        text = if (playing) "Pause" else "Play",
-                        color = palette.background,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = (-0.3).sp
-                    )
-                }
-            }
-
-            if (onSave != null) {
-                ExhaleGlassCircleButton(
-                    onClick = onSave,
-                    contentDescription = if (saved) "Remove from library" else "Add to library",
-                    size = actionHeight,
-                    dark = isDarkPage
-                ) {
-                    Icon(
-                        imageVector = if (saved) Icons.Rounded.Check else Icons.Rounded.Add,
-                        contentDescription = null,
-                        tint = if (saved) palette.accent else foreground,
-                        modifier = Modifier.size(23.dp)
-                    )
-                }
-            } else if (onMore != null) {
-                ExhaleGlassCircleButton(
-                    onClick = onMore,
-                    contentDescription = "More options",
-                    size = actionHeight,
-                    dark = isDarkPage
-                ) {
-                    Icon(Icons.Rounded.MoreHoriz, contentDescription = null, tint = foreground, modifier = Modifier.size(23.dp))
-                }
-            } else {
-                Spacer(Modifier.size(actionHeight))
-            }
-        }
+        detailsAndActions()
     }
 }

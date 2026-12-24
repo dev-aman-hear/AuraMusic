@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -34,6 +35,8 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.*
 import com.aman.auramusic.online.model.OnlinePlaylist
 import kotlinx.coroutines.launch
+
+internal val LocalAppleDownloadedIds = compositionLocalOf<Set<String>> { emptySet() }
 
 @Composable
 internal fun AppleCollection(
@@ -65,9 +68,35 @@ internal fun AppleCollection(
         state.firstVisibleItemIndex > 0 || state.firstVisibleItemScrollOffset > state.layoutInfo.viewportSize.height / 2
     } }
     val artist = info != null
+    val studio = com.aman.auramusic.ui.applemusic.LocalPlayerStudio.current
+    val dynamicBg = studio.flag("c.dynamicBg", true)
+    val fullBleed = studio.flag("c.fullBleed", true)
+    val showSubtitle = studio.flag("c.showSubtitle", true)
+    val showMetadata = studio.flag("c.showMetadata", true)
+    val showSearch = studio.flag("c.showSearch", true)
+    val showShuffle = studio.flag("c.showShuffle", true)
+    val showSave = studio.flag("c.showSave", true)
+    val showMore = studio.flag("c.showMore", true)
+    val showTrackArt = studio.flag("c.showTrackArt", true)
+    val showTrackNumbers = studio.flag("c.showTrackNumbers", false)
     val coverForPalette = artwork?.takeIf { it.isNotBlank() } ?: songs.firstOrNull()?.artworkUrl
-    val albumPalette = if (!artist) rememberExhaleAlbumPagePalette(coverForPalette) else null
-    val pageBackground = albumPalette?.background ?: AppleMusicDesign.background
+    val albumPalette = rememberExhaleAlbumPagePalette(coverForPalette, dynamicBackground = dynamicBg)
+    val pageBackground = albumPalette.background
+    val paletteDark = pageBackground.luminance() < 0.5f
+    val view = androidx.compose.ui.platform.LocalView.current
+    DisposableEffect(view, paletteDark) {
+        val window = (view.context as? android.app.Activity)?.window
+        val controller = window?.let { androidx.core.view.WindowCompat.getInsetsController(it, view) }
+        val prev = controller?.isAppearanceLightStatusBars
+        if (controller != null) {
+            controller.isAppearanceLightStatusBars = !paletteDark
+        }
+        onDispose {
+            if (controller != null && prev != null) {
+                controller.isAppearanceLightStatusBars = prev
+            }
+        }
+    }
     val hasBioSection = artist && (
         !artistBio?.description.isNullOrBlank() ||
             !artistBio?.origin.isNullOrBlank() ||
@@ -80,13 +109,9 @@ internal fun AppleCollection(
     val onArtist = currentArtistSong != null && (currentArtistSong.artist.equals(title, true) ||
         songs.any { it.id == currentArtistSong.id })
     val onInfoClick: () -> Unit = {
-        if (hasBioSection) {
-            scope.launch {
-                val targetIndex = (state.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
-                state.animateScrollToItem(targetIndex)
-            }
-        } else {
-            info?.invoke()
+        scope.launch {
+            val targetIndex = (state.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
+            state.animateScrollToItem(targetIndex)
         }
     }
     Box(modifier.fillMaxSize().background(pageBackground)) {
@@ -103,7 +128,7 @@ internal fun AppleCollection(
                         playing = onArtist && artistPlaying,
                         playable = onArtist || songs.isNotEmpty(),
                         saved = saved,
-                        dark = dark,
+                        palette = albumPalette,
                         info = onInfoClick,
                         play = {
                             if (onArtist) toggleArtistPlayback()
@@ -126,7 +151,7 @@ internal fun AppleCollection(
                         subtitle = subtitle,
                         metadata = meta,
                         artworkUrl = coverForPalette,
-                        palette = requireNotNull(albumPalette),
+                        palette = albumPalette,
                         playing = artistPlaying && songs.any { it.id == currentArtistSong?.id },
                         enabled = songs.isNotEmpty(),
                         saved = saved,
@@ -134,8 +159,14 @@ internal fun AppleCollection(
                         onShuffle = { val shuffled = songs.shuffled(); shuffled.firstOrNull()?.let { play(it, shuffled) } },
                         onSave = save,
                         onMore = { more(title, subtitle) },
-                        searchQuery = if (songs.size > 6) trackFilter else null,
-                        onSearchQueryChange = if (songs.size > 6) ({ trackFilter = it }) else null
+                        searchQuery = if (showSearch && songs.size > 6) trackFilter else null,
+                        onSearchQueryChange = if (showSearch && songs.size > 6) ({ trackFilter = it }) else null,
+                        fullBleed = fullBleed,
+                        showSubtitle = showSubtitle,
+                        showMetadata = showMetadata,
+                        showShuffle = showShuffle,
+                        showSave = showSave,
+                        showMore = showMore
                     )
                 }
             }
@@ -144,68 +175,138 @@ internal fun AppleCollection(
                 ExhaleFeaturedReleaseCard(
                     album = featured,
                     song = songs.firstOrNull(),
-                    pageTint = AppleMusicDesign.background,
-                    dark = dark,
+                    pageTint = pageBackground,
+                    dark = paletteDark,
                     open = {
                         if (featured != null && openAlbum != null) openAlbum(featured.title, featured.subtitle.ifBlank { title })
                         else songs.firstOrNull()?.let { play(it, songs) }
                     }
                 )
-                if (songs.isNotEmpty()) AppleMusicSectionHeader("Top Songs", modifier = Modifier.padding(top = 18.dp, bottom = 6.dp))
+                if (songs.isNotEmpty()) Text(
+                    "Top Songs",
+                    color = albumPalette.onBackground,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 6.dp)
+                )
             }
             if (filteredSongs.isEmpty()) item(key = "empty") {
                 Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                    if (loading) CircularProgressIndicator(Modifier.size(28.dp), color = albumPalette?.accent ?: AppleMusicDesign.accent)
+                    if (loading) CircularProgressIndicator(Modifier.size(28.dp), color = albumPalette.accent)
                     else Text(
                         if (trackFilter.isNotBlank()) "No matching tracks" else "No songs available",
-                        color = albumPalette?.onBackgroundVariant ?: AppleMusicDesign.secondaryLabel
+                        color = albumPalette.onBackgroundVariant
                     )
                 }
             }
             itemsIndexed(filteredSongs, key = { idx, song -> "song_${song.id}_$idx" }) { index, song ->
                 Box(Modifier.padding(horizontal = 20.dp)) {
-                    if (albumPalette != null) {
-                        ExhaleCollectionTrackRow(
-                            track = song,
-                            palette = albumPalette,
-                            current = currentArtistSong?.id == song.id && artistPlaying,
-                            divider = index != filteredSongs.lastIndex,
-                            onPlay = { play(song, filteredSongs) },
-                            onMore = { more(song.title, song.artist) }
-                        )
-                    } else {
-                        AppleMusicSongRow(song, currentArtistSong?.id == song.id && artistPlaying, index != filteredSongs.lastIndex, { play(song, filteredSongs) },
-                            { more(song.title, song.artist) })
-                    }
+                    ExhaleCollectionTrackRow(
+                        track = song,
+                        palette = albumPalette,
+                        current = currentArtistSong?.id == song.id && artistPlaying,
+                        divider = index != filteredSongs.lastIndex,
+                        onPlay = { play(song, filteredSongs) },
+                        onMore = { more(song.title, song.artist) },
+                        showArtwork = showTrackArt,
+                        trackNumber = if (showTrackNumbers) index + 1 else null,
+                        showMore = showMore
+                    )
                 }
             }
             if (albums.isNotEmpty() && openAlbum != null) item(key = "albums") {
-                AppleMusicSectionHeader("Albums", modifier = Modifier.padding(top = 18.dp, bottom = 10.dp))
-                AppleMusicCardCarousel(albums.mapIndexed { index, album ->
-                    AppleMusicCardModel(index.toString() + album.id, album.title, album.subtitle, album.artworkUrl) {
-                        openAlbum(album.title, album.subtitle.ifBlank { title })
+                Text(
+                    "Albums",
+                    color = albumPalette.onBackground,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 10.dp)
+                )
+                androidx.compose.foundation.lazy.LazyRow(
+                    contentPadding = PaddingValues(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    itemsIndexed(albums, key = { index, a -> "alb_${index}_${a.id}" }) { _, album ->
+                        Column(
+                            Modifier
+                                .width(154.dp)
+                                .clickable { openAlbum(album.title, album.subtitle.ifBlank { title }) }
+                        ) {
+                            AppleMusicArtworkFrame(
+                                artworkUrl = album.artworkUrl,
+                                contentDescription = album.title,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.size(154.dp)
+                            )
+                            Text(
+                                text = album.title,
+                                color = albumPalette.onBackground,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(top = 6.dp)
+                            )
+                            if (album.subtitle.isNotBlank()) {
+                                Text(
+                                    text = album.subtitle,
+                                    color = albumPalette.onBackgroundVariant,
+                                    fontSize = 13.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
-                })
+                }
             }
             if (artist && similarArtists.isNotEmpty()) {
                 item(key = "similar-header") {
-                    AppleMusicSectionHeader("Similar Artists", modifier = Modifier.padding(top = 20.dp, bottom = 4.dp))
+                    Text(
+                        "Similar Artists",
+                        color = albumPalette.onBackground,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 4.dp)
+                    )
                 }
                 items(similarArtists.take(5), key = { "similar_${it.id}_${it.name}" }) { related ->
                     ExhaleRelatedArtistRow(
                         artist = related,
-                        onClick = { openArtist?.invoke(related.name) }
+                        onClick = { openArtist?.invoke(related.name) },
+                        dark = paletteDark
                     )
                 }
             }
-            if (artist && hasBioSection) {
+            if (artist) {
                 item(key = "biography") {
-                    ExhaleArtistBiographySection(
-                        artistName = title,
-                        bio = artistBio,
-                        audience = artistAudience,
-                        dark = dark
-                    )
+                    if (hasBioSection) {
+                        ExhaleArtistBiographySection(
+                            artistName = title,
+                            bio = artistBio,
+                            audience = artistAudience,
+                            dark = paletteDark
+                        )
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "About $title",
+                                color = albumPalette.onBackground,
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = if (loading) "Loading artist details…" else "No additional biography is available for this artist yet.",
+                                color = albumPalette.onBackgroundVariant,
+                                fontSize = 14.sp
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -214,9 +315,9 @@ internal fun AppleCollection(
             collapsed = collapsed,
             onBack = back,
             glassBack = true,
-            collapsedBackground = albumPalette?.elevated,
-            collapsedContent = albumPalette?.onBackground,
-            collapsedDivider = albumPalette?.divider
+            collapsedBackground = albumPalette.elevated,
+            collapsedContent = albumPalette.onBackground,
+            collapsedDivider = albumPalette.divider
         )
         if (!collapsed) {
             if (artist) {
@@ -248,20 +349,20 @@ internal fun AppleCollection(
                         Icon(Icons.Rounded.IosShare, "Share", tint = Color.White, modifier = Modifier.size(19.dp))
                     }
                 }
-            } else if (save != null) {
+            } else if (showMore) {
                 ExhaleGlassCircleButton(
-                    onClick = save,
-                    contentDescription = if (saved) "Remove from library" else "Add to library",
-                    dark = dark,
+                    onClick = { more(title, subtitle) },
+                    contentDescription = "More options",
+                    dark = dark || true,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .statusBarsPadding()
                         .padding(end = 16.dp, top = 4.dp)
                 ) {
                     Icon(
-                        if (saved) Icons.Rounded.CheckCircle else Icons.Rounded.AddCircle,
+                        Icons.Rounded.MoreHoriz,
                         contentDescription = null,
-                        tint = AppleMusicDesign.accent,
+                        tint = Color.White,
                         modifier = Modifier.size(22.dp)
                     )
                 }
@@ -332,20 +433,37 @@ internal fun ExhaleCollectionTrackRow(
     current: Boolean,
     divider: Boolean,
     onPlay: () -> Unit,
-    onMore: () -> Unit
+    onMore: () -> Unit,
+    showArtwork: Boolean = true,
+    trackNumber: Int? = null,
+    showMore: Boolean = true
 ) {
     Box(Modifier.fillMaxWidth().height(AppleMusicDesign.songRow)) {
         Row(
             Modifier.fillMaxSize().clickable(role = Role.Button, onClick = onPlay),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            AppleMusicArtworkFrame(
-                artworkUrl = track.artworkUrl,
-                contentDescription = track.title,
-                shape = AppleMusicDesign.thumbShape,
-                modifier = Modifier.size(AppleMusicDesign.songArtwork)
-            )
-            Spacer(Modifier.width(AppleMusicDesign.itemGap))
+            if (trackNumber != null) {
+                Text(
+                    text = trackNumber.toString(),
+                    color = if (current) palette.accent else palette.onBackgroundVariant,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.width(if (showArtwork) 26.dp else 32.dp)
+                )
+            }
+            if (showArtwork) {
+                AppleMusicArtworkFrame(
+                    artworkUrl = track.artworkUrl,
+                    contentDescription = track.title,
+                    shape = AppleMusicDesign.thumbShape,
+                    modifier = Modifier.size(AppleMusicDesign.songArtwork)
+                )
+                Spacer(Modifier.width(AppleMusicDesign.itemGap))
+            } else if (trackNumber != null) {
+                Spacer(Modifier.width(8.dp))
+            }
             Column(Modifier.weight(1f)) {
                 Text(
                     track.title,
@@ -355,25 +473,39 @@ internal fun ExhaleCollectionTrackRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Text(
-                    track.artist,
-                    fontSize = 13.5.sp,
-                    lineHeight = 17.sp,
-                    color = palette.onBackgroundVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    if (track.id in LocalAppleDownloadedIds.current) {
+                        Icon(
+                            imageVector = Icons.Rounded.DownloadDone,
+                            contentDescription = "Downloaded",
+                            tint = palette.accent,
+                            modifier = Modifier.size(13.5.dp)
+                        )
+                    }
+                    Text(
+                        track.artist,
+                        fontSize = 13.5.sp,
+                        lineHeight = 17.sp,
+                        color = palette.onBackgroundVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
-            Box(
-                Modifier.size(width = 38.dp, height = 48.dp).clickable(role = Role.Button, onClick = onMore),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Rounded.MoreVert, null, tint = palette.onBackgroundVariant, modifier = Modifier.size(20.dp))
+            if (showMore) {
+                Box(
+                    Modifier.size(width = 38.dp, height = 48.dp).clickable(role = Role.Button, onClick = onMore),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.MoreVert, null, tint = palette.onBackgroundVariant, modifier = Modifier.size(20.dp))
+                }
             }
         }
         if (divider) {
+            val indent = (if (showArtwork) AppleMusicDesign.songArtwork + AppleMusicDesign.itemGap else 0.dp) +
+                (if (trackNumber != null) 26.dp else 0.dp)
             HorizontalDivider(
-                Modifier.align(Alignment.BottomEnd).padding(start = AppleMusicDesign.songArtwork + AppleMusicDesign.itemGap),
+                Modifier.align(Alignment.BottomEnd).padding(start = indent),
                 thickness = 0.5.dp,
                 color = palette.divider
             )
@@ -386,12 +518,13 @@ internal fun ExhaleCollectionTrackRow(
 @Composable
 private fun ExhaleArtistHero(
     name: String, portrait: String?, audience: String?, list: LazyListState, animated: Boolean,
-    playing: Boolean, playable: Boolean, saved: Boolean, dark: Boolean, info: () -> Unit,
+    playing: Boolean, playable: Boolean, saved: Boolean, palette: ExhaleAlbumPagePalette, info: () -> Unit,
     play: () -> Unit, save: () -> Unit
 ) {
-    val background = AppleMusicDesign.background
-    val ink = AppleMusicDesign.label
-    val accent = AppleMusicDesign.accent
+    val background = palette.background
+    val ink = palette.onBackground
+    val accent = palette.accent
+    val heroDark = background.luminance() < 0.5f
     val foreground = rememberIsForeground()
     val live = animated && foreground && android.animation.ValueAnimator.areAnimatorsEnabled()
     val visible by remember(list) { derivedStateOf { list.firstVisibleItemIndex == 0 } }
@@ -428,7 +561,7 @@ private fun ExhaleArtistHero(
                 Spacer(Modifier.height(4.dp))
                 Text(
                     cleanAudience,
-                    color = AppleMusicDesign.secondaryLabel,
+                    color = palette.onBackgroundVariant,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
@@ -442,7 +575,7 @@ private fun ExhaleArtistHero(
                 isSaved = saved,
                 pageTint = background,
                 accentTint = accent,
-                dark = dark,
+                dark = heroDark,
                 onInfo = info,
                 onPlay = play,
                 onToggleSave = save

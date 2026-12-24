@@ -94,19 +94,25 @@ internal object SpotifyPlaylistSource {
         .replace(Regex("""\p{Mn}+"""), "").split(Regex("""[^\p{L}\p{N}]+""")).filter { it.isNotBlank() }.toSet()
 
     fun match(track: ImportTrack, candidates: List<OnlineSong>): OnlineSong? {
-        val title = words(track.title)
-        val artist = words(track.artist.substringBefore(',').substringBefore(';'))
+        val noise = setOf("remaster", "remastered", "deluxe", "expanded", "edition", "version", "mono", "stereo", "bonus", "radio", "explicit", "clean")
+        fun core(input: String) = words(input).filterNot { it in noise || it.matches(Regex("\\d{4}")) }.toSet().ifEmpty { words(input) }
+        val title = core(track.title)
+        val rawArtist = track.artist.substringBefore(',').substringBefore(';').substringBefore(" feat.").substringBefore(" ft.").substringBefore(" & ")
+        val artist = words(rawArtist)
         if (title.isEmpty() || artist.isEmpty()) return null
         val variants = setOf("cover", "karaoke", "live", "remix", "instrumental", "slowed", "sped", "nightcore")
+        val rawTitleWords = words(track.title)
         return candidates.mapNotNull { song ->
-            val actual = words(song.title)
-            val by = words(song.artist.removeSuffix(" - Topic"))
-            if (song.id.isBlank() || (actual.intersect(variants) != title.intersect(variants))) return@mapNotNull null
+            val actualRaw = words(song.title)
+            val actual = core(song.title)
+            val by = words(song.artist.removeSuffix(" - Topic").removeSuffix("VEVO"))
+            if (song.id.isBlank() || (actualRaw.intersect(variants) != rawTitleWords.intersect(variants))) return@mapNotNull null
             if (actual.intersect(title).size.toDouble() / title.size < .8) return@mapNotNull null
             if (!(actual + by).containsAll(artist)) return@mapNotNull null
             val diff = if (track.seconds > 0 && song.durationSeconds > 0) abs(track.seconds - song.durationSeconds) else 0L
             if (diff > 30) return@mapNotNull null
-            song to ((if (by.containsAll(artist)) 50 else 0) - (actual - title).size * 3 - diff)
+            val exactBonus = if (actual == title) 20 else 0
+            song to ((if (by.containsAll(artist)) 50 else 0) + exactBonus - (actual - title).size * 3 - diff)
         }.maxByOrNull { it.second }?.first
     }
 }

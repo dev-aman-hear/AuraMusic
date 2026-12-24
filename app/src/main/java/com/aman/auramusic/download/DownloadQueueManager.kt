@@ -33,7 +33,7 @@ class DownloadQueueManager(private val context: Context) {
             .setInputData(input)
             .setConstraints(
                 Constraints.Builder()
-                    .setRequiredNetworkType(NetworkType.CONNECTED)
+                    .setRequiredNetworkType(if (context.getSharedPreferences("aura_download_storage", Context.MODE_PRIVATE).getBoolean("unmetered",false)) NetworkType.UNMETERED else NetworkType.CONNECTED)
                     .build()
             )
             .addTag(TAG_AURA_DOWNLOAD)

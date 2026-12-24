@@ -27,6 +27,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
+import androidx.compose.animation.togetherWith
 import kotlin.math.roundToInt
 
 @Composable
@@ -35,15 +36,18 @@ internal fun AppleMusicDeck(
     dismiss: () -> Unit, play: () -> Unit, previous: () -> Unit, next: () -> Unit,
     seek: (Float) -> Unit, hasLyrics: Boolean, playhead: State<Long>?, animatedArt: Boolean, popupOpen: Boolean, square: Boolean, accent: Color, quality: () -> Unit, output: () -> Unit, drag: Modifier,
     favorite: Boolean, toggleFavorite: () -> Unit, artist: (String) -> Unit, more: () -> Unit,
+    nextTitle: String?,
+    lyrics: com.aman.auramusic.online.lyrics.model.SongLyrics? = null,
     secondary: @Composable (PlayerSheetMode, (Boolean) -> Unit) -> Unit
 ) {
+    val studio = LocalPlayerStudio.current
     val squared by animateFloatAsState(if (square) 1f else 0f, tween(400), label = "artwork-style")
     val panel = mode != PlayerSheetMode.PLAYER
     val foreground = rememberIsForeground()
     val motion = animatedArt && android.animation.ValueAnimator.areAnimatorsEnabled()
-    val drift = rememberCoverDrift(track.isPlaying && foreground && motion, !panel && !square && !popupOpen)
+    val drift = rememberCoverDrift(track.isPlaying && foreground && motion, !panel && !square && !popupOpen && studio.flag("drift",true))
     val scale = animateFloatAsState(
-        if (track.isPlaying || !square) 1f else .729f,
+        if (track.isPlaying || !square || !studio.flag("zoom",true)) 1f else .729f,
         spring(dampingRatio = if (track.isPlaying || !square) .6f else .95f, stiffness = 160f),
         label = "square-cover-scale")
     val pauseDepth = animateFloatAsState(if (!square && !track.isPlaying) 1f else 0f,
@@ -90,22 +94,37 @@ internal fun AppleMusicDeck(
         val hide = reading && panel && !wide
         val bottomPad = if (wide) 0.dp else (31.dp - WindowInsets.navigationBars.asPaddingValues()
             .calculateBottomPadding()).coerceAtLeast(4.dp)
-        val controlsHeight = (if (compact) 222.dp else 288.dp) + if (wide) 0.dp else bottomPad + 22.dp
+        val showNext = studio.flag("next") && nextTitle != null
+        val controlsHeight = (if (compact) 222.dp else 288.dp) + (if (showNext) 24.dp else 0.dp) - (if (studio.flag("volume",true)) 0.dp else 40.dp) + if (wide) 0.dp else bottomPad + 22.dp
         val space by animateDpAsState(if (hide || wide) 0.dp else controlsHeight, tween(260), label = "reader-space")
         val heroHeight = if (wide) maxHeight else (maxHeight - controlsHeight).coerceAtLeast(96.dp)
         val header = top + 76.dp
         val anchor = (heroHeight - 78.dp).coerceAtLeast(0.dp)
-        val edge = minOf(pane - gutter * 2, anchor - top - 12.dp, 520.dp).coerceAtLeast(1.dp)
+        val edge = minOf(pane - gutter * 2, anchor - top - 12.dp, 520.dp).coerceAtLeast(1.dp) * (studio.get("scale",100) / 100f)
         val width = lerp(lerp(pane, edge, squared), 60.dp, progress)
         val height = lerp(lerp(heroHeight, edge, squared), 60.dp, progress)
         val left = lerp((pane - edge) / 2 * squared, gutter, progress)
         val artTop = lerp((top + (anchor - top - edge) / 2) * squared, top, progress)
-        val radius = lerp(12.dp * squared, 7.dp, progress)
+        val radius = lerp(studio.get("radius",12).dp * squared, 7.dp, progress)
         val compactTitle = squared + (1f - squared) * progress
         val dissolve = (1f - progress) * (1f - squared)
         val textX = lerp(gutter, gutter + 72.dp, progress)
         val textY = lerp(anchor, top, progress)
+        val isExtendedCard = square && !panel && studio.get("shape") == 0 && studio.get("cardStyle") == 1
         Box(Modifier.fillMaxSize()) {
+            if (isExtendedCard) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0f to Color.White.copy(alpha = 0.14f),
+                                0.45f to Color.White.copy(alpha = 0.05f),
+                                1f to Color.Black.copy(alpha = 0.22f)
+                            )
+                        )
+                )
+            }
             if (!wide && dissolve > 0f) {
                 Box(Modifier.fillMaxSize().alpha(dissolve).background(Brush.verticalGradient(
                     0f to Color.Transparent, .67f to Color.Black.copy(alpha = .44f), 1f to Color.Black.copy(alpha = .16f))))
@@ -115,7 +134,20 @@ internal fun AppleMusicDeck(
                     scaleX = 1f + (scale.value - 1f) * (1f - progress)
                     scaleY = scaleX
                 }
-                .shadow(14.dp * squared * (1f - progress), RoundedCornerShape(radius), clip = true)
+                .shadow((if (studio.flag("shadow",true)) studio.get("elevation",14).dp else 0.dp) * squared * (1f - progress),
+                    if (square && !panel) studioShape(studio,radius) else RoundedCornerShape(radius), clip = true)
+                .studioRotation(studio, track.isPlaying && foreground && square && !panel)
+                .then(
+                    if (isExtendedCard) {
+                        Modifier.border(
+                            0.85.dp,
+                            Brush.linearGradient(
+                                listOf(Color.White.copy(alpha = 0.42f), Color.White.copy(alpha = 0.08f), Color.White.copy(alpha = 0.28f))
+                            ),
+                            RoundedCornerShape(radius)
+                        )
+                    } else Modifier
+                )
                 .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                 .drawWithContent {
                     drawContent()
@@ -138,6 +170,7 @@ internal fun AppleMusicDeck(
                 }
                 EditorialVideo(track.artist, track.title, track.album,
                     enabled = motion && track.isPlaying && !panel && !popupOpen)
+                if (square && !panel && studio.get("shape") == 1) VinylOverlay()
                 Box(Modifier.fillMaxSize().graphicsLayer {
                     alpha = pauseDepth.value.coerceIn(0f, 1f) * dissolve
                 }.background(Color.Black.copy(alpha = COVER_PAUSE_DIM)))
@@ -180,11 +213,21 @@ internal fun AppleMusicDeck(
             .offset(x = if (wide) maxWidth * immersive else 0.dp, y = if (wide) 0.dp else controlsHeight - space)
             .heightIn(max = controlsHeight).verticalScroll(rememberScrollState()).padding(horizontal = gutter),
             horizontalAlignment = Alignment.CenterHorizontally) {
+            if (mode == PlayerSheetMode.PLAYER && !panel && studio.flag("player.lyricStrip", true)) {
+                FullscreenPlayerLyricStrip(
+                    lyrics = lyrics,
+                    positionMs = playhead?.value ?: positionMs,
+                    showNextLine = studio.flag("player.lyricNext", false),
+                    smoothTransition = studio.flag("player.lyricFade", true),
+                    onClick = { changeMode(PlayerSheetMode.LYRICS) }
+                )
+            }
             ExhaleScrubber(track, positionMs, durationMs, seek, accent, quality, playhead)
             if (!compact) Spacer(Modifier.height(16.dp))
             ExhaleTransport(track.isPlaying, track.isBuffering, compact, previous, play, next)
             if (!compact) Spacer(Modifier.height(18.dp))
-            AppleDeckVolume(accent)
+            if (studio.flag("volume",true)) AppleDeckVolume(accent)
+            if (showNext) Text("Up next · " + nextTitle.orEmpty(), Modifier.height(24.dp).clickable { changeMode(PlayerSheetMode.QUEUE) }, color = Color.White.copy(alpha=.8f), fontSize = 13.sp, maxLines = 1)
             if (!compact) Spacer(Modifier.height(8.dp))
             Row(Modifier.fillMaxWidth().height(if (compact) 48.dp else 56.dp).padding(horizontal = rowInset),
                 horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -197,7 +240,7 @@ internal fun AppleMusicDeck(
                 }
             }
             if (!wide) {
-                Text(outputName, Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                if (studio.flag("device",true)) Text(outputName, Modifier.fillMaxWidth().padding(horizontal = 16.dp)
                     .clickable(onClickLabel = "Audio output", onClick = output).padding(vertical = 2.dp),
                     color = Color.White.copy(alpha = .68f), fontSize = 12.sp, lineHeight = 16.sp,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
@@ -219,6 +262,81 @@ private fun AppleDeckIcon(icon: ImageVector, label: String, selected: Boolean, c
                     drawRect(Color.White.copy(alpha = .62f), blendMode = BlendMode.SrcOut)
                 }), contentAlignment = Alignment.Center) {
             Icon(icon, label, Modifier.size(26.dp), Color.White.copy(alpha = if (selected) 1f else .82f))
+        }
+    }
+}
+
+@Composable
+private fun FullscreenPlayerLyricStrip(
+    lyrics: com.aman.auramusic.online.lyrics.model.SongLyrics?,
+    positionMs: Long,
+    showNextLine: Boolean,
+    smoothTransition: Boolean,
+    onClick: () -> Unit
+) {
+    val lines = remember(lyrics) {
+        lyrics?.lines.orEmpty().filter { it.lineText.isNotBlank() && it.startMs >= 0L }
+    }
+    if (lines.isEmpty()) return
+    val activeIndex = remember(lines, positionMs) {
+        var idx = -1
+        for (i in lines.indices) {
+            if (lines[i].startMs <= positionMs + 140L) idx = i else break
+        }
+        if (idx < 0) 0 else idx
+    }
+    val currentText = lines[activeIndex].lineText
+    val nextText = if (showNextLine && activeIndex + 1 < lines.size) lines[activeIndex + 1].lineText else null
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        if (smoothTransition) {
+            androidx.compose.animation.AnimatedContent(
+                targetState = currentText,
+                transitionSpec = {
+                    (androidx.compose.animation.slideInVertically(tween(240)) { it / 2 } +
+                        androidx.compose.animation.fadeIn(tween(220))) togetherWith
+                        (androidx.compose.animation.slideOutVertically(tween(200)) { -it / 2 } +
+                            androidx.compose.animation.fadeOut(tween(180)))
+                },
+                label = "fullscreen-lyric-line"
+            ) { line ->
+                Text(
+                    text = line,
+                    color = Color.White.copy(alpha = 0.94f),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                )
+            }
+        } else {
+            Text(
+                text = currentText,
+                color = Color.White.copy(alpha = 0.94f),
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+            )
+        }
+        if (!nextText.isNullOrBlank()) {
+            Text(
+                text = nextText,
+                color = Color.White.copy(alpha = 0.48f),
+                fontSize = 12.5.sp,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+            )
         }
     }
 }

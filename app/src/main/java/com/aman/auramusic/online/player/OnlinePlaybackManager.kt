@@ -1,6 +1,13 @@
 package com.aman.auramusic.online.player
 
 import android.content.Context
+import android.media.AudioManager
+import android.media.AudioDeviceInfo
+import android.media.AudioDeviceCallback
+import com.aman.auramusic.playback.PlaybackQueueCoordinator as Queue
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.collectLatest
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
@@ -9,7 +16,9 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.aman.auramusic.online.model.AudioSource
@@ -128,12 +137,17 @@ class OnlinePlaybackManager(
     private var lastEndHandledTimeMs: Long = 0L
     private var lastRecoveredSongId: String? = null
 
-    // 1. AndroidX Media3 ExoPlayer for direct CDN streams (JioSaavn 320k untouched)
-    private val httpDataSourceFactory = DefaultHttpDataSource.Factory()
+    // 1. AndroidX Media3 ExoPlayer for direct CDN streams via OkHttp (HTTP/2 + pooling)
+    private val mediaOkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .retryOnConnectionFailure(true)
+        .build()
+
+    private val httpDataSourceFactory = OkHttpDataSource.Factory(mediaOkHttpClient)
         .setUserAgent(HTTP_USER_AGENT)
-        .setConnectTimeoutMs(15000)
-        .setReadTimeoutMs(15000)
-        .setAllowCrossProtocolRedirects(true)
 
     private val cachedDataSourceFactory = CacheManager.buildCacheDataSourceFactory(
         context,
@@ -145,7 +159,47 @@ class OnlinePlaybackManager(
         androidx.media3.datasource.DefaultDataSource.Factory(context, cachedDataSourceFactory)
     )
 
-    private val exoPlayer: ExoPlayer = ExoPlayer.Builder(context)
+    private val options = context.playbackOptions()
+    private val stereo = StereoProcessor()
+    private val audioRoutes = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private fun applyEffects() {
+        val eq = options.getBoolean("equalizer",false)
+        stereo.bass = if (eq) options.getInt("bass",0) else 0
+        stereo.middle = if (eq) options.getInt("middle",0) else 0
+        stereo.treble = if (eq) options.getInt("treble",0) else 0
+        stereo.normalize = options.getBoolean("normalize",false)
+        stereo.rotate = options.getBoolean("rotate",false) ||
+            (options.getBoolean("auto8",false) && audioRoutes.headphones())
+        stereo.depth = options.getInt("depth",65)
+        stereo.frequency = options.getInt("frequency",10)
+    }
+    private val preferenceListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        applyEffects()
+        if (key == "remember" && options.getBoolean("remember",false)) saveModes()
+    }
+    private fun saveModes() {
+        if (options.getBoolean("remember",false)) options.edit()
+            .putBoolean("shuffled",Queue.isShuffled).putString("repeatMode", Queue.repeatMode.name).apply()
+    }
+    private val routes = object : AudioDeviceCallback() {
+        private var initialized = false
+        override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) {
+            applyEffects()
+            if (initialized && added.any { it.bluetoothOutput() } && options.getBoolean("bluetooth",false) &&
+                hasStartedPlaybackForCurrentSong && playbackState.value.currentSong != null &&
+                !playbackState.value.isPlaying && !playbackState.value.isBuffering) setPlaying(true)
+            initialized = true
+        }
+        override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) = applyEffects()
+    }
+    private val renderers = object : androidx.media3.exoplayer.DefaultRenderersFactory(context) {
+        override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean) =
+            androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
+                .setEnableFloatOutput(enableFloatOutput)
+                .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                .setAudioProcessors(arrayOf(stereo)).build()
+    }
+    private val exoPlayer: ExoPlayer = ExoPlayer.Builder(context, renderers)
         .setMediaSourceFactory(mediaSourceFactory)
         .setAudioAttributes(
             AudioAttributes.Builder()
@@ -455,6 +509,38 @@ class OnlinePlaybackManager(
     )
 
     init {
+        applyEffects()
+        audioRoutes.registerAudioDeviceCallback(routes, android.os.Handler(android.os.Looper.getMainLooper()))
+        options.registerOnSharedPreferenceChangeListener(preferenceListener)
+        if (options.getBoolean("remember",false)) {
+            Queue.setShuffle(options.getBoolean("shuffled",false))
+            Queue.setRepeatMode(com.aman.auramusic.playback.RepeatMode.values()
+                .firstOrNull { it.name == options.getString("repeatMode","NONE") } ?: com.aman.auramusic.playback.RepeatMode.NONE)
+        }
+        scope.launch {
+            playbackState.map { it.currentSong?.id to it.errorMessage }.distinctUntilChanged().collectLatest { (_,error) ->
+                if (error.isNullOrBlank() || !options.getBoolean("skip",false)) return@collectLatest
+                delay(1000)
+                val state = playbackState.value
+                if (!state.isPlaying && state.queueIndex in 0 until state.queue.lastIndex && options.getBoolean("skip",false))
+                    playSong(state.queue[state.queueIndex+1])
+            }
+        }
+        scope.launch {
+            playbackState.map { it.currentSong?.id to it.queue.lastOrNull()?.id }.distinctUntilChanged().collectLatest {
+                val snapshot = playbackState.value
+                val seed = snapshot.currentSong ?: return@collectLatest
+                if (!moreAllowed() || seed.source == AudioSource.LOCAL || seed.artist.isBlank() ||
+                    snapshot.queueIndex < 0 || snapshot.queueIndex < snapshot.queue.lastIndex - 1) return@collectLatest
+                delay(2000)
+                if (!moreAllowed() || !playbackState.value.isPlaying) return@collectLatest
+                val extra = runCatching { repository.search(seed.artist,seed.source) }.getOrNull().orEmpty()
+                    .filter { candidate -> snapshot.queue.none { it.id == candidate.id } }.take(10)
+                if (kotlinx.coroutines.currentCoroutineContext().isActive && moreAllowed() && playbackState.value.currentSong?.id == seed.id &&
+                    playbackState.value.queue == snapshot.queue && extra.isNotEmpty())
+                    Queue.addToQueue(extra.map { Queue.createTrack(it) })
+            }
+        }
         com.aman.auramusic.playback.PlaybackQueueCoordinator.addEngineSyncListener { tracks ->
             val onlineTracks = tracks.mapNotNull { it.onlineSong ?: it.song.toOnlineSong() }
             val curId = _playbackState.value.currentSong?.id
@@ -463,11 +549,13 @@ class OnlinePlaybackManager(
         }
         scope.launch {
             com.aman.auramusic.playback.PlaybackQueueCoordinator.isShuffledFlow.collect { shuffled ->
+                saveModes()
                 _playbackState.update { it.copy(isShuffleEnabled = shuffled) }
             }
         }
         scope.launch {
             com.aman.auramusic.playback.PlaybackQueueCoordinator.repeatModeFlow.collect { mode ->
+                saveModes()
                 _playbackState.update {
                     it.copy(
                         repeatMode = mode,
@@ -479,6 +567,9 @@ class OnlinePlaybackManager(
         }
     }
 
+    private fun moreAllowed() = !localOnly && options.getBoolean("more",false) &&
+        !(options.getBoolean("noRepeatMore",true) && Queue.repeatMode.name == "ALL")
+
     fun setStreamingEngine(engine: StreamingEngine) {
         _playbackState.update { it.copy(selectedEngine = engine) }
     }
@@ -487,6 +578,7 @@ class OnlinePlaybackManager(
         exoPlayer.skipSilenceEnabled = skipSilence
         gaplessEnabled = gapless
         crossfadeEnabled = crossfade
+        if (!crossfade) { fadeInJob?.cancel(); exoPlayer.volume = 1f }
     }
 
     private fun fallbackToVlc(song: OnlineSong, reason: String) {
@@ -541,7 +633,7 @@ class OnlinePlaybackManager(
         exoPlayer.volume = 0.15f
         fadeInJob = scope.launch {
             val steps = 12
-            val stepDelayMs = 120L
+            val stepDelayMs = options.getInt("fade",2) * 1000L / steps
             for (i in 1..steps) {
                 delay(stepDelayMs)
                 if (!exoPlayer.isPlaying) continue
@@ -587,6 +679,7 @@ class OnlinePlaybackManager(
         hasStartedPlaybackForCurrentSong = false
         isUsingIFramePlayer = (song.source == AudioSource.YOUTUBE)
         val finalQueue = if (localOnly) initialQueue.filter { it.source == AudioSource.LOCAL }.ifEmpty { listOf(song) } else if (initialQueue.isNotEmpty()) initialQueue else listOf(song)
+        Queue.setQueueOnline(finalQueue, current = song)
         val index = finalQueue.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
 
         _playbackState.update {
@@ -684,7 +777,7 @@ class OnlinePlaybackManager(
 
             preloadJob?.cancel()
             val selectedEngineNow = _playbackState.value.selectedEngine
-            if (index != -1 && index + 1 < currentQueue.size) {
+            if (gaplessEnabled && !localOnly && index != -1 && index + 1 < currentQueue.size) {
                 val nextSong = currentQueue[index + 1]
                 val nextUsesExoDirect = nextSong.source == AudioSource.JIOSAAVN ||
                     (nextSong.source == AudioSource.YOUTUBE &&
@@ -743,7 +836,7 @@ class OnlinePlaybackManager(
                     exoPlayer.seekTo(startPositionMs)
                 }
                 fadeInJob?.cancel()
-                exoPlayer.volume = 1f
+                startCrossfadeFadeInIfEnabled()
                 exoPlayer.prepare()
                 exoPlayer.playWhenReady = true
             } else if (song.source == AudioSource.LOCAL && song.streamUrl.isNotBlank()) {
@@ -925,7 +1018,7 @@ class OnlinePlaybackManager(
                                 exoPlayer.seekTo(startPositionMs)
                             }
                             fadeInJob?.cancel()
-                            exoPlayer.volume = 1f
+                            startCrossfadeFadeInIfEnabled()
                             exoPlayer.prepare()
                             exoPlayer.playWhenReady = true
                         } else {
@@ -1204,12 +1297,18 @@ class OnlinePlaybackManager(
         progressJob?.cancel()
         progressJob = scope.launch {
             while (isActive) {
+                if (options.getBoolean("mute",false) && playbackState.value.isPlaying &&
+                    audioRoutes.getStreamVolume(AudioManager.STREAM_MUSIC) == 0) pause()
                 if (!isUsingIFramePlayer && !isUsingVlcPlayer) {
                     val currentPos = exoPlayer.currentPosition.coerceAtLeast(0L)
                     val lyrics = _playbackState.value.currentLyrics
                     val activeLine = lyrics?.findActiveLineIndex(currentPos) ?: -1
 
                     val exoDur = exoPlayer.duration.coerceAtLeast(0L)
+                    if (crossfadeEnabled && fadeInJob?.isActive != true && exoDur > 0L) {
+                        val window = minOf(exoDur / 3, options.getInt("fade",2)*1000L).coerceAtLeast(1L)
+                        exoPlayer.volume = ((exoDur-currentPos).toFloat()/window).coerceIn(.15f,1f)
+                    }
                     _playbackState.update {
                         val updatedSong = if (it.currentSong != null && it.currentSong.durationSeconds <= 0L && exoDur > 0L) {
                             it.currentSong.copy(durationSeconds = exoDur / 1000L)
@@ -1240,6 +1339,8 @@ class OnlinePlaybackManager(
     }
 
     fun release() {
+        options.unregisterOnSharedPreferenceChangeListener(preferenceListener)
+        audioRoutes.unregisterAudioDeviceCallback(routes)
         Log.d("AuraPlaybackDebug", "OnlinePlaybackManager.release() called")
         isTransitioning = false
         playGeneration++

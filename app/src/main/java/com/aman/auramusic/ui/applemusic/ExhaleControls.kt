@@ -104,7 +104,9 @@ internal fun ExhaleBar(value: Float, accent: Color, label: String, onChange: (Fl
         modifier = modifier.fillMaxWidth().height(34.dp).semantics { contentDescription = label },
         enabled = enabled, onValueChangeFinished = commit, thumb = { Spacer(Modifier.size(1.dp)) },
         track = { state ->
-            Box(Modifier.fillMaxWidth().height(thickness).clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = .26f))) {
+            val style = LocalPlayerStudio.current.get("slider")
+            if (!volume && style != 0) StudioTrack(style, state.value.coerceIn(0f,1f), accent)
+            else Box(Modifier.fillMaxWidth().height(thickness).clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = .26f))) {
                 Box(Modifier.fillMaxHeight().fillMaxWidth(state.value.coerceIn(0f, 1f)).background(
                     Brush.horizontalGradient(listOf(Color.White, lerp(accent, Color.White, .27f)))))
             }
@@ -116,6 +118,8 @@ internal fun ExhaleScrubber(track: AppleMusicTrackUi, position: Long, duration: 
     seek: (Float) -> Unit, accent: Color, quality: () -> Unit, playhead: State<Long>?) {
     var preview by remember(track.title, track.artist, duration) { mutableStateOf<Float?>(null) }
     val fraction = preview ?: if (duration > 0) ((playhead?.value ?: position).toFloat() / duration).coerceIn(0f, 1f) else 0f
+    val settingsContext = androidx.compose.ui.platform.LocalContext.current
+    val showTotal = remember(settingsContext) { settingsContext.getSharedPreferences("aura_playback_options",android.content.Context.MODE_PRIVATE).getBoolean("total",false) }
     val elapsed = (fraction.toDouble() * duration).roundToLong()
     fun time(ms: Long): String {
         val s = ms.coerceAtLeast(0) / 1000
@@ -126,11 +130,11 @@ internal fun ExhaleScrubber(track: AppleMusicTrackUi, position: Long, duration: 
     Box(Modifier.fillMaxWidth().height(30.dp)) {
         val ink = Color.White.copy(alpha = if (preview == null) .66f else 1f)
         Text(time(elapsed), Modifier.align(Alignment.CenterStart), fontSize = 12.sp, color = ink)
-        Text(if (duration > 0) "−" + time(duration - elapsed) else "0:00",
+        Text(if (showTotal) time(duration) else if (duration > 0) "−" + time(duration - elapsed) else "0:00",
             Modifier.align(Alignment.CenterEnd), fontSize = 12.sp, color = ink)
         val label = track.qualityBadge
         val lossless = label.contains("lossless", true) || label.contains("hi-res", true)
-        Row(Modifier.align(Alignment.Center).padding(horizontal = 48.dp).clickable(onClickLabel = "Audio quality", onClick = quality)
+        if (LocalPlayerStudio.current.flag("badge",true)) Row(Modifier.align(Alignment.Center).padding(horizontal = 48.dp).clickable(onClickLabel = "Audio quality", onClick = quality)
             .padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             if (lossless) {
                 Icon(painterResource(R.drawable.exhale_lossless), null, Modifier.size(15.dp, 8.dp), tint = Color.White.copy(alpha = .7f))

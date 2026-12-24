@@ -2,15 +2,19 @@ package com.aman.auramusic.ui.themes.applemusic
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
@@ -76,7 +80,11 @@ internal fun AppleBrowsePage(
     back: () -> Unit,
     category: (String) -> Unit,
     play: (OnlineSong, List<OnlineSong>) -> Unit,
-    more: (OnlineSong) -> Unit
+    more: (OnlineSong) -> Unit,
+    saved: Boolean = false,
+    onToggleSave: (() -> Unit)? = null,
+    onMoreCollection: ((String, String) -> Unit)? = null,
+    onProfileClick: () -> Unit = {}
 ) = key(page) {
     val album = page.album
     val collection = page.collection
@@ -147,9 +155,17 @@ internal fun AppleBrowsePage(
         }
     }
 
+    val studio = com.aman.auramusic.ui.applemusic.LocalPlayerStudio.current
+    val dynamicBg = studio.flag("c.dynamicBg", true)
+    val fullBleed = studio.flag("c.fullBleed", true)
+    val showSubtitle = studio.flag("c.showSubtitle", true)
+    val showMetadata = studio.flag("c.showMetadata", true)
+    val showShuffle = studio.flag("c.showShuffle", true)
+    val showSave = studio.flag("c.showSave", true)
+    val showMore = studio.flag("c.showMore", true)
     val collapsed by remember { derivedStateOf { state.firstVisibleItemIndex > 0 || state.firstVisibleItemScrollOffset > 40 } }
     val coverForPalette = (collection?.artworkUrl ?: songs.firstOrNull()?.artworkUrl)?.takeIf { it.isNotBlank() }
-    val albumPalette = if (release) rememberExhaleAlbumPagePalette(coverForPalette) else null
+    val albumPalette = if (release) rememberExhaleAlbumPagePalette(coverForPalette, dynamicBackground = dynamicBg) else null
     val pageBackground = albumPalette?.background ?: AppleMusicDesign.background
     Box(Modifier.fillMaxSize().background(pageBackground)) {
         LazyColumn(
@@ -197,11 +213,21 @@ internal fun AppleBrowsePage(
                         palette = requireNotNull(albumPalette),
                         playing = false,
                         enabled = !loading && songs.isNotEmpty(),
-                        saved = false,
                         onPlay = { songs.firstOrNull()?.let { play(it, songs) } },
                         onShuffle = { val q = songs.shuffled(); q.firstOrNull()?.let { play(it, q) } },
-                        onSave = null,
-                        onMore = { songs.firstOrNull()?.let(more) }
+                        onSave = onToggleSave,
+                        onMore = {
+                            val sub = collection?.subtitle ?: album?.artist.orEmpty()
+                            if (onMoreCollection != null) onMoreCollection(pageTitle, sub)
+                            else songs.firstOrNull()?.let(more)
+                        },
+                        saved = saved,
+                        fullBleed = fullBleed,
+                        showSubtitle = showSubtitle,
+                        showMetadata = showMetadata,
+                        showShuffle = showShuffle,
+                        showSave = showSave,
+                        showMore = showMore
                     )
                 }
             } else {
@@ -358,6 +384,45 @@ internal fun AppleBrowsePage(
             collapsedContent = albumPalette?.onBackground,
             collapsedDivider = albumPalette?.divider
         )
+        if (isMoodCategory && !collapsed) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(end = 10.dp, top = 2.dp)
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onProfileClick),
+                contentAlignment = Alignment.Center
+            ) {
+                AuraProfileAvatarCircle(
+                    photoUrl = LocalAuraProfilePhoto.current,
+                    contentDescription = "Settings"
+                )
+            }
+        }
+        if (release && !collapsed && showMore) {
+            ExhaleGlassCircleButton(
+                onClick = {
+                    val sub = collection?.subtitle ?: album?.artist.orEmpty()
+                    if (onMoreCollection != null) onMoreCollection(pageTitle, sub)
+                    else songs.firstOrNull()?.let(more)
+                },
+                contentDescription = "More options",
+                dark = true,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(end = 16.dp, top = 4.dp)
+            ) {
+                Icon(
+                    Icons.Rounded.MoreHoriz,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
     }
 }
 

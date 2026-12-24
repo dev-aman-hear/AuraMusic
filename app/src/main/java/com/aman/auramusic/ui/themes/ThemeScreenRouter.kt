@@ -69,6 +69,11 @@ fun ThemedHomeScreen(
     currentTrackId: String? = null,
     nowPlayingArtworkUrl: String? = null,
     moodCategories: List<com.aman.auramusic.online.network.piped.MoodGenreCategory> = emptyList(),
+    moodArtwork: Map<String, String> = emptyMap(),
+    onLoadMoodArtwork: (com.aman.auramusic.online.network.piped.MoodGenreCategory) -> Unit = {},
+    onMoodCategoryClick: ((com.aman.auramusic.online.network.piped.MoodGenreCategory) -> Unit)? = null,
+    profilePhotoUrl: String = "",
+    homeResetTrigger: Int = 0,
     onLoadMoodSongs: suspend (String) -> List<OnlineSong> = { emptyList() },
     onLoadMoodCategoryPage: suspend (String, String?) -> com.aman.auramusic.online.network.piped.CategoryBrowsePage = { _, _ ->
         com.aman.auramusic.online.network.piped.CategoryBrowsePage("", emptyList())
@@ -94,6 +99,11 @@ fun ThemedHomeScreen(
         currentTrackId = currentTrackId,
         nowPlayingArtworkUrl = nowPlayingArtworkUrl,
         moodCategories = moodCategories,
+        moodArtwork = moodArtwork,
+        onLoadMoodArtwork = onLoadMoodArtwork,
+        onMoodCategoryClick = onMoodCategoryClick,
+        profilePhotoUrl = profilePhotoUrl,
+        homeResetTrigger = homeResetTrigger,
         onLoadMoodSongs = onLoadMoodSongs,
         onLoadMoodCategoryPage = onLoadMoodCategoryPage,
         onOnlineSongClick = onOnlineSongClick,
@@ -337,6 +347,8 @@ fun ThemedLibraryScreen(
 @Composable
 fun ThemedSearchScreen(
     onAlbumClick: (OnlineSong) -> Unit = {},
+    albumResults: List<OnlinePlaylist> = emptyList(),
+    onAlbumCollectionClick: (OnlinePlaylist) -> Unit = {},
     contentPadding: PaddingValues,
     onCategoryClick: (title: String, subtitle: String) -> Unit,
     moodCategories: List<com.aman.auramusic.online.network.piped.MoodGenreCategory> = emptyList(),
@@ -361,6 +373,8 @@ fun ThemedSearchScreen(
 ) = when (ThemeProvider.tokens.preset) {
     ThemePreset.APPLE_MUSIC -> AppleMusicSearchScreen(
         onAlbumClick = onAlbumClick,
+        albumResults = albumResults,
+        onAlbumCollectionClick = onAlbumCollectionClick,
         contentPadding = contentPadding,
         onCategoryClick = onCategoryClick,
         moodCategories = moodCategories,

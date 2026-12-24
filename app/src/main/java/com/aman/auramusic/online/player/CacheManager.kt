@@ -45,7 +45,9 @@ object CacheManager {
             val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
             am?.isLowRamDevice == true
         }.getOrDefault(false)
-        return if (isLowRam) rawCap.coerceAtMost(LOW_RAM_CAP_BYTES) else rawCap
+        val limit = context.getSharedPreferences("aura_download_storage",Context.MODE_PRIVATE).getInt("cacheMb",0)
+        val cap = if (limit in listOf(64,128,256,384)) minOf(rawCap,limit * 1024L * 1024L) else rawCap
+        return if (isLowRam) cap.coerceAtMost(LOW_RAM_CAP_BYTES) else cap
     }
 
     @Synchronized
@@ -69,7 +71,7 @@ object CacheManager {
 
     fun buildCacheDataSourceFactory(
         context: Context,
-        httpDataSourceFactory: DefaultHttpDataSource.Factory
+        httpDataSourceFactory: DataSource.Factory
     ): DataSource.Factory {
         return try {
             val cache = getCache(context)

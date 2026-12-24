@@ -28,28 +28,38 @@ private val glassRim = Brush.linearGradient(listOf(
 private val glassLight = Brush.verticalGradient(listOf(
     Color.White.copy(alpha = .19f), Color.White.copy(alpha = .055f), Color.White.copy(alpha = .11f)))
 
-internal fun Modifier.playerGlass(shape: Shape): Modifier =
-    clip(shape).background(Color.Black.copy(alpha = .15f))
-        .background(glassLight).border(1.dp, glassRim, shape)
+@Composable
+internal fun Modifier.playerGlass(shape: Shape): Modifier {
+    val studio = LocalPlayerStudio.current
+    if (!studio.flag("g.player",true)) return clip(shape)
+    val opacity = if (studio.get("g.style")==2) .06f else studio.get("g.opacity",32) / 100f
+    val tint = studio.color("g.tint",Color.Black).copy(alpha=opacity)
+    val rim = studio.color("g.rim",Color.White).copy(alpha=studio.get("g.highlight",55)/100f)
+    return clip(shape).background(tint).background(glassLight)
+        .border(1.dp, Brush.linearGradient(listOf(rim, Color.Transparent, rim)), shape)
+}
 
 @Composable
 internal fun ExhaleGlassPopup(track: AppleMusicTrackUi, devices: Boolean, accent: Color, close: () -> Unit) {
     val context = LocalContext.current
+    val studio = LocalPlayerStudio.current
+    val enabled = studio.flag("g.popup",true)
+    val blur = if (enabled && studio.get("g.style") != 2) studio.get("g.blur",18) else 0
     val muted = Color.White.copy(alpha = .68f)
     val route = if (devices) rememberAppleOutputName() else null
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
-        DisposableEffect(window) {
+        DisposableEffect(window, blur) {
             window?.setDimAmount(.32f)
-            if (Build.VERSION.SDK_INT >= 31 && window != null) {
+            if (Build.VERSION.SDK_INT >= 31 && window != null && blur > 0) {
                 window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-                window.attributes = window.attributes.apply { blurBehindRadius = 42 }
+                window.attributes = window.attributes.apply { blurBehindRadius = (blur * context.resources.displayMetrics.density).toInt() }
             }
-            onDispose { }
+            onDispose { if (blur > 0) window?.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND) }
         }
         val reveal = remember { Animatable(0f) }
         LaunchedEffect(Unit) { reveal.animateTo(1f, tween(210, easing = LinearOutSlowInEasing)) }
-        val shape = RoundedCornerShape(27.dp)
+        val shape = RoundedCornerShape(studio.get("g.round",27).dp)
         val configuration = LocalConfiguration.current
         val width = (minOf(configuration.screenWidthDp, configuration.screenHeightDp).dp *
             if (devices) .89f else .79f).coerceIn(270.dp, 410.dp)
@@ -61,7 +71,7 @@ internal fun ExhaleGlassPopup(track: AppleMusicTrackUi, devices: Boolean, accent
             .background(Brush.linearGradient(listOf(
                 lerp(Color(0xff33343a), accent, .18f).copy(alpha = .89f),
                 Color(0xe61a1b20), Color(0xec28282e))))
-            .background(glassLight).border(1.dp, glassRim, shape)
+            .then(if (enabled) Modifier.background(studio.color("g.tint",Color.Transparent).let { it.copy(alpha = it.alpha * studio.get("g.opacity",32)/100f) }).background(glassLight).border(1.dp, studio.color("g.rim", Color.White).copy(alpha=studio.get("g.highlight",55)/100f), shape) else Modifier.background(Color(0xff252529)))
             .verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
             if (devices) {
@@ -121,6 +131,137 @@ internal fun ExhaleGlassPopup(track: AppleMusicTrackUi, devices: Boolean, accent
                     close()
                 }.padding(10.dp), contentAlignment = Alignment.Center) {
                 Text(if (devices) "Manage devices" else "Done", color = Color.White, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+internal data class ExhaleGlassMenuItem(
+    val label: String,
+    val icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    val selected: Boolean = false,
+    val destructive: Boolean = false,
+    val onClick: () -> Unit
+)
+
+@Composable
+internal fun ExhaleGlassContextMenu(
+    title: String? = null,
+    items: List<ExhaleGlassMenuItem>,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val studio = LocalPlayerStudio.current
+    val enabled = studio.flag("g.popup", true)
+    val blur = if (enabled && studio.get("g.style") != 2) studio.get("g.blur", 18) else 0
+    val shape = RoundedCornerShape(studio.get("g.round", 24).coerceIn(16, 28).dp)
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+        DisposableEffect(window, blur) {
+            window?.setDimAmount(0.28f)
+            if (Build.VERSION.SDK_INT >= 31 && window != null && blur > 0) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                window.attributes = window.attributes.apply {
+                    blurBehindRadius = (blur * context.resources.displayMetrics.density).toInt()
+                }
+            }
+            onDispose { if (blur > 0) window?.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND) }
+        }
+        val reveal = remember { Animatable(0f) }
+        LaunchedEffect(Unit) { reveal.animateTo(1f, tween(180, easing = LinearOutSlowInEasing)) }
+        Column(
+            modifier = Modifier
+                .widthIn(min = 240.dp, max = 320.dp)
+                .graphicsLayer {
+                    alpha = reveal.value
+                    scaleX = 0.92f + 0.08f * reveal.value
+                    scaleY = scaleX
+                }
+                .clip(shape)
+                .background(
+                    if (enabled) {
+                        Brush.verticalGradient(
+                            listOf(
+                                Color(0xE82A2A30),
+                                Color(0xEC1B1B20)
+                            )
+                        )
+                    } else {
+                        Brush.verticalGradient(listOf(Color(0xFF25252A), Color(0xFF25252A)))
+                    }
+                )
+                .then(
+                    if (enabled) {
+                        Modifier
+                            .background(glassLight)
+                            .border(
+                                1.dp,
+                                studio.color("g.rim", Color.White).copy(
+                                    alpha = (studio.get("g.highlight", 55) / 100f).coerceIn(0.18f, 0.7f)
+                                ),
+                                shape
+                            )
+                    } else Modifier
+                )
+                .padding(vertical = 6.dp)
+        ) {
+            if (!title.isNullOrBlank()) {
+                Text(
+                    text = title,
+                    color = Color.White.copy(alpha = 0.62f),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                )
+                HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+            }
+            items.forEachIndexed { index, item ->
+                val tint = when {
+                    item.destructive -> Color(0xFFFF453A)
+                    item.selected -> Color(0xFFFF375F)
+                    else -> Color.White
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            onDismiss()
+                            item.onClick()
+                        }
+                        .padding(horizontal = 16.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = item.label,
+                        color = tint,
+                        fontSize = 16.sp,
+                        fontWeight = if (item.selected) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (item.selected) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            tint = tint,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    } else if (item.icon != null) {
+                        Icon(
+                            imageVector = item.icon,
+                            contentDescription = null,
+                            tint = tint.copy(alpha = 0.85f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                if (index < items.lastIndex) {
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
+                }
             }
         }
     }

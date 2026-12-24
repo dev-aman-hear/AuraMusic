@@ -518,7 +518,7 @@ class AppleChartsRepository(
         playlistId: String,
         language: String = "en"
     ): AppleChartPlaylist? = withContext(Dispatchers.IO) {
-        val id = AppleCatalogIds.playlist(playlistId) ?: return@withContext null
+        val id = playlistId.takeIf { it.matches(Regex("pl[.][A-Za-z0-9-]{1,100}")) } ?: return@withContext null
         val front = AppleStorefronts.normalize(storefront)
         val lang = AppleStorefronts.language(language)
         val key = "playlist:$front:$lang:$id"

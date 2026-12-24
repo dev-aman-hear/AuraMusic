@@ -75,6 +75,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.aman.auramusic.online.model.OnlinePlaylist
 import com.aman.auramusic.online.model.OnlineSong
 import com.aman.auramusic.online.network.piped.MoodGenreCategory
 import com.aman.auramusic.ui.applemusic.ScrollMinimizeEffect
@@ -105,6 +106,8 @@ private fun Modifier.appleGutterBleed(gutter: Dp = AppleMusicDesign.gutter): Mod
 fun AppleMusicSearchScreen(
     contentPadding: PaddingValues,
     onAlbumClick: (OnlineSong) -> Unit,
+    albumResults: List<OnlinePlaylist> = emptyList(),
+    onAlbumCollectionClick: (OnlinePlaylist) -> Unit = {},
     onCategoryClick: (title: String, subtitle: String) -> Unit,
     moodCategories: List<MoodGenreCategory> = emptyList(),
     categoryArtwork: Map<String, String> = emptyMap(),
@@ -203,16 +206,17 @@ fun AppleMusicSearchScreen(
                                     .padding(end = 48.dp)
                                     .semantics { heading() }
                             )
-                            IconButton(
-                                onClick = onProfileClick,
+                            Box(
                                 modifier = Modifier
                                     .align(Alignment.CenterEnd)
-                                    .offset(x = 12.dp)
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .clickable(onClick = onProfileClick),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.MoreVert,
-                                    contentDescription = "Settings",
-                                    tint = AppleMusicDesign.accent
+                                AuraProfileAvatarCircle(
+                                    photoUrl = LocalAuraProfilePhoto.current,
+                                    contentDescription = "Settings"
                                 )
                             }
                         }
@@ -368,7 +372,8 @@ fun AppleMusicSearchScreen(
                     )
                 }
 
-                if (isSearching && displayResults.isEmpty()) {
+                val showingDirectAlbums = searchFilter == "Albums" && albumResults.isNotEmpty()
+                if (isSearching && displayResults.isEmpty() && !showingDirectAlbums) {
                     item(key = "am-search-loading") {
                         Box(
                             modifier = Modifier
@@ -378,6 +383,21 @@ fun AppleMusicSearchScreen(
                         ) {
                             CircularProgressIndicator(color = AppleMusicDesign.accent)
                         }
+                    }
+                } else if (showingDirectAlbums) {
+                    itemsIndexed(
+                        items = albumResults,
+                        key = { idx, a -> "am_alb_${a.id}_$idx" }
+                    ) { _, album ->
+                        AppleSearchResultRow(
+                            title = album.title,
+                            subtitle = album.subtitle.ifBlank { "Album" },
+                            artworkUrl = album.artworkUrl,
+                            circular = false,
+                            current = false,
+                            onClick = { onAlbumCollectionClick(album) },
+                            onMore = null
+                        )
                     }
                 } else if (displayResults.isEmpty()) {
                     item(key = "am-search-empty") {

@@ -14,7 +14,11 @@ object AuraFeedSnapshotCache {
     private val gson = Gson()
     private const val DIR_NAME = "feed_snapshots"
     private val FRESH_TTL_MS = TimeUnit.MINUTES.toMillis(30)
+    private val ARTIST_FRESH_TTL_MS = TimeUnit.HOURS.toMillis(6)
     private val MAX_STALE_MS = TimeUnit.DAYS.toMillis(7)
+    private val memorySongs = java.util.concurrent.ConcurrentHashMap<String, SongSnapshot>()
+    private val memoryPlaylists = java.util.concurrent.ConcurrentHashMap<String, PlaylistSnapshot>()
+    @Volatile private var memoryArtists: ArtistSnapshot? = null
 
     const val BUCKET_HOME_TRENDING = "home_trending"
     const val BUCKET_HOME_NEW_ALBUMS = "home_new_albums"
@@ -60,33 +64,47 @@ object AuraFeedSnapshotCache {
     }
 
     suspend fun loadSongs(context: Context, bucket: String): List<OnlineSong> = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        memorySongs[bucket]?.let { cached ->
+            if (now - cached.savedAtMs <= MAX_STALE_MS) return@withContext cached.songs
+            memorySongs.remove(bucket)
+        }
         val file = snapshotFile(context, bucket)
         if (!file.exists()) return@withContext emptyList()
         runCatching {
             val type = object : TypeToken<SongSnapshot>() {}.type
             val snap: SongSnapshot = gson.fromJson(file.readText(), type) ?: return@withContext emptyList()
-            val age = System.currentTimeMillis() - snap.savedAtMs
+            val age = now - snap.savedAtMs
             if (age > MAX_STALE_MS) {
                 file.delete()
                 return@withContext emptyList()
             }
+            memorySongs[bucket] = snap
             snap.songs
         }.getOrDefault(emptyList())
     }
 
     suspend fun isFresh(context: Context, bucket: String): Boolean = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        val ttl = if (bucket == "home_artists") ARTIST_FRESH_TTL_MS else FRESH_TTL_MS
+        memorySongs[bucket]?.let { return@withContext (now - it.savedAtMs) in 0L..ttl }
+        memoryPlaylists[bucket]?.let { return@withContext (now - it.savedAtMs) in 0L..ttl }
+        if (bucket == "home_artists") {
+            memoryArtists?.let { return@withContext (now - it.savedAtMs) in 0L..ttl }
+        }
         val file = snapshotFile(context, bucket)
         if (!file.exists()) return@withContext false
-        val age = System.currentTimeMillis() - file.lastModified()
-        age in 0L..FRESH_TTL_MS
+        val age = now - file.lastModified()
+        age in 0L..ttl
     }
 
     suspend fun saveSongs(context: Context, bucket: String, songs: List<OnlineSong>) = withContext(Dispatchers.IO) {
         if (songs.isEmpty()) return@withContext
+        val payload = SongSnapshot(savedAtMs = System.currentTimeMillis(), songs = songs.take(60))
+        memorySongs[bucket] = payload
         runCatching {
             val file = snapshotFile(context, bucket)
             val tmp = File(file.parentFile, "${file.name}.tmp")
-            val payload = SongSnapshot(savedAtMs = System.currentTimeMillis(), songs = songs.take(60))
             tmp.writeText(gson.toJson(payload))
             if (!tmp.renameTo(file)) {
                 file.writeText(gson.toJson(payload))
@@ -96,51 +114,70 @@ object AuraFeedSnapshotCache {
     }
 
     suspend fun loadArtists(context: Context): List<Pair<String, String?>> = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        memoryArtists?.let { cached ->
+            if (now - cached.savedAtMs <= MAX_STALE_MS) return@withContext cached.artists.map { it.name to it.imageUrl }
+            memoryArtists = null
+        }
         val file = snapshotFile(context, "home_artists")
         if (!file.exists()) return@withContext emptyList()
         runCatching {
             val type = object : TypeToken<ArtistSnapshot>() {}.type
             val snap: ArtistSnapshot = gson.fromJson(file.readText(), type) ?: return@withContext emptyList()
-            if (System.currentTimeMillis() - snap.savedAtMs > MAX_STALE_MS) {
+            if (now - snap.savedAtMs > MAX_STALE_MS) {
                 file.delete()
                 return@withContext emptyList()
             }
+            memoryArtists = snap
             snap.artists.map { it.name to it.imageUrl }
         }.getOrDefault(emptyList())
     }
 
     suspend fun saveArtists(context: Context, artists: List<Pair<String, String?>>) = withContext(Dispatchers.IO) {
         if (artists.isEmpty()) return@withContext
+        val payload = ArtistSnapshot(
+            savedAtMs = System.currentTimeMillis(),
+            artists = artists.take(24).map { ArtistSnapshotEntry(it.first, it.second) }
+        )
+        memoryArtists = payload
         runCatching {
             val file = snapshotFile(context, "home_artists")
-            val payload = ArtistSnapshot(
-                savedAtMs = System.currentTimeMillis(),
-                artists = artists.take(24).map { ArtistSnapshotEntry(it.first, it.second) }
-            )
-            file.writeText(gson.toJson(payload))
+            val tmp = File(file.parentFile, "${file.name}.tmp")
+            tmp.writeText(gson.toJson(payload))
+            if (!tmp.renameTo(file)) {
+                file.writeText(gson.toJson(payload))
+                tmp.delete()
+            }
         }
     }
 
     suspend fun loadPlaylists(context: Context, bucket: String): List<OnlinePlaylist> = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        memoryPlaylists[bucket]?.let { cached ->
+            if (now - cached.savedAtMs <= MAX_STALE_MS) return@withContext cached.playlists
+            memoryPlaylists.remove(bucket)
+        }
         val file = snapshotFile(context, bucket)
         if (!file.exists()) return@withContext emptyList()
         runCatching {
             val type = object : TypeToken<PlaylistSnapshot>() {}.type
             val snap: PlaylistSnapshot = gson.fromJson(file.readText(), type) ?: return@withContext emptyList()
-            if (System.currentTimeMillis() - snap.savedAtMs > MAX_STALE_MS) {
+            if (now - snap.savedAtMs > MAX_STALE_MS) {
                 file.delete()
                 return@withContext emptyList()
             }
+            memoryPlaylists[bucket] = snap
             snap.playlists
         }.getOrDefault(emptyList())
     }
 
     suspend fun savePlaylists(context: Context, bucket: String, playlists: List<OnlinePlaylist>) = withContext(Dispatchers.IO) {
         if (playlists.isEmpty()) return@withContext
+        val payload = PlaylistSnapshot(savedAtMs = System.currentTimeMillis(), playlists = playlists.take(30))
+        memoryPlaylists[bucket] = payload
         runCatching {
             val file = snapshotFile(context, bucket)
             val tmp = File(file.parentFile, "${file.name}.tmp")
-            val payload = PlaylistSnapshot(savedAtMs = System.currentTimeMillis(), playlists = playlists.take(30))
             tmp.writeText(gson.toJson(payload))
             if (!tmp.renameTo(file)) {
                 file.writeText(gson.toJson(payload))

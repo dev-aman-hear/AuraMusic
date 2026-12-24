@@ -11,7 +11,7 @@ class DownloadRepository(context: Context) {
 
     private val dao = DownloadDatabase.getInstance(context).downloadDao()
     val fileManager = DownloadFileManager(context)
-    val sourceResolver = DownloadSourceResolver()
+    val sourceResolver = DownloadSourceResolver(bitrate = { context.getSharedPreferences("aura_download_storage", Context.MODE_PRIVATE).getInt("bitrate",320).toString() })
 
     suspend fun getById(songId: String): DownloadEntity? = withContext(Dispatchers.IO) {
         dao.getById(songId)

@@ -50,7 +50,7 @@ object LastPlayedStore {
         } catch (_: Exception) { "" }
 
         val queueJson = try {
-            if (queue.isNotEmpty()) gson.toJson(queue) else ""
+            if (queue.isNotEmpty() && context.getSharedPreferences("aura_playback_options", Context.MODE_PRIVATE).getBoolean("persistent",true)) gson.toJson(queue) else ""
         } catch (_: Exception) { "" }
 
         prefs.edit(commit = true) {
@@ -104,6 +104,7 @@ object LastPlayedStore {
     }
 
     fun getLastOnlineQueue(context: Context): List<OnlineSong> {
+        if (!context.getSharedPreferences("aura_playback_options", Context.MODE_PRIVATE).getBoolean("persistent",true)) return emptyList()
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val json = prefs.getString(KEY_ONLINE_QUEUE_JSON, null)
         if (json.isNullOrBlank()) return emptyList()

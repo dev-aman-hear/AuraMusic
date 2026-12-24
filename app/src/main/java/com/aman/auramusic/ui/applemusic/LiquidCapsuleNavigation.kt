@@ -71,6 +71,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
+import com.aman.auramusic.R
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -166,7 +168,8 @@ internal fun rememberLiquidCapsuleColors(tokens: ThemeTokens): LiquidCapsuleColo
         Color(0xFF42424A)
     }
 
-    return remember(isDark, activeTint, surfaceTint, fallbackSurface, indicatorFill, inactiveContent) {
+    val studio = LocalPlayerStudio.current
+    val base = remember(isDark, activeTint, surfaceTint, fallbackSurface, indicatorFill, inactiveContent) {
         LiquidCapsuleColors(
             isDark = isDark,
             surfaceTint = surfaceTint,
@@ -177,16 +180,30 @@ internal fun rememberLiquidCapsuleColors(tokens: ThemeTokens): LiquidCapsuleColo
             rimBrush = liquidCapsuleRim(isDark)
         )
     }
+    val surface = studio.color("g.tint", surfaceTint).copy(alpha =
+        if (studio.get("g.style") == 2) .06f else studio.get("g.opacity",(surfaceTint.alpha*100).toInt()) / 100f)
+    val adaptive = studio.flag("g.contrast",true)
+    val dark = if (surface.alpha > .55f) surface.red*.30f+surface.green*.59f+surface.blue*.11f < .5f else isDark
+    val ink = if (adaptive) { if (dark) Color.White else Color.Black } else studio.color("g.text", Color.White)
+    return base.copy(surfaceTint = surface,
+        indicatorFill = studio.color("g.puck",indicatorFill).copy(alpha=studio.get("g.puckOpacity",(indicatorFill.alpha*100).toInt())/100f),
+        activeContent = if (adaptive && dark == isDark) activeTint else ink,
+        inactiveContent = if (adaptive && dark == isDark) inactiveContent else ink.copy(alpha=.74f))
 }
 
+@Composable
 internal fun Modifier.liquidCapsuleGlass(
     colors: LiquidCapsuleColors,
     glass: GlassBackdropState?,
     shape: Shape,
-    elevation: Dp = 14.dp
+    elevation: Dp = 14.dp,
+    mini: Boolean = false
 ): Modifier {
+    val studio = LocalPlayerStudio.current
+    if (!studio.flag(if (mini) "g.mini" else "g.nav",true))
+        return clip(shape).background(colors.fallbackSurface.copy(alpha=1f))
     val sheen = Brush.verticalGradient(
-        0f to Color.White.copy(alpha = if (colors.isDark) 0.14f else 0.44f),
+        0f to studio.color("g.rim",Color.White).copy(alpha = studio.get("g.highlight",55)/100f * (if (colors.isDark) .25f else .8f)),
         0.45f to Color.Transparent,
         1f to Color.Black.copy(alpha = if (colors.isDark) 0.10f else 0.03f)
     )
@@ -221,7 +238,7 @@ internal fun Modifier.liquidCapsuleGlass(
         )
         .clip(shape)
         .then(baseGlass)
-        .exhaleSpecularRim(shape, strength = if (colors.isDark) 0.62f else 0.48f, width = 0.85.dp)
+        .exhaleSpecularRim(shape, strength = studio.get("g.highlight",55)/100f, width = 0.85.dp)
 }
 
 @Composable
@@ -707,7 +724,7 @@ fun LiquidCapsuleMiniPlayer(
                 colors = colors,
                 glass = glass,
                 shape = capsuleShape,
-                elevation = 16.dp
+                mini = true, elevation = 16.dp
             )
             .pointerInput(track.title) {
                 detectHorizontalDragGestures(
@@ -744,6 +761,7 @@ fun LiquidCapsuleMiniPlayer(
                 .graphicsLayer { translationX = dragOffsetX * 0.25f },
             verticalAlignment = Alignment.CenterVertically
         ) {
+            if (!LocalPlayerStudio.current.flag("hideThumb")) {
             if (tokens.preset == ThemePreset.AURA_DEFAULT) {
                 com.aman.auramusic.ui.applemusic.atelier.AtelierMiniVinylSleeve(
                     artworkUrl = track.artworkUrl,
@@ -755,10 +773,11 @@ fun LiquidCapsuleMiniPlayer(
                 EmptyArtworkPlaceholder(
                     modifier = Modifier.size(artSize),
                     artworkUrl = track.artworkUrl,
-                    cornerRadius = androidx.compose.ui.unit.lerp(11.dp, 18.dp, morph),
+                    cornerRadius = LocalPlayerStudio.current.get("thumbRadius", 11).dp,
                     iconSize = 18.dp
                 )
                 Spacer(modifier = Modifier.width(androidx.compose.ui.unit.lerp(10.dp, 8.dp, morph)))
+            }
             }
 
             Column(modifier = Modifier.weight(1f)) {
@@ -788,9 +807,8 @@ fun LiquidCapsuleMiniPlayer(
 
             Box(
                 modifier = Modifier
-                    .size(androidx.compose.ui.unit.lerp(36.dp, 34.dp, morph))
+                    .size(androidx.compose.ui.unit.lerp(38.dp, 34.dp, morph))
                     .clip(CircleShape)
-                    .background(colors.activeContent.copy(alpha = if (colors.isDark) 0.22f else 0.14f))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -799,10 +817,13 @@ fun LiquidCapsuleMiniPlayer(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = if (track.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    painter = painterResource(
+                        if (track.isPlaying) R.drawable.exhale_player_ic_player_pause
+                        else R.drawable.exhale_player_ic_player_play
+                    ),
                     contentDescription = if (track.isPlaying) "Pause" else "Play",
                     tint = if (colors.isDark) Color.White else Color(0xFF141418),
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(androidx.compose.ui.unit.lerp(24.dp, 21.dp, morph))
                 )
             }
 

@@ -103,7 +103,8 @@ data class AuraGlassStyle(
     /** Exhale RGB prism dispersion along refracted rims. */
     val chromaticAberration: Boolean = false,
     /** Specular bevel rim opacity multiplier (0f..1f). */
-    val rimOpacity: Float = 0.55f
+    val rimOpacity: Float = 0.55f,
+    val backdropResolution: Float? = null
 ) {
     val blurScale: Float get() = 0.5f + blur.coerceIn(0, 100) / 100f
     val saturation: Float
@@ -434,7 +435,7 @@ fun Modifier.glassFrost(
             if (source != null) {
                 val look = glassLookLevel(lookVeil)
                 val blurFactor = glassLookBlurFactor(look)
-                val frameScale = glassLookFrameScale(blurFactor, scaledRadius.value, resolutionScale)
+                val frameScale = style.backdropResolution?.coerceIn(0.3f, 1f) ?: glassLookFrameScale(blurFactor, scaledRadius.value, resolutionScale)
                 frame.update(
                     scope = this,
                     lensShape = lensShape,

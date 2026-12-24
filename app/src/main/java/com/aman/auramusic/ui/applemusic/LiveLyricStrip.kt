@@ -1,0 +1,150 @@
+package com.aman.auramusic.ui.applemusic
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Lyrics
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.aman.auramusic.online.lyrics.model.SongLyrics
+import com.aman.auramusic.ui.theme.engine.ThemeProvider
+
+/**
+ * Compact live lyric pill rendered directly above the mini-player.
+ * Controlled by PlayerStudio keys:
+ * - `lyricStrip.enabled` (default true)
+ * - `lyricStrip.hideWhenEmpty` (default true)
+ * - `lyricStrip.showNextLine` (default false)
+ * - `lyricStrip.glass` (default true)
+ */
+@Composable
+internal fun LiveLyricStrip(
+    lyrics: SongLyrics?,
+    positionMs: Long,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val studio = LocalPlayerStudio.current
+    if (!studio.flag("lyricStrip.enabled", true)) return
+    val hideWhenEmpty = studio.flag("lyricStrip.hideWhenEmpty", true)
+    val showNextLine = studio.flag("lyricStrip.showNextLine", false)
+    val useGlass = studio.flag("lyricStrip.glass", true)
+
+    val syncedLines = remember(lyrics) {
+        lyrics?.lines.orEmpty().filter { it.lineText.isNotBlank() && it.startMs >= 0L }
+    }
+    if (syncedLines.isEmpty()) {
+        if (hideWhenEmpty) return
+    }
+
+    val activeIndex = remember(syncedLines, positionMs) {
+        if (syncedLines.isEmpty()) -1
+        else {
+            var idx = -1
+            for (i in syncedLines.indices) {
+                if (syncedLines[i].startMs <= positionMs + 120L) idx = i else break
+            }
+            if (idx < 0) 0 else idx
+        }
+    }
+
+    val currentText = if (activeIndex in syncedLines.indices) syncedLines[activeIndex].lineText else "No synced lyrics"
+    val nextText = if (showNextLine && activeIndex >= 0 && activeIndex + 1 < syncedLines.size) {
+        syncedLines[activeIndex + 1].lineText
+    } else null
+
+    val tokens = ThemeProvider.tokens
+    val isDark = tokens.background.luminance() < 0.5f
+    val shape = RoundedCornerShape(18.dp)
+    val baseFill = if (isDark) Color(0xCC1C1C22) else Color(0xCCF4F4F7)
+    val borderBrush = Brush.linearGradient(
+        if (isDark) listOf(Color.White.copy(alpha = 0.24f), Color.White.copy(alpha = 0.06f))
+        else listOf(Color.White.copy(alpha = 0.85f), Color.Black.copy(alpha = 0.08f))
+    )
+    val primaryColor = if (isDark) Color.White else Color(0xFF111114)
+    val secondaryColor = if (isDark) Color.White.copy(alpha = 0.58f) else Color(0xFF55555E)
+
+    val containerModifier = modifier
+        .padding(horizontal = 16.dp, vertical = 4.dp)
+        .fillMaxWidth()
+        .clip(shape)
+        .then(
+            if (useGlass) {
+                Modifier
+                    .background(baseFill)
+                    .border(0.8.dp, borderBrush, shape)
+            } else {
+                Modifier.background(Color.Transparent)
+            }
+        )
+        .clickable(onClick = onClick)
+        .padding(horizontal = 14.dp, vertical = if (nextText != null) 8.dp else 9.dp)
+
+    Row(
+        modifier = containerModifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Lyrics,
+            contentDescription = "Open lyrics",
+            tint = tokens.accent,
+            modifier = Modifier.size(16.dp)
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            AnimatedContent(
+                targetState = currentText,
+                transitionSpec = {
+                    (slideInVertically(tween(220)) { it / 2 } + fadeIn(tween(200))) togetherWith
+                        (slideOutVertically(tween(180)) { -it / 2 } + fadeOut(tween(160)))
+                },
+                label = "live-lyric-line"
+            ) { line ->
+                Text(
+                    text = line,
+                    color = primaryColor,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (!nextText.isNullOrBlank()) {
+                Text(
+                    text = nextText,
+                    color = secondaryColor,
+                    fontSize = 11.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}

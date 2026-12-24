@@ -24,7 +24,9 @@ import kotlinx.coroutines.*
 internal fun SpotifyPlaylistImport(input: String, customTitle: String, close: () -> Unit,
     search: suspend (String) -> List<OnlineSong>, fallback: suspend (String) -> List<OnlineSong>, playlists: List<Pair<String, String>>,
     save: (String, List<OnlineSong>, Boolean) -> Unit,
+    apple: com.aman.auramusic.online.network.apple.AppleChartsRepository? = null,
     preloaded: ImportList? = null) {
+    val provider = if (apple != null) "Apple Music" else "Spotify"
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var link by remember { mutableStateOf(input) }
@@ -47,7 +49,7 @@ internal fun SpotifyPlaylistImport(input: String, customTitle: String, close: ()
         excluded.clear()
         done = false
     }
-    fun load(block: () -> List<ImportList>) {
+    fun load(block: suspend () -> List<ImportList>) {
         loading = true
         error = ""
         scope.launch {
@@ -56,18 +58,29 @@ internal fun SpotifyPlaylistImport(input: String, customTitle: String, close: ()
                 choices.singleOrNull()?.let { choose(it) }
             } catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) {
-                error = "No readable playlist. Try a public Spotify playlist URL or choose Playlist1.json or YourLibrary.json from your Spotify data export."
+                error = if (apple != null) "No tracks found. Check that the playlist is public or choose an Apple Music XML playlist export (up to 8 MB)." else "No readable playlist. Try a public Spotify playlist URL or choose Playlist1.json or YourLibrary.json from your Spotify data export."
             } finally { loading = false }
         }
     }
     fun preview() {
         val url = link.trim()
-        if (SpotifyPlaylistSource.id(url) == null) {
+        if (apple != null) {
+            val parsed = applePlaylistLink(url)
+            if (parsed == null) error = "Use a music.apple.com playlist link."
+            else load {
+                val page = requireNotNull(apple.fetchChartPlaylist(parsed.first,parsed.second))
+                require(page.tracks.isNotEmpty())
+                listOf(ImportList(page.title.ifBlank { "Apple Music playlist" }, page.tracks.map {
+                    ImportTrack(it.title,it.artist,it.durationSeconds)
+                },0,true,page.artworkUrl))
+            }
+        } else if (SpotifyPlaylistSource.id(url) == null) {
             error = "Use an open.spotify.com/playlist link or Spotify playlist URI."
         } else load { listOf(SpotifyPlaylistSource.preview(url)) }
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) load {
+            if (apple != null) return@load listOf(checkNotNull(context.contentResolver.openInputStream(uri)).use { readAppleExport(it) })
             val json = checkNotNull(context.contentResolver.openInputStream(uri)).bufferedReader().use {
                 val out = StringBuilder()
                 val buffer = CharArray(8192)
@@ -90,7 +103,7 @@ internal fun SpotifyPlaylistImport(input: String, customTitle: String, close: ()
         }
     }
     var confirmUpdate by remember { mutableStateOf(false) }
-    val previous = SpotifyPlaylistSource.previousImport(title, playlists)
+    val previous = if (apple != null) null else SpotifyPlaylistSource.previousImport(title, playlists)
     if (confirmUpdate && previous != null) {
         AlertDialog(
             onDismissRequest = { confirmUpdate = false },
@@ -114,22 +127,22 @@ internal fun SpotifyPlaylistImport(input: String, customTitle: String, close: ()
             containerColor = Color(0xff191919), contentColor = Color.White) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Text("Import from Spotify", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                Text("Copy a playlist into Aura without signing in. Changes on Spotify won’t sync automatically.")
+                Text("Import from $provider", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text("Copy a playlist into Aura without signing in. Changes on $provider won’t sync automatically.")
                 OutlinedTextField(link, { link = it; error = "" }, modifier = Modifier.fillMaxWidth(),
                     label = { Text("Public playlist link") }, singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White,
-                        focusedLabelColor = Color.White, unfocusedLabelColor = Color.LightGray, focusedBorderColor = Color(0xff1ed760)),
+                        focusedLabelColor = Color.White, unfocusedLabelColor = Color.LightGray, focusedBorderColor = if (apple != null) Color(0xffff6175) else Color(0xff1ed760)),
                     enabled = !loading)
                 if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (error.isNotBlank()) Text(error, color = Color(0xffffb4ab))
                 Button({ preview() }, enabled = !loading && link.isNotBlank(), modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xff1ed760), contentColor = Color.Black,
+                    colors = ButtonDefaults.buttonColors(containerColor = if (apple != null) Color(0xffff6175) else Color(0xff1ed760), contentColor = Color.Black,
                         disabledContainerColor = Color.DarkGray, disabledContentColor = Color.LightGray)) { Text("Preview playlist") }
                 HorizontalDivider(color = Color.DarkGray)
-                Text("From your Spotify export, choose Playlist1.json for playlists or YourLibrary.json for Liked Songs.", style = MaterialTheme.typography.bodyMedium)
+                Text(if (apple != null) "Choose a playlist exported as XML from Music on Mac or iTunes." else "From your Spotify export, choose Playlist1.json for playlists or YourLibrary.json for Liked Songs.", style = MaterialTheme.typography.bodyMedium)
                 OutlinedButton({ picker.launch(arrayOf("*/*")) }, enabled = !loading, modifier = Modifier.fillMaxWidth()) {
-                    Text("Choose Spotify file", color = Color.White)
+                    Text("Choose $provider file", color = Color.White)
                 }
                 TextButton(close, Modifier.fillMaxWidth()) { Text("Cancel", color = Color.LightGray) }
             }
@@ -137,7 +150,7 @@ internal fun SpotifyPlaylistImport(input: String, customTitle: String, close: ()
         return
     }
     AlertDialog(onDismissRequest = close,
-        title = { Text("Import from Spotify", fontWeight = FontWeight.Bold) },
+        title = { Text("Import from $provider", fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 when {

@@ -419,13 +419,14 @@ internal fun ExhaleSelectionLensPill(
     val presence = motion.glassPresence.coerceIn(0f, 1f)
     val rimFade = ((presence - 0.45f) / 0.55f).coerceIn(0f, 1f)
     val rimStrength = (mat * rimFade * (rimOpacity / 0.55f).coerceIn(0f, 2f) * 0.85f).coerceIn(0f, 1f)
-    val restingAlpha = fillColor.alpha * (1f - mat * 0.72f).coerceIn(0.18f, 1f)
+    val restingAlpha = (fillColor.alpha * (1f - mat * 0.72f).coerceIn(0.18f, 1f))
+        .coerceAtMost(if (isLightBar) 0.58f else 0.32f)
     val sheen = remember(isLightBar, mat) {
         Brush.verticalGradient(
             listOf(
-                Color.White.copy(alpha = (if (isLightBar) 0.52f else 0.24f) * (0.35f + 0.65f * mat)),
-                Color.White.copy(alpha = 0.04f * mat),
-                Color.Black.copy(alpha = (if (isLightBar) 0.06f else 0.14f) * mat)
+                Color.White.copy(alpha = (if (isLightBar) 0.62f else 0.28f) * (0.45f + 0.55f * mat)),
+                Color.White.copy(alpha = (if (isLightBar) 0.16f else 0.06f) * (0.45f + 0.55f * mat)),
+                Color.White.copy(alpha = (if (isLightBar) 0.06f else 0.02f) * mat)
             )
         )
     }

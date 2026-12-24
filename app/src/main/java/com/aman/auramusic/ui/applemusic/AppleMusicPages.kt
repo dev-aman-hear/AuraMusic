@@ -625,13 +625,12 @@ fun PlaylistDetailPage(
         )
         return
     }
-    if (com.aman.auramusic.ui.theme.engine.ThemeProvider.tokens.preset == com.aman.auramusic.ui.theme.engine.ThemePreset.APPLE_MUSIC) {
-        com.aman.auramusic.ui.themes.applemusic.AppleCollection(
-            title, subtitle, heroArtwork, liveSongs, isLoading, contentPadding, onBack,
-            isSavedInLibrary, onToggleSaveInLibrary, onOnlineSongClick, onMoreClick, modifier
-        )
-        return
-    }
+    com.aman.auramusic.ui.themes.applemusic.AppleCollection(
+        title, subtitle, heroArtwork, liveSongs, isLoading, contentPadding, onBack,
+        isSavedInLibrary, onToggleSaveInLibrary, onOnlineSongClick, onMoreClick, modifier
+    )
+    return
+    @Suppress("UNREACHABLE_CODE")
     LazyColumn(
         modifier = modifier
             .fillMaxSize()

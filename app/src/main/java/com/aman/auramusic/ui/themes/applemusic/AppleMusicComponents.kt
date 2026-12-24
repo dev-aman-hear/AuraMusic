@@ -58,6 +58,9 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import coil.compose.AsyncImage
+import com.aman.auramusic.R
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -126,11 +129,12 @@ fun AppleMusicArtworkFrame(
             .border(0.5.dp, AppleMusicDesign.artworkStroke, shape),
         contentAlignment = Alignment.Center
     ) {
-        Icon(
-            imageVector = Icons.Rounded.MusicNote,
+        androidx.compose.foundation.Image(
+            painter = painterResource(R.drawable.aura_logo),
             contentDescription = null,
-            tint = AppleMusicDesign.tertiaryLabel,
-            modifier = Modifier.size(20.dp)
+            contentScale = ContentScale.Crop,
+            alpha = 0.86f,
+            modifier = Modifier.fillMaxSize(0.56f).clip(CircleShape)
         )
         if (!artworkUrl.isNullOrBlank()) {
             AsyncImage(
@@ -143,13 +147,51 @@ fun AppleMusicArtworkFrame(
     }
 }
 
+internal val LocalAuraProfilePhoto = androidx.compose.runtime.compositionLocalOf { "" }
+
+@Composable
+internal fun AuraProfileAvatarCircle(
+    photoUrl: String?,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+    size: Dp = 34.dp
+) {
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(AppleMusicDesign.raised)
+            .border(0.5.dp, AppleMusicDesign.chromeStroke, CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
+        if (!photoUrl.isNullOrBlank()) {
+            AsyncImage(
+                model = photoUrl,
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize().clip(CircleShape)
+            )
+        } else {
+            androidx.compose.foundation.Image(
+                painter = painterResource(R.drawable.aura_logo),
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize().clip(CircleShape)
+            )
+        }
+    }
+}
+
 @Composable
 fun AppleMusicLargeTitle(
     title: String,
     moreLabel: String,
     onMore: () -> Unit,
     modifier: Modifier = Modifier,
-    trailingAction: (@Composable () -> Unit)? = null
+    trailingAction: (@Composable () -> Unit)? = null,
+    leadingAction: (@Composable () -> Unit)? = null,
+    useProfileAvatar: Boolean = true,
+    profilePhotoUrl: String? = LocalAuraProfilePhoto.current
 ) {
     Column(
         modifier = modifier
@@ -162,6 +204,10 @@ fun AppleMusicLargeTitle(
                 .heightIn(min = 52.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            if (leadingAction != null) {
+                leadingAction()
+                Spacer(Modifier.width(6.dp))
+            }
             Text(
                 text = title,
                 color = AppleMusicDesign.label,
@@ -193,12 +239,30 @@ fun AppleMusicLargeTitle(
                         .border(0.5.dp, AppleMusicDesign.chromeStroke, CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.MoreVert,
-                        contentDescription = moreLabel,
-                        tint = AppleMusicDesign.label,
-                        modifier = Modifier.size(20.dp)
-                    )
+                    if (useProfileAvatar) {
+                        if (!profilePhotoUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = profilePhotoUrl,
+                                contentDescription = moreLabel,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize().clip(CircleShape)
+                            )
+                        } else {
+                            androidx.compose.foundation.Image(
+                                painter = painterResource(R.drawable.aura_logo),
+                                contentDescription = moreLabel,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize().clip(CircleShape)
+                            )
+                        }
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = moreLabel,
+                            tint = AppleMusicDesign.label,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
         }

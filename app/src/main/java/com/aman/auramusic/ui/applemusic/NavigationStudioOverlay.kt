@@ -638,12 +638,16 @@ private fun LazyListScope.navStudioOptionGroups(
                     tokens = tokens,
                     onCheckedChange = { commit(tuning.copy(separateSearchOrb = it)) }
                 )
+                val studio = LocalPlayerStudio.current
                 NavStudioToggleRow(
                     title = "Collapse on Scroll",
-                    subtitle = "Fold bar compactly beside the mini-player while scrolling",
-                    checked = tuning.scrollCollapse,
+                    subtitle = "Fold bar to Home · Player · Search while scrolling",
+                    checked = studio.flag("g.collapse", tuning.scrollCollapse),
                     tokens = tokens,
-                    onCheckedChange = { commit(tuning.copy(scrollCollapse = it)) }
+                    onCheckedChange = {
+                        studio.setFlag("g.collapse", it)
+                        commit(tuning.copy(scrollCollapse = it))
+                    }
                 )
             }
         }

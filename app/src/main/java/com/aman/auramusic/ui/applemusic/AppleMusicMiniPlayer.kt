@@ -186,14 +186,16 @@ private fun DockedSkinMiniPlayer(
                 .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            if (!LocalPlayerStudio.current.flag("hideThumb")) {
             EmptyArtworkPlaceholder(
                 modifier = Modifier.size(if (isApple) 36.dp else 40.dp),
                 artworkUrl = track.artworkUrl,
-                cornerRadius = artworkCorner,
+                cornerRadius = LocalPlayerStudio.current.get("thumbRadius", artworkCorner.value.toInt()).dp,
                 iconSize = 20.dp
             )
 
             Spacer(modifier = Modifier.width(10.dp))
+            }
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(

@@ -188,35 +188,6 @@ fun ThemeChangerDeck(
                 onSelectPreset(focusedPreset)
             }
         )
-
-        // Navigation Bar Style Switcher + Levyra Navigation Studio launcher
-        NavigationStyleSelectorCard(
-            selectedStyle = navBarStyle,
-            navStudioSettings = navStudioSettings,
-            activeTokens = activeTokens,
-            onSelectStyle = { style ->
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onNavBarStyleChange(style)
-            },
-            onSelectAuraStyle = { auraStyle ->
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onSelectAuraNavStyle(auraStyle)
-            },
-            onOpenStudio = {
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onOpenNavigationStudio()
-            }
-        )
-
-        // Liquid Glass Clarity & Refraction Controls
-        LiquidGlassTuningCard(
-            activeTokens = activeTokens,
-            navBarStyle = navBarStyle,
-            glassLookLevel = glassLookLevel,
-            onGlassLookLevelChange = onGlassLookLevelChange,
-            glassRefractionEnabled = glassRefractionEnabled,
-            onGlassRefractionChange = onGlassRefractionChange
-        )
     }
 }
 

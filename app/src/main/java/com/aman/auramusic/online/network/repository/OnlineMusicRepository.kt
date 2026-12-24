@@ -94,12 +94,15 @@ class OnlineMusicRepository(
                 val jioResults = jioDeferred.await()
                 val ytResults = ytDeferred.await()
 
+                val enrichedJio = enrichCrossProviderMetadata(jioResults, ytResults)
+                val enrichedYt = enrichCrossProviderMetadata(ytResults, jioResults)
+
                 // Interleave results so the user gets best of both catalogs
                 val combined = mutableListOf<OnlineSong>()
-                val maxLen = maxOf(jioResults.size, ytResults.size)
+                val maxLen = maxOf(enrichedJio.size, enrichedYt.size)
                 for (i in 0 until maxLen) {
-                    if (i < jioResults.size) combined.add(jioResults[i])
-                    if (i < ytResults.size) combined.add(ytResults[i])
+                    if (i < enrichedJio.size) combined.add(enrichedJio[i])
+                    if (i < enrichedYt.size) combined.add(enrichedYt[i])
                 }
                 combined
             }
@@ -397,6 +400,51 @@ class OnlineMusicRepository(
     fun invalidateStreamCache(songId: String) {
         listOf("${songId}_320", "${songId}_160", "${songId}_96", songId).forEach { key ->
             streamCache.remove(key)
+        }
+    }
+}
+
+private val metadataNoiseRegex = Regex("""(?i)\s*[\[(](?:official |full )?(?:music video|video|audio|lyric video|lyrics|visualizer|hd|4k)[\])]""")
+private val metadataPunctRegex = Regex("""[^\p{L}\p{N}]+""")
+
+private fun metadataKey(title: String, artist: String): String {
+    val cleanTitle = title.replace(metadataNoiseRegex, "").lowercase().replace(metadataPunctRegex, "")
+    val primaryArtist = artist.substringBefore(",").substringBefore("feat.").substringBefore("ft.").lowercase().replace(metadataPunctRegex, "")
+    return "$cleanTitle|$primaryArtist"
+}
+
+private fun String.isWeakArtwork(): Boolean =
+    isBlank() || contains("hqdefault.jpg") || contains("mqdefault.jpg") || contains("default.jpg")
+
+internal fun enrichCrossProviderMetadata(
+    primary: List<OnlineSong>,
+    fallback: List<OnlineSong>
+): List<OnlineSong> {
+    if (primary.isEmpty() || fallback.isEmpty()) return primary
+    val index = HashMap<String, OnlineSong>(fallback.size)
+    for (candidate in fallback) {
+        val key = metadataKey(candidate.title, candidate.artist)
+        if (key != "|") index.putIfAbsent(key, candidate)
+    }
+    return primary.map { song ->
+        val match = index[metadataKey(song.title, song.artist)] ?: return@map song
+        val betterArtwork = if (song.artworkUrl.isWeakArtwork() && !match.artworkUrl.isWeakArtwork()) {
+            match.artworkUrl
+        } else {
+            song.artworkUrl
+        }
+        val betterAlbum = if (song.album.isBlank() && match.album.isNotBlank()) match.album else song.album
+        val betterYear = if (song.year.isBlank() && match.year.isNotBlank()) match.year else song.year
+        val betterDuration = if (song.durationSeconds <= 0L && match.durationSeconds > 0L) match.durationSeconds else song.durationSeconds
+        if (betterArtwork == song.artworkUrl && betterAlbum == song.album && betterYear == song.year && betterDuration == song.durationSeconds) {
+            song
+        } else {
+            song.copy(
+                artworkUrl = betterArtwork,
+                album = betterAlbum,
+                year = betterYear,
+                durationSeconds = betterDuration
+            )
         }
     }
 }

@@ -26,7 +26,8 @@ sealed interface DownloadSourceResult {
  * track metadata to an authorized JioSaavn 320k stream when available).
  */
 class DownloadSourceResolver(
-    private val repository: OnlineMusicRepository = OnlineMusicRepository()
+    private val repository: OnlineMusicRepository = OnlineMusicRepository(),
+    private val bitrate: () -> String = { "320" }
 ) {
     suspend fun resolveForDownload(song: OnlineSong): DownloadSourceResult = withContext(Dispatchers.IO) {
         when (song.source) {
@@ -75,7 +76,7 @@ class DownloadSourceResolver(
 
     private suspend fun resolveJioSaavnDirect(song: OnlineSong): DownloadSourceResult {
         val resolved = try {
-            repository.resolveStream(song, "320")
+            repository.resolveStream(song, bitrate())
         } catch (ce: CancellationException) {
             throw ce
         } catch (_: Throwable) {

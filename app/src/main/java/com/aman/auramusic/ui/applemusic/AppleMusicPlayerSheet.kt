@@ -331,10 +331,11 @@ fun AppleMusicPlayerSheet(
     val activePreset = activeTokens.preset
     val isAppleSkin = activePreset == com.aman.auramusic.ui.theme.engine.ThemePreset.APPLE_MUSIC
     val isAtelierSkin = activePreset == com.aman.auramusic.ui.theme.engine.ThemePreset.AURA_DEFAULT
+    val studio = LocalPlayerStudio.current
     val isDarkTheme = activeTokens.isDark
     val palette = rememberArtworkPalette(
         track.artworkUrl,
-        dynamicColorsEnabled && auraTokens.usesDynamicArtworkGlow,
+        (dynamicColorsEnabled && auraTokens.usesDynamicArtworkGlow) || (isAppleSkin && studio.get("background") != 0),
         isDarkTheme
     )
     val haptics = LocalHapticFeedback.current
@@ -365,15 +366,17 @@ fun AppleMusicPlayerSheet(
             )
     ) {
         if (isAppleSkin) {
-            if (dynamicColorsEnabled) AppleLyricsBackdrop(track.artworkUrl, track.isPlaying && animatedArt)
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = if (dynamicColorsEnabled || isDarkTheme) 0.32f else 0.72f)))
+            if (studio.get("background") != 0) StudioBackdrop(track.artworkUrl.orEmpty(),palette,track.isPlaying)
+            else if (dynamicColorsEnabled) AppleLyricsBackdrop(track.artworkUrl, track.isPlaying && animatedArt)
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = studio.get("dim", if (dynamicColorsEnabled || isDarkTheme || studio.get("background") != 0) 32 else 72) / 100f)))
             AppleMusicDeck(
                 track, positionMs, durationMs, mode, onModeChange, onDismiss, onTogglePlayPause, onPrevious, onNext, onSeek,
                 hasLyrics = lyrics?.isEmpty == false, playhead = applePlayhead, animatedArt = animatedArt, popupOpen = showQualitySheet || showOutputSheet,
                 square = squareArtwork, accent = if (dynamicColorsEnabled) palette.accent else Color.White,
                 quality = { showQualitySheet = true }, output = { showOutputSheet = true },
                 drag = dragModifier, favorite = isFavorite, toggleFavorite = onToggleFavorite,
-                artist = onArtistClick, more = onMoreClick
+                artist = onArtistClick, more = onMoreClick, nextTitle = queueSongs.getOrNull(currentQueueIndex + 1)?.title,
+                lyrics = lyrics
             ) { page, reading ->
                 if (page == PlayerSheetMode.LYRICS) {
                     ExhaleLyrics(lyrics, durationMs, applePlayhead?.value ?: positionMs, track.isPlaying && !track.isBuffering, lyricSize, lyricBlurEnabled, isLoadingLyrics,

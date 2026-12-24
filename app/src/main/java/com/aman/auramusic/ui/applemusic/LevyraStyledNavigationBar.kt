@@ -90,6 +90,8 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
+import com.aman.auramusic.R
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -223,7 +225,8 @@ fun LiquidCapsuleDockMorphContainer(
     }
     if (allEntries.isEmpty()) return
 
-    val separateSearch = style.floating && tuning.separateSearchOrb
+    val morph = compactionFraction.coerceIn(0f, 1f)
+    val separateSearch = style.floating && (tuning.separateSearchOrb || morph > 0.01f)
     val searchEntry = if (separateSearch) {
         allEntries.firstOrNull { it.destination == AuraNavDestination.SEARCH }
             ?: tabEntryFor(AuraNavDestination.SEARCH, tokens.preset)
@@ -233,7 +236,6 @@ fun LiquidCapsuleDockMorphContainer(
     val mainEntries = remember(allEntries, searchEntry) {
         if (searchEntry == null) allEntries else allEntries.filterNot { it.destination == AuraNavDestination.SEARCH }
     }
-    val morph = compactionFraction.coerceIn(0f, 1f)
     val expandedHeight = tuning.heightDp.dp
     val compactHeight = DockCompactRowSize
     val barHeight = lerpDp(expandedHeight, compactHeight, morph)
@@ -243,7 +245,7 @@ fun LiquidCapsuleDockMorphContainer(
     val insetModifier = if (applySystemInset) Modifier.navigationBarsPadding() else Modifier
 
     val activeMainEntry = mainEntries.firstOrNull { it.tab == selectedTab }
-        ?: allEntries.firstOrNull { it.tab == selectedTab }
+        ?: mainEntries.firstOrNull { it.tab == AppleMusicTab.HOME }
         ?: mainEntries.firstOrNull()
         ?: allEntries.first()
 
@@ -320,10 +322,10 @@ fun LiquidCapsuleDockMorphContainer(
                         ),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = activeMainEntry.selectedIcon,
-                        contentDescription = "Expand navigation",
-                        tint = if (style == AuraNavStyle.LiquidCapsule || style == AuraNavStyle.ExhaleGlass) colors.mark else colors.onIndicator,
+                    StyledTabGlyph(
+                        entry = activeMainEntry,
+                        selected = !searchSelected,
+                        tint = if (searchSelected) colors.inactive else colors.mark,
                         modifier = Modifier
                             .size(tuning.iconDp.dp)
                             .graphicsLayer {
@@ -350,6 +352,7 @@ fun LiquidCapsuleDockMorphContainer(
                 style = style,
                 shape = orbShape,
                 depth = depth,
+                showSelectionCircle = morph < 0.5f,
                 onClick = {
                     if (morph > 0.4f) onExpandDock()
                     onSelectTab(searchEntry.tab)
@@ -447,8 +450,33 @@ private data class StyledTabEntry(
     val tab: AppleMusicTab,
     val label: String,
     val selectedIcon: ImageVector,
-    val unselectedIcon: ImageVector
+    val unselectedIcon: ImageVector,
+    val drawableRes: Int? = null
 )
+
+@Composable
+private fun StyledTabGlyph(
+    entry: StyledTabEntry,
+    selected: Boolean,
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    if (entry.drawableRes != null) {
+        Icon(
+            painter = painterResource(entry.drawableRes),
+            contentDescription = null,
+            tint = tint,
+            modifier = modifier
+        )
+    } else {
+        Icon(
+            imageVector = if (selected) entry.selectedIcon else entry.unselectedIcon,
+            contentDescription = null,
+            tint = tint,
+            modifier = modifier
+        )
+    }
+}
 
 @Immutable
 private data class StyledNavColors(
@@ -504,7 +532,8 @@ private fun tabEntryFor(destination: AuraNavDestination, preset: ThemePreset): S
         tab = AppleMusicTab.HOME,
         label = "Home",
         selectedIcon = Icons.Rounded.Home,
-        unselectedIcon = Icons.Outlined.Home
+        unselectedIcon = Icons.Outlined.Home,
+        drawableRes = if (preset == ThemePreset.APPLE_MUSIC) R.drawable.exhale_tab_home else null
     )
     AuraNavDestination.NEW -> StyledTabEntry(
         destination = destination,
@@ -522,21 +551,24 @@ private fun tabEntryFor(destination: AuraNavDestination, preset: ThemePreset): S
         unselectedIcon = when (preset) {
             ThemePreset.APPLE_MUSIC, ThemePreset.SPOTIFY -> Icons.Outlined.GridView
             ThemePreset.YOUTUBE_MUSIC, ThemePreset.AURA_DEFAULT -> Icons.Outlined.Explore
-        }
+        },
+        drawableRes = if (preset == ThemePreset.APPLE_MUSIC) R.drawable.exhale_tab_explore else null
     )
     AuraNavDestination.LIBRARY -> StyledTabEntry(
         destination = destination,
         tab = AppleMusicTab.LIBRARY,
         label = "Library",
         selectedIcon = Icons.Rounded.LibraryMusic,
-        unselectedIcon = Icons.Outlined.LibraryMusic
+        unselectedIcon = Icons.Outlined.LibraryMusic,
+        drawableRes = if (preset == ThemePreset.APPLE_MUSIC) R.drawable.exhale_tab_library else null
     )
     AuraNavDestination.SEARCH -> StyledTabEntry(
         destination = destination,
         tab = AppleMusicTab.SEARCH,
         label = "Search",
         selectedIcon = Icons.Rounded.Search,
-        unselectedIcon = Icons.Outlined.Search
+        unselectedIcon = Icons.Outlined.Search,
+        drawableRes = if (preset == ThemePreset.APPLE_MUSIC) R.drawable.exhale_tab_search else null
     )
 }
 
@@ -605,7 +637,7 @@ private fun rememberStyledNavColors(
         label = "nav_art_secondary"
     )
 
-    return remember(
+    val base = remember(
         style,
         tuning.colorSource,
         tuning.accent,
@@ -694,6 +726,32 @@ private fun rememberStyledNavColors(
             isLight = isLight
         )
     }
+    if (!style.floating) return base
+    val studio = LocalPlayerStudio.current
+    val rawPuck = studio.color("g.puck", base.indicator)
+    val rawPuckAlpha = studio.get("g.puckOpacity", (base.indicator.alpha * 100).toInt()) / 100f
+    val softPuckColor = if (base.isLight && rawPuck.luminance() < 0.35f) {
+        lerpColor(Color.White, rawPuck, 0.28f)
+    } else {
+        rawPuck
+    }
+    val finalIndicator = softPuckColor.copy(
+        alpha = if (base.isLight && rawPuck.luminance() < 0.35f) {
+            rawPuckAlpha.coerceAtMost(0.24f)
+        } else {
+            rawPuckAlpha.coerceAtMost(if (base.isLight) 0.56f else 0.30f)
+        }
+    )
+    val adaptive = studio.flag("g.contrast", true)
+    val customInk = if (adaptive) null else studio.color("g.text", if (base.isLight) Color.Black else Color.White)
+    return base.copy(
+        indicator = finalIndicator,
+        onIndicator = customInk ?: base.onIndicator,
+        mark = customInk ?: base.mark,
+        markText = customInk ?: base.markText,
+        inactive = customInk?.copy(alpha = 0.74f) ?: base.inactive,
+        inactiveText = customInk?.copy(alpha = 0.74f) ?: base.inactiveText
+    )
 }
 
 private fun navMotionSpecFor(motion: NavMotion, intensity: Int): NavMotionSpec {
@@ -739,6 +797,7 @@ private fun navMotionSpecFor(motion: NavMotion, intensity: Int): NavMotionSpec {
     }
 }
 
+@Composable
 private fun Modifier.navSurfaceMaterial(
     style: AuraNavStyle,
     tuning: NavTuning,
@@ -748,81 +807,47 @@ private fun Modifier.navSurfaceMaterial(
     depth: Float
 ): Modifier {
     val liquid = style.floating
+    if (liquid) {
+        val capsuleColors = rememberLiquidCapsuleColors(ThemeProvider.tokens)
+        return this.liquidCapsuleGlass(
+            colors = capsuleColors,
+            glass = glass,
+            shape = shape,
+            elevation = (14f + 10f * depth).dp,
+            mini = false
+        )
+    }
     val opacity = tuning.opacity.coerceIn(50, 100) / 100f
-    val elevation = if (style.floating) (14f + 10f * depth).dp else 0.dp
+    val elevation = 0.dp
     val rimStrength = (tuning.rimOpacity.coerceIn(0, 100) / 100f) * (if (colors.isLight) 0.85f else 1.12f)
 
-    val shadowMod = if (style.floating) {
-        Modifier.shadow(
-            elevation = elevation,
-            shape = shape,
-            ambientColor = Color.Black.copy(alpha = if (colors.isLight) 0.12f else 0.28f),
-            spotColor = Color.Black.copy(alpha = if (colors.isLight) 0.18f else 0.36f)
-        )
-    } else {
-        Modifier
-    }
+    val shadowMod = Modifier
 
-    val fillMod = if (liquid) {
-        // Exhale DockGlassSpec: clear lens glass with smoky film scaled smoothly by Navigation Studio's Opacity slider.
-        val opacityT = ((opacity - 0.50f) / 0.50f).coerceIn(0f, 1f)
-        val filmColor = if (colors.isLight) Color(0xFFFAFAFA) else Color(0xFF1C1C20)
-        val frostedAlpha = if (colors.isLight) 0.32f + 0.44f * opacityT else 0.18f + 0.50f * opacityT
-        val frosted = filmColor.copy(alpha = frostedAlpha)
-        val fallback = colors.surface.copy(alpha = maxOf(opacity, 0.86f))
-        val sheen = Brush.verticalGradient(
-            0f to Color.White.copy(alpha = if (colors.isLight) 0.46f else 0.18f),
-            0.38f to Color.White.copy(alpha = if (colors.isLight) 0.10f else 0.03f),
-            1f to Color.Black.copy(alpha = if (colors.isLight) 0.03f else 0.08f)
+    val fillMod = when (tuning.background) {
+        NavBackground.Solid -> Modifier.background(colors.surface)
+        NavBackground.Gradient -> Modifier.background(
+            Brush.verticalGradient(listOf(colors.raised, colors.surface))
         )
-        if (glass != null) {
-            Modifier.glassFrost(
-                state = glass,
-                blurRadius = tuning.blurDp.dp,
-                refractionShape = shape,
-                followsLook = true,
-                allowOutsideThemePreset = true,
-                onDrawFrosted = {
-                    drawRect(frosted)
-                    drawRect(sheen)
-                },
-                onDrawFallback = {
-                    drawRect(fallback)
-                    drawRect(sheen)
-                }
-            )
-        } else {
-            Modifier.background(fallback).drawBehind { drawRect(sheen) }
-        }
-    } else {
-        when (tuning.background) {
-            NavBackground.Solid -> Modifier.background(colors.surface)
-            NavBackground.Gradient -> Modifier.background(
-                Brush.verticalGradient(listOf(colors.raised, colors.surface))
-            )
-            NavBackground.Translucent -> {
-                val frosted = colors.surface.copy(alpha = opacity * 0.82f)
-                val fallback = colors.surface.copy(alpha = maxOf(opacity, 0.90f))
-                if (glass != null) {
-                    Modifier.glassFrost(
-                        state = glass,
-                        blurRadius = 24.dp + 28.dp * (1f - opacity).coerceIn(0f, 1f),
-                        refractionShape = if (style.floating) shape else null,
-                        followsLook = false,
-                        onDrawFrosted = { drawRect(frosted) },
-                        onDrawFallback = { drawRect(fallback) }
-                    )
-                } else {
-                    Modifier.background(fallback)
-                }
+        NavBackground.Translucent -> {
+            val frosted = colors.surface.copy(alpha = opacity * 0.82f)
+            val fallback = colors.surface.copy(alpha = maxOf(opacity, 0.90f))
+            if (glass != null) {
+                Modifier.glassFrost(
+                    state = glass,
+                    blurRadius = 24.dp + 28.dp * (1f - opacity).coerceIn(0f, 1f),
+                    refractionShape = null,
+                    followsLook = false,
+                    onDrawFrosted = { drawRect(frosted) },
+                    onDrawFallback = { drawRect(fallback) }
+                )
+            } else {
+                Modifier.background(fallback)
             }
         }
     }
 
     val borderMod = when {
-        liquid -> Modifier.exhaleSpecularRim(shape, strength = rimStrength.coerceIn(0f, 1f), width = 0.85.dp)
         style == AuraNavStyle.YtMusic -> Modifier
-        style.floating -> Modifier.border(0.75.dp, colors.rim, shape)
         else -> Modifier.drawBehind {
             drawLine(
                 color = colors.rim,
@@ -960,6 +985,7 @@ fun LevyraStyledNavigationBar(
                 style = style,
                 shape = orbShape,
                 depth = depth,
+                showSelectionCircle = compaction < 0.5f,
                 onClick = {
                     if (isMinimized) onExpandFromMinimized()
                     onSelectTab(searchEntry.tab)
@@ -1419,9 +1445,9 @@ private fun RowScope.StyledTabButton(
                 scaleY = scale
             }
         ) {
-            Icon(
-                imageVector = if (isSelected) entry.selectedIcon else entry.unselectedIcon,
-                contentDescription = null,
+            StyledTabGlyph(
+                entry = entry,
+                selected = isSelected,
                 tint = iconTint,
                 modifier = Modifier.size(tuning.iconDp.dp)
             )
@@ -1577,9 +1603,9 @@ private fun StyledExpandingTabRow(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.padding(horizontal = expansion.inset + 4.dp)
                         ) {
-                            Icon(
-                                imageVector = if (isSelected) entry.selectedIcon else entry.unselectedIcon,
-                                contentDescription = null,
+                            StyledTabGlyph(
+                                entry = entry,
+                                selected = isSelected,
                                 tint = tint,
                                 modifier = Modifier.size(tuning.iconDp.dp)
                             )
@@ -1647,6 +1673,7 @@ private fun StyledSearchOrb(
     style: AuraNavStyle,
     shape: Shape,
     depth: Float,
+    showSelectionCircle: Boolean = true,
     onClick: () -> Unit
 ) {
     val haptics = LocalHapticFeedback.current
@@ -1655,6 +1682,7 @@ private fun StyledSearchOrb(
     val tint by animateColorAsState(
         targetValue = when {
             !isSelected -> colors.inactive
+            !showSelectionCircle -> colors.mark
             tuning.indicator.filled -> colors.onIndicator
             else -> colors.mark
         },
@@ -1676,7 +1704,7 @@ private fun StyledSearchOrb(
         label = "orb_tilt"
     )
     val bloom by animateFloatAsState(
-        targetValue = if (isSelected) 1f else 0f,
+        targetValue = if (isSelected && showSelectionCircle) 1f else 0f,
         animationSpec = motion.scale,
         label = "orb_bloom"
     )
@@ -1729,9 +1757,9 @@ private fun StyledSearchOrb(
             ),
         contentAlignment = Alignment.Center
     ) {
-        Icon(
-            imageVector = if (isSelected) entry.selectedIcon else entry.unselectedIcon,
-            contentDescription = null,
+        StyledTabGlyph(
+            entry = entry,
+            selected = isSelected,
             tint = tint,
             modifier = Modifier
                 .size(tuning.iconDp.dp)

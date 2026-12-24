@@ -729,6 +729,7 @@ class PlaybackService : Service() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
+        if (!getSharedPreferences("aura_playback_options", MODE_PRIVATE).getBoolean("stop", true) && (isOnlinePlaying || playerManager.isPlaying())) return
         isTaskRemoved = true
 
         // Explicitly stop playback when the user dismisses AuraMusic from Recents.

@@ -422,11 +422,14 @@ fun EmptyArtworkPlaceholder(
             ),
         contentAlignment = Alignment.Center
     ) {
-        Icon(
-            imageVector = Icons.Rounded.MusicNote,
+        androidx.compose.foundation.Image(
+            painter = androidx.compose.ui.res.painterResource(com.aman.auramusic.R.drawable.aura_logo),
             contentDescription = null,
-            tint = AppleMusicTokens.TextTertiary,
-            modifier = Modifier.size(iconSize)
+            contentScale = ContentScale.Crop,
+            alpha = 0.88f,
+            modifier = Modifier
+                .size(iconSize.coerceAtLeast(36.dp))
+                .clip(CircleShape)
         )
         if (!artworkUrl.isNullOrBlank()) {
             val context = LocalContext.current

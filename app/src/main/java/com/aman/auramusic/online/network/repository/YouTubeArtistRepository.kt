@@ -315,8 +315,9 @@ class YouTubeArtistRepositoryImpl @Inject constructor(
             catalogue = catalogue.copy(bio = bio)
         }
         if (catalogue.similarArtists.isEmpty()) {
-            val fallbackSimilar = getTrendingArtists().filter { !it.name.equals(artistName, ignoreCase = true) }.take(8)
-            catalogue = catalogue.copy(similarArtists = fallbackSimilar)
+            val pool = getTrendingArtists().filter { !it.name.equals(artistName, ignoreCase = true) }
+            val seeded = pool.shuffled(kotlin.random.Random(artistName.lowercase().hashCode())).take(8)
+            catalogue = catalogue.copy(similarArtists = seeded)
         }
 
         if (catalogue.songs.isNotEmpty() || catalogue.albums.isNotEmpty()) {
@@ -855,9 +856,11 @@ class YouTubeArtistRepositoryImpl @Inject constructor(
                     val shelf = obj.getAsJsonObject("musicCarouselShelfRenderer")
                     if (shelf != null) {
                         val header = shelf.getAsJsonObject("header")
-                        val headerText = textOf(header)
+                        val headerTitle = header?.getAsJsonObject("musicCarouselShelfBasicHeaderRenderer")?.getAsJsonObject("title")
+                        val headerText = textOf(headerTitle).ifBlank { textOf(header) }
                         if (headerText.contains("Fans might also like", ignoreCase = true) ||
-                            headerText.contains("Similar", ignoreCase = true)
+                            headerText.contains("Similar", ignoreCase = true) ||
+                            headerText.contains("Related", ignoreCase = true)
                         ) {
                             val contents = shelf.getAsJsonArray("contents") ?: return
                             for (c in contents) {

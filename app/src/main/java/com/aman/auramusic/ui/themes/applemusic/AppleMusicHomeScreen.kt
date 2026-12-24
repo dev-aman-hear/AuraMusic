@@ -6,6 +6,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -41,6 +45,11 @@ fun AppleMusicHomeScreen(
     currentTrackId: String? = null,
     nowPlayingArtworkUrl: String? = null,
     moodCategories: List<MoodGenreCategory> = emptyList(),
+    moodArtwork: Map<String, String> = emptyMap(),
+    onLoadMoodArtwork: (MoodGenreCategory) -> Unit = {},
+    onMoodCategoryClick: ((MoodGenreCategory) -> Unit)? = null,
+    profilePhotoUrl: String = "",
+    homeResetTrigger: Int = 0,
     onLoadMoodSongs: suspend (String) -> List<OnlineSong> = { emptyList() },
     onLoadMoodCategoryPage: suspend (String, String?) -> CategoryBrowsePage = { _, _ -> CategoryBrowsePage("", emptyList()) },
     onOnlineSongClick: (OnlineSong, List<OnlineSong>) -> Unit = { _, _ -> },
@@ -73,8 +82,12 @@ fun AppleMusicHomeScreen(
     var selectedMood by remember { mutableStateOf<HomeMoodChip?>(null) }
     var moodShelves by remember { mutableStateOf<List<BrowseShelf>>(emptyList()) }
     var moodLoading by remember { mutableStateOf(false) }
+    var moodReload by remember { mutableIntStateOf(0) }
     BackHandler(enabled = selectedMood != null) { selectedMood = null }
-    LaunchedEffect(selectedMood?.id) {
+    LaunchedEffect(homeResetTrigger) {
+        if (homeResetTrigger > 0) selectedMood = null
+    }
+    LaunchedEffect(selectedMood?.id, moodReload) {
         val chip = selectedMood
         if (chip == null) {
             moodShelves = emptyList()
@@ -108,10 +121,8 @@ fun AppleMusicHomeScreen(
         }
     }
     val portraits = liveArtists.toList()
-    val artists = remember(portraits, history, live, feed) {
-        (portraits + (history + feed.picks + live).map {
-            it.artist.substringBefore(", ").substringBefore(" & ") to it.artworkUrl
-        }).filter { it.first.isNotBlank() }.distinctBy { it.first.trim().lowercase() }.take(16)
+    val artists = remember(portraits) {
+        AuraArtistSanitizer.filterAndDedupe(portraits, limit = 16)
     }
     val inset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val scrolledPx: () -> Float = remember(listState) {
@@ -135,13 +146,38 @@ fun AppleMusicHomeScreen(
         LazyColumn(Modifier.fillMaxSize(), state = listState,
             contentPadding = PaddingValues(top = inset + 8.dp, bottom = contentPadding.calculateBottomPadding() + 24.dp),
             verticalArrangement = Arrangement.spacedBy(22.dp)) {
-            item("title") { AppleMusicLargeTitle("Home", "Settings", onProfileClick) }
-            item("mood-filters") {
-                ExhaleHomeMoodFilterRow(
-                    chips = chips,
-                    selectedChip = selectedMood,
-                    onSelect = { selectedMood = it }
-                )
+            item("title") {
+                val active = selectedMood
+                if (active != null) {
+                    AppleMusicLargeTitle(
+                        title = active.label,
+                        moreLabel = "Settings",
+                        onMore = onProfileClick,
+                        useProfileAvatar = true,
+                        profilePhotoUrl = profilePhotoUrl,
+                        leadingAction = {
+                            IconButton(
+                                onClick = { selectedMood = null },
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = "Back to Home",
+                                    tint = AppleMusicDesign.label,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                    )
+                } else {
+                    AppleMusicLargeTitle(
+                        title = "Home",
+                        moreLabel = "Settings",
+                        onMore = onProfileClick,
+                        useProfileAvatar = true,
+                        profilePhotoUrl = profilePhotoUrl
+                    )
+                }
             }
             val activeMood = selectedMood
             if (activeMood != null) {
@@ -217,11 +253,30 @@ fun AppleMusicHomeScreen(
                     }
                 }
             } else {
-                if (feed.picks.isNotEmpty()) item("picks") {
-                    HomeRail("Top Picks", gap = 10.dp) {
-                        items(feed.picks, key = { it.id.ifBlank { it.title + it.artist } }) { song ->
-                            TopPick(song, currentTrackId == song.id, { onOnlineSongClick(song, feed.picks) },
-                                { onMoreClick(song.title, song.artist) })
+                if (chips.isNotEmpty()) item("picks") {
+                    HomeRail("Moods & Mixes", gap = 10.dp) {
+                        itemsIndexed(chips, key = { _, chip -> "mood_pick_${chip.id}" }) { _, chip ->
+                            val matchedCat = moodCategories.firstOrNull {
+                                it.cacheKey == chip.id || it.title.equals(chip.label, ignoreCase = true)
+                            }
+                            if (matchedCat != null) {
+                                LaunchedEffect(matchedCat.cacheKey) { onLoadMoodArtwork(matchedCat) }
+                            }
+                            val catArt = matchedCat?.let { moodArtwork[it.cacheKey] }?.takeIf { it.isNotBlank() }
+                            val fallbackArt = catArt
+                                ?: nowPlayingArtworkUrl?.takeIf { it.isNotBlank() }
+                                ?: feed.picks.firstOrNull()?.artworkUrl.orEmpty()
+                            MoodTopPickCard(
+                                chip = chip,
+                                artworkUrl = fallbackArt,
+                                onClick = {
+                                    if (matchedCat != null && onMoodCategoryClick != null) {
+                                        onMoodCategoryClick(matchedCat)
+                                    } else {
+                                        selectedMood = chip
+                                    }
+                                }
+                            )
                         }
                     }
                 }
@@ -302,6 +357,114 @@ private fun HomeRail(title: String, more: (() -> Unit)? = null, gap: Dp = 14.dp,
         AppleMusicSectionHeader(title, more)
         LazyRow(contentPadding = PaddingValues(horizontal = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(gap), content = content)
+    }
+}
+
+@Composable
+private fun MoodTopPickCard(
+    chip: HomeMoodChip,
+    artworkUrl: String,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(20.dp)
+    val width = minOf(242.dp, appleMusicViewportWidth() - 56.dp).coerceAtLeast(160.dp)
+    Column(
+        Modifier
+            .width(width)
+            .shadow(10.dp, shape, spotColor = Color.Black.copy(alpha = .16f))
+            .clip(shape)
+            .background(chip.tint)
+            .clickable(onClick = onClick)
+    ) {
+        Box(Modifier.size(width)) {
+            if (artworkUrl.isNotBlank()) {
+                AppleMusicArtworkFrame(artworkUrl, chip.label, androidx.compose.ui.graphics.RectangleShape, Modifier.fillMaxSize())
+            }
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0f to chip.tint.copy(alpha = if (artworkUrl.isNotBlank()) 0.38f else 0.92f),
+                            0.65f to chip.tint.copy(alpha = if (artworkUrl.isNotBlank()) 0.56f else 1f),
+                            1f to chip.tint.copy(alpha = 0.88f)
+                        )
+                    )
+            )
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = "MOOD MIX",
+                    color = Color.White.copy(alpha = 0.82f),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.8.sp,
+                    maxLines = 1
+                )
+                Text(
+                    text = chip.label,
+                    color = Color.White,
+                    fontSize = 26.sp,
+                    lineHeight = 30.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        Box(Modifier.fillMaxWidth().height(81.dp).clipToBounds(), contentAlignment = Alignment.Center) {
+            if (artworkUrl.isNotBlank()) {
+                AppleMusicArtworkFrame(
+                    artworkUrl,
+                    null,
+                    androidx.compose.ui.graphics.RectangleShape,
+                    Modifier.matchParentSize().scale(1.25f, -1.25f).blur(20.dp)
+                )
+            }
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                chip.tint.copy(alpha = 0.62f),
+                                Color.Black.copy(alpha = 0.56f)
+                            )
+                        )
+                    )
+            )
+            Column(Modifier.padding(horizontal = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    chip.label,
+                    color = Color.White,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 15.sp,
+                    lineHeight = 20.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    "Curated mood feed",
+                    color = Color.White.copy(alpha = .86f),
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    "Tap to explore",
+                    fontSize = 12.5.sp,
+                    lineHeight = 17.sp,
+                    color = Color.White.copy(alpha = .72f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
     }
 }
 
