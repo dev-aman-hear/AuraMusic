@@ -141,7 +141,7 @@ fun ThemeChangerDeck(
 
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         AppearancePreview(themeMode, onThemeModeChange, activeTokens)
 

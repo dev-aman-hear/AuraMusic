@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import kotlin.math.roundToInt
 
 @Composable
@@ -38,6 +39,7 @@ internal fun AppleMusicDeck(
     favorite: Boolean, toggleFavorite: () -> Unit, artist: (String) -> Unit, more: () -> Unit,
     nextTitle: String?,
     lyrics: com.aman.auramusic.online.lyrics.model.SongLyrics? = null,
+    blurWhenPopup: Boolean = true,
     secondary: @Composable (PlayerSheetMode, (Boolean) -> Unit) -> Unit
 ) {
     val studio = LocalPlayerStudio.current
@@ -80,7 +82,7 @@ internal fun AppleMusicDeck(
     val progress by animateFloatAsState(if (panel) 1f else 0f, tween(420, easing = FastOutSlowInEasing), label = "cover-flight")
     val back by rememberUpdatedState(previous)
     val forward by rememberUpdatedState(next)
-    BoxWithConstraints(Modifier.fillMaxSize().then(controlsGesture).then(if (popupOpen) Modifier.blur(12.dp) else Modifier).navigationBarsPadding().windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))) {
+    BoxWithConstraints(Modifier.fillMaxSize().then(controlsGesture).then(if (popupOpen && blurWhenPopup) Modifier.blur(12.dp) else Modifier).navigationBarsPadding().windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))) {
         val wide = maxWidth > maxHeight && maxWidth >= 520.dp
         val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 40.dp
         val gutter = if (maxWidth < 370.dp || wide) 20.dp else 32.dp
@@ -95,7 +97,17 @@ internal fun AppleMusicDeck(
         val bottomPad = if (wide) 0.dp else (31.dp - WindowInsets.navigationBars.asPaddingValues()
             .calculateBottomPadding()).coerceAtLeast(4.dp)
         val showNext = studio.flag("next") && nextTitle != null
-        val controlsHeight = (if (compact) 222.dp else 288.dp) + (if (showNext) 24.dp else 0.dp) - (if (studio.flag("volume",true)) 0.dp else 40.dp) + if (wide) 0.dp else bottomPad + 22.dp
+        val hasInlineLyrics = remember(mode, panel, lyrics, studio.flag("player.lyricStrip", true)) {
+            mode == PlayerSheetMode.PLAYER && !panel && studio.flag("player.lyricStrip", true) &&
+                lyrics?.lines?.any { it.lineText.isNotBlank() && it.startMs >= 0L } == true
+        }
+        val lyricStripHeight = if (!hasInlineLyrics) 0.dp else if (studio.flag("player.lyricNext", false)) 68.dp else 44.dp
+        val controlsHeight = (if (compact) 222.dp else 288.dp) +
+            lyricStripHeight -
+            (if (hasInlineLyrics && !compact) 14.dp else 0.dp) +
+            (if (showNext) 24.dp else 0.dp) -
+            (if (studio.flag("volume", true)) 0.dp else 40.dp) +
+            if (wide) 0.dp else bottomPad + 22.dp
         val space by animateDpAsState(if (hide || wide) 0.dp else controlsHeight, tween(260), label = "reader-space")
         val heroHeight = if (wide) maxHeight else (maxHeight - controlsHeight).coerceAtLeast(96.dp)
         val header = top + 76.dp
@@ -129,13 +141,16 @@ internal fun AppleMusicDeck(
                 Box(Modifier.fillMaxSize().alpha(dissolve).background(Brush.verticalGradient(
                     0f to Color.Transparent, .67f to Color.Black.copy(alpha = .44f), 1f to Color.Black.copy(alpha = .16f))))
             }
+            val artClipShape = if (square && !panel) studioShape(studio, radius) else RoundedCornerShape(radius)
+            val artShadowShape = if (square && !panel && studio.get("shape") == 2) CircleShape else artClipShape
             Box(Modifier.offset(left, artTop).size(width, height)
                 .graphicsLayer {
                     scaleX = 1f + (scale.value - 1f) * (1f - progress)
                     scaleY = scaleX
                 }
                 .shadow((if (studio.flag("shadow",true)) studio.get("elevation",14).dp else 0.dp) * squared * (1f - progress),
-                    if (square && !panel) studioShape(studio,radius) else RoundedCornerShape(radius), clip = true)
+                    artShadowShape, clip = false)
+                .clip(artClipShape)
                 .studioRotation(studio, track.isPlaying && foreground && square && !panel)
                 .then(
                     if (isExtendedCard) {
@@ -190,12 +205,45 @@ internal fun AppleMusicDeck(
                     Text(track.artist, Modifier.clickable { artist(track.artist) }.basicMarquee(), maxLines = 1,
                         color = Color.White.copy(alpha = .76f), fontSize = (18 - 2 * compactTitle).sp)
                 }
-                IconButton(toggleFavorite, Modifier.size(46.dp)) {
-                    Icon(if (favorite) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-                        if (favorite) "Remove favorite" else "Favorite", Modifier.size(36.dp).playerGlass(CircleShape).padding(6.dp), Color.White)
-                }
-                IconButton(more, Modifier.size(46.dp)) {
-                    Icon(ExhaleIcons.Ellipsis, "More", Modifier.size(36.dp).playerGlass(CircleShape).padding(7.dp), Color.White)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val favScale by animateFloatAsState(
+                        targetValue = if (favorite) 1.08f else 1f,
+                        animationSpec = spring(dampingRatio = 0.45f, stiffness = 420f),
+                        label = "exhale-fav-pop"
+                    )
+                    ExhalePlayerCircleButton(
+                        onClick = toggleFavorite,
+                        active = favorite,
+                        contentDescription = if (favorite) "Remove favorite" else "Favorite",
+                        modifier = Modifier.graphicsLayer {
+                            scaleX = favScale
+                            scaleY = favScale
+                        }
+                    ) {
+                        Crossfade(targetState = favorite, animationSpec = tween(160), label = "exhale-star") { isFav ->
+                            Icon(
+                                imageVector = if (isFav) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                                contentDescription = null,
+                                tint = if (isFav) Color.White else Color.White.copy(alpha = 0.88f),
+                                modifier = Modifier.size(23.dp)
+                            )
+                        }
+                    }
+                    ExhalePlayerCircleButton(
+                        onClick = more,
+                        active = false,
+                        contentDescription = "More"
+                    ) {
+                        Icon(
+                            imageVector = ExhaleIcons.Ellipsis,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.90f),
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
                 }
             }
         }
@@ -223,12 +271,12 @@ internal fun AppleMusicDeck(
                 )
             }
             ExhaleScrubber(track, positionMs, durationMs, seek, accent, quality, playhead)
-            if (!compact) Spacer(Modifier.height(16.dp))
+            if (!compact) Spacer(Modifier.height(if (hasInlineLyrics) 10.dp else 16.dp))
             ExhaleTransport(track.isPlaying, track.isBuffering, compact, previous, play, next)
-            if (!compact) Spacer(Modifier.height(18.dp))
+            if (!compact) Spacer(Modifier.height(if (hasInlineLyrics) 12.dp else 18.dp))
             if (studio.flag("volume",true)) AppleDeckVolume(accent)
             if (showNext) Text("Up next · " + nextTitle.orEmpty(), Modifier.height(24.dp).clickable { changeMode(PlayerSheetMode.QUEUE) }, color = Color.White.copy(alpha=.8f), fontSize = 13.sp, maxLines = 1)
-            if (!compact) Spacer(Modifier.height(8.dp))
+            if (!compact) Spacer(Modifier.height(if (hasInlineLyrics) 4.dp else 8.dp))
             Row(Modifier.fillMaxWidth().height(if (compact) 48.dp else 56.dp).padding(horizontal = rowInset),
                 horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 AppleDeckIcon(ExhaleIcons.LyricsQuote, "Lyrics", mode == PlayerSheetMode.LYRICS) {
@@ -267,6 +315,40 @@ private fun AppleDeckIcon(icon: ImageVector, label: String, selected: Boolean, c
 }
 
 @Composable
+private fun ExhalePlayerCircleButton(
+    onClick: () -> Unit,
+    active: Boolean,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit
+) {
+    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.86f else 1f,
+        animationSpec = spring(dampingRatio = 0.6f, stiffness = 600f),
+        label = "exhale-btn-press"
+    )
+    Box(
+        modifier = modifier
+            .size(40.dp)
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = androidx.compose.ui.semantics.Role.Button,
+                onClickLabel = contentDescription,
+                onClick = onClick
+            ),
+        contentAlignment = Alignment.Center,
+        content = content
+    )
+}
+
+@Composable
 private fun FullscreenPlayerLyricStrip(
     lyrics: com.aman.auramusic.online.lyrics.model.SongLyrics?,
     positionMs: Long,
@@ -285,18 +367,33 @@ private fun FullscreenPlayerLyricStrip(
         }
         if (idx < 0) 0 else idx
     }
-    val currentText = lines[activeIndex].lineText
+    val activeLine = lines[activeIndex]
+    val currentText = activeLine.lineText
     val nextText = if (showNextLine && activeIndex + 1 < lines.size) lines[activeIndex + 1].lineText else null
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+            .padding(horizontal = 8.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        if (smoothTransition) {
+        if (activeLine.words.isNotEmpty()) {
+            Text(
+                text = buildWordSweepText(
+                    line = activeLine,
+                    positionMs = positionMs,
+                    activeColor = Color.White,
+                    dimColor = Color.White.copy(alpha = 0.45f)
+                ),
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+            )
+        } else if (smoothTransition) {
             androidx.compose.animation.AnimatedContent(
                 targetState = currentText,
                 transitionSpec = {

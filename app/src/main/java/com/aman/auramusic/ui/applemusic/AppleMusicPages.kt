@@ -609,6 +609,8 @@ fun PlaylistDetailPage(
     onToggleSaveInLibrary: (() -> Unit)? = null,
     onOnlineSongClick: (OnlineSong, List<OnlineSong>) -> Unit = { _, _ -> },
     onMoreClick: (String, String) -> Unit = { _, _ -> },
+    onArtistClick: ((String) -> Unit)? = null,
+    onDownloadAll: ((List<OnlineSong>) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val fallbackTracks = remember(title) {
@@ -627,7 +629,9 @@ fun PlaylistDetailPage(
     }
     com.aman.auramusic.ui.themes.applemusic.AppleCollection(
         title, subtitle, heroArtwork, liveSongs, isLoading, contentPadding, onBack,
-        isSavedInLibrary, onToggleSaveInLibrary, onOnlineSongClick, onMoreClick, modifier
+        isSavedInLibrary, onToggleSaveInLibrary, onOnlineSongClick, onMoreClick, modifier,
+        openArtist = onArtistClick,
+        onDownloadAll = onDownloadAll
     )
     return
     @Suppress("UNREACHABLE_CODE")

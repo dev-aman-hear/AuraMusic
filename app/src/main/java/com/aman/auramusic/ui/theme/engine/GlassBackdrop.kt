@@ -75,6 +75,8 @@ class GlassBackdropState {
     var layer: GraphicsLayer? by mutableStateOf(null)
     var sourceOrigin: Offset by mutableStateOf(Offset.Zero)
     var sampling: Boolean by mutableStateOf(true)
+    @Volatile
+    internal var recording: Boolean = false
     internal var legacy: Boolean = false
     internal var legacyFrost: ImageBitmap? by mutableStateOf(null)
     internal var legacyScale: Float = 1f
@@ -375,9 +377,14 @@ fun Modifier.glassBackdropSource(state: GlassBackdropState): Modifier {
         .onGloballyPositioned { state.sourceOrigin = it.positionInRoot() }
         .drawWithContent {
             val layer = state.layer
-            if (layer != null && state.sampling) {
-                layer.record(size = size.toIntSize()) {
-                    this@drawWithContent.drawContent()
+            if (layer != null && state.sampling && !state.recording) {
+                state.recording = true
+                try {
+                    layer.record(size = size.toIntSize()) {
+                        this@drawWithContent.drawContent()
+                    }
+                } finally {
+                    state.recording = false
                 }
                 drawLayer(layer)
                 if (state.legacy) state.legacyDirty.trySend(Unit)
@@ -432,7 +439,7 @@ fun Modifier.glassFrost(
         .onGloballyPositioned { panelOrigin = it.positionInRoot() }
         .drawWithContent {
             val source = state.layer
-            if (source != null) {
+            if (source != null && !state.recording) {
                 val look = glassLookLevel(lookVeil)
                 val blurFactor = glassLookBlurFactor(look)
                 val frameScale = style.backdropResolution?.coerceIn(0.3f, 1f) ?: glassLookFrameScale(blurFactor, scaledRadius.value, resolutionScale)

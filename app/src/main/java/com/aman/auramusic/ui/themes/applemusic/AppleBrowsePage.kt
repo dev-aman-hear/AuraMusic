@@ -9,7 +9,13 @@ import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -18,6 +24,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
@@ -28,6 +35,10 @@ import com.aman.auramusic.online.network.piped.BrowseSectionItem
 import com.aman.auramusic.online.network.piped.BrowseShelf
 import com.aman.auramusic.online.network.piped.CategoryBrowsePage
 import com.aman.auramusic.online.network.piped.MoodGenreCategory
+import com.aman.auramusic.ui.theme.MorphingGlassMenu
+import com.aman.auramusic.ui.theme.MorphingGlassMenuItem
+import com.aman.auramusic.ui.theme.engine.glassBackdropSource
+import com.aman.auramusic.ui.theme.engine.rememberGlassBackdropState
 import kotlinx.coroutines.CancellationException
 
 internal val appleCategories = listOf(
@@ -84,6 +95,8 @@ internal fun AppleBrowsePage(
     saved: Boolean = false,
     onToggleSave: (() -> Unit)? = null,
     onMoreCollection: ((String, String) -> Unit)? = null,
+    onMoreCollectionSongs: ((String, String, List<OnlineSong>) -> Unit)? = null,
+    onDownloadAll: ((List<OnlineSong>) -> Unit)? = null,
     onProfileClick: () -> Unit = {}
 ) = key(page) {
     val album = page.album
@@ -167,9 +180,12 @@ internal fun AppleBrowsePage(
     val coverForPalette = (collection?.artworkUrl ?: songs.firstOrNull()?.artworkUrl)?.takeIf { it.isNotBlank() }
     val albumPalette = if (release) rememberExhaleAlbumPagePalette(coverForPalette, dynamicBackground = dynamicBg) else null
     val pageBackground = albumPalette?.background ?: AppleMusicDesign.background
+    val context = LocalContext.current
+    val headerBackdrop = rememberGlassBackdropState(enabled = release && !collapsed)
+    headerBackdrop.sampling = release && !collapsed
     Box(Modifier.fillMaxSize().background(pageBackground)) {
         LazyColumn(
-            Modifier.fillMaxSize(),
+            Modifier.fillMaxSize().then(if (release) Modifier.glassBackdropSource(headerBackdrop) else Modifier),
             state = state,
             contentPadding = PaddingValues(bottom = padding.calculateBottomPadding() + 32.dp)
         ) {
@@ -218,7 +234,8 @@ internal fun AppleBrowsePage(
                         onSave = onToggleSave,
                         onMore = {
                             val sub = collection?.subtitle ?: album?.artist.orEmpty()
-                            if (onMoreCollection != null) onMoreCollection(pageTitle, sub)
+                            if (onMoreCollectionSongs != null) onMoreCollectionSongs(pageTitle, sub, songs)
+                            else if (onMoreCollection != null) onMoreCollection(pageTitle, sub)
                             else songs.firstOrNull()?.let(more)
                         },
                         saved = saved,
@@ -402,26 +419,58 @@ internal fun AppleBrowsePage(
             }
         }
         if (release && !collapsed && showMore) {
-            ExhaleGlassCircleButton(
-                onClick = {
-                    val sub = collection?.subtitle ?: album?.artist.orEmpty()
-                    if (onMoreCollection != null) onMoreCollection(pageTitle, sub)
-                    else songs.firstOrNull()?.let(more)
-                },
+            val sub = collection?.subtitle ?: album?.artist.orEmpty()
+            val isAlbumRelease = album != null ||
+                sub.contains("Album", ignoreCase = true) ||
+                sub.contains("Single", ignoreCase = true)
+            val artistTarget = album?.artist.orEmpty()
+                .ifBlank { songs.firstOrNull()?.artist.orEmpty() }
+            val menuItems = buildList {
+                if (onDownloadAll != null) {
+                    add(
+                        MorphingGlassMenuItem("Download", Icons.Rounded.Download) {
+                            if (songs.isNotEmpty()) {
+                                onDownloadAll(songs)
+                            } else {
+                                android.widget.Toast.makeText(
+                                    context,
+                                    if (loading) "Tracks are still loading…" else "No tracks to download",
+                                    android.widget.Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
+                    )
+                }
+                if (isAlbumRelease && artistTarget.isNotBlank()) {
+                    add(
+                        MorphingGlassMenuItem("Go to Artist", Icons.Rounded.Person) {
+                            openArtist(artistTarget)
+                        }
+                    )
+                }
+                add(
+                    MorphingGlassMenuItem("Share", Icons.Rounded.IosShare) {
+                        val query = "$pageTitle $sub".trim()
+                        val send = android.content.Intent(android.content.Intent.ACTION_SEND)
+                            .setType("text/plain")
+                            .putExtra(
+                                android.content.Intent.EXTRA_TEXT,
+                                "$pageTitle${if (sub.isNotBlank()) " • $sub" else ""} — https://music.youtube.com/search?q=${android.net.Uri.encode(query)}"
+                            )
+                        context.startActivity(android.content.Intent.createChooser(send, "Share $pageTitle"))
+                    }
+                )
+            }
+            MorphingGlassMenu(
+                items = menuItems,
+                backdrop = headerBackdrop,
+                collapsedIcon = Icons.Rounded.MoreHoriz,
                 contentDescription = "More options",
-                dark = true,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .statusBarsPadding()
                     .padding(end = 16.dp, top = 4.dp)
-            ) {
-                Icon(
-                    Icons.Rounded.MoreHoriz,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
+            )
         }
     }
 }

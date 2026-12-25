@@ -78,6 +78,8 @@ fun ThemedHomeScreen(
     onLoadMoodCategoryPage: suspend (String, String?) -> com.aman.auramusic.online.network.piped.CategoryBrowsePage = { _, _ ->
         com.aman.auramusic.online.network.piped.CategoryBrowsePage("", emptyList())
     },
+    dailyCharts: List<com.aman.auramusic.online.network.apple.AppleDailyChart> = emptyList(),
+    onOpenChart: (com.aman.auramusic.ui.themes.applemusic.AuraChartRef) -> Unit = {},
     onOnlineSongClick: (OnlineSong, List<OnlineSong>) -> Unit = { _, _ -> },
     onMoreClick: (String, String) -> Unit = { _, _ -> },
     onArtistClick: (String) -> Unit = {},
@@ -106,6 +108,8 @@ fun ThemedHomeScreen(
         homeResetTrigger = homeResetTrigger,
         onLoadMoodSongs = onLoadMoodSongs,
         onLoadMoodCategoryPage = onLoadMoodCategoryPage,
+        dailyCharts = dailyCharts,
+        onOpenChart = onOpenChart,
         onOnlineSongClick = onOnlineSongClick,
         onMoreClick = onMoreClick,
         onArtistClick = onArtistClick,

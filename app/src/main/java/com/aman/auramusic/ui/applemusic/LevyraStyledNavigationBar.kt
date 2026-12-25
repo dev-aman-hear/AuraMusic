@@ -1,6 +1,8 @@
 package com.aman.auramusic.ui.applemusic
 
 import android.os.Build
+import android.view.HapticFeedbackConstants
+import android.view.View
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -81,7 +83,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.pointer.pointerInput
@@ -89,7 +90,7 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import com.aman.auramusic.R
 import androidx.compose.ui.semantics.Role
@@ -112,6 +113,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.lerp as lerpDp
 import androidx.compose.ui.unit.sp
+import com.aman.auramusic.ui.theme.LocalAuraGlassConfig
+import com.aman.auramusic.ui.theme.auraGlassSurface
 import com.aman.auramusic.ui.theme.engine.AuraNavDestination
 import com.aman.auramusic.ui.theme.engine.AuraNavStyle
 import com.aman.auramusic.ui.theme.engine.GlassBackdropState
@@ -218,7 +221,7 @@ fun LiquidCapsuleDockMorphContainer(
     val style = settings.style
     val tuning = settings.activeTuning()
     val colors = rememberStyledNavColors(style, tuning, tokens)
-    val motion = remember(tuning.motion, tuning.intensity) { navMotionSpecFor(tuning.motion, tuning.intensity) }
+    val motion = remember(tuning.motion) { navMotionSpecFor(tuning.motion) }
     val visibleDestinations = remember(tuning.order, tuning.hidden) { tuning.visibleOrder() }
     val allEntries = remember(visibleDestinations, tokens.preset) {
         visibleDestinations.map { tabEntryFor(it, tokens.preset) }
@@ -619,12 +622,6 @@ private fun rememberStyledNavColors(
     tuning: NavTuning,
     tokens: ThemeTokens
 ): StyledNavColors {
-    val context = LocalContext.current
-    val dynamicPrimary = if (tuning.colorSource == NavColorSource.Dynamic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        if (tokens.isDark) dynamicDarkColorScheme(context).primary else dynamicLightColorScheme(context).primary
-    } else {
-        null
-    }
     val artworkTarget = if (tuning.colorSource == NavColorSource.Artwork) LocalNavArtworkSeed.current else null
     val artworkPrimary by animateColorAsState(
         targetValue = artworkTarget?.primary ?: tokens.accent,
@@ -647,17 +644,15 @@ private fun rememberStyledNavColors(
         tuning.puckOpacity,
         tuning.indicator,
         tokens,
-        dynamicPrimary,
         artworkPrimary,
         artworkSecondary,
         artworkTarget != null
     ) {
         val baseSurface = when (tuning.surfaceTone) {
             NavSurfaceTone.Light -> NavLightSurface
-            NavSurfaceTone.Dark -> Color(0xFF282834)
-            NavSurfaceTone.Amoled -> Color.Black
+            NavSurfaceTone.Dark -> Color.Black
             NavSurfaceTone.Auto -> when {
-                style == AuraNavStyle.YtMusic -> if (tokens.isDark) Color(0xFF0A0A0A) else Color.White
+                style == AuraNavStyle.YtMusic -> if (tokens.isDark) Color.Black else Color.White
                 style.floating && !tokens.isDark -> Color(0xFFF8F8FC)
                 style.floating && tokens.preset == ThemePreset.SPOTIFY -> Color(0xFF222B25)
                 style.floating && tokens.preset == ThemePreset.YOUTUBE_MUSIC -> Color(0xFF24242A)
@@ -668,7 +663,9 @@ private fun rememberStyledNavColors(
         val baseIsLight = baseSurface.luminance() > 0.5f
         val baseContent = if (baseIsLight) NavLightContent else NavDarkContent
         val baseVariant = if (baseIsLight) NavLightVariant else NavDarkVariant
-        val tintedSurface = if (artworkTarget != null && tuning.surfaceTone != NavSurfaceTone.Amoled) {
+        val isPitchBlack = tuning.surfaceTone == NavSurfaceTone.Dark ||
+            (style == AuraNavStyle.YtMusic && tuning.surfaceTone == NavSurfaceTone.Auto && tokens.isDark)
+        val tintedSurface = if (artworkTarget != null && !isPitchBlack) {
             lerpColor(baseSurface, artworkSecondary, if (baseIsLight) 0.08f else 0.14f)
         } else {
             baseSurface
@@ -678,7 +675,6 @@ private fun rememberStyledNavColors(
 
         val accent = when (tuning.colorSource) {
             NavColorSource.Custom -> Color(tuning.accent)
-            NavColorSource.Dynamic -> dynamicPrimary ?: tokens.accent
             NavColorSource.Artwork -> if (artworkTarget != null) artworkPrimary else tokens.accent
             NavColorSource.Theme -> when {
                 tokens.preset == ThemePreset.SPOTIFY -> if (isLight) Color(0xFF169C46) else Color(0xFF1ED760)
@@ -754,47 +750,26 @@ private fun rememberStyledNavColors(
     )
 }
 
-private fun navMotionSpecFor(motion: NavMotion, intensity: Int): NavMotionSpec {
-    val k = intensity.coerceIn(0, 100) / 100f
-    return when (motion) {
-        NavMotion.Off -> NavStaticMotion
-        NavMotion.Minimal -> NavMotionSpec(
-            position = tween(160, easing = FastOutSlowInEasing),
-            tint = tween(150),
-            fade = tween(150),
-            scale = snap(),
-            pop = 1f,
-            stretch = 0f,
-            animated = true
-        )
-        NavMotion.Standard -> NavMotionSpec(
-            position = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium),
-            tint = tween(190),
-            fade = tween(190),
-            scale = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium),
-            pop = 1f + 0.04f * k,
-            stretch = 0.28f * k,
-            animated = true
-        )
-        NavMotion.Expressive -> NavMotionSpec(
-            position = spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMediumLow),
-            tint = tween(220),
-            fade = spring(stiffness = Spring.StiffnessMediumLow),
-            scale = spring(dampingRatio = 0.50f, stiffness = Spring.StiffnessMedium),
-            pop = 1f + 0.10f * k,
-            stretch = 0.58f * k,
-            animated = true
-        )
-        NavMotion.Spring -> NavMotionSpec(
-            position = spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessLow),
-            tint = tween(240),
-            fade = spring(stiffness = Spring.StiffnessLow),
-            scale = spring(dampingRatio = 0.38f, stiffness = Spring.StiffnessMediumLow),
-            pop = 1f + 0.14f * k,
-            stretch = 0.78f * k,
-            animated = true
-        )
-    }
+private fun navMotionSpecFor(motion: NavMotion): NavMotionSpec = when (motion) {
+    NavMotion.Off -> NavStaticMotion
+    NavMotion.Slow -> NavMotionSpec(
+        position = tween(420, easing = FastOutSlowInEasing),
+        tint = tween(360),
+        fade = tween(360),
+        scale = tween(320, easing = FastOutSlowInEasing),
+        pop = 1.08f,
+        stretch = 0.50f,
+        animated = true
+    )
+    NavMotion.Fast -> NavMotionSpec(
+        position = tween(140, easing = FastOutSlowInEasing),
+        tint = tween(120),
+        fade = tween(120),
+        scale = tween(130, easing = FastOutSlowInEasing),
+        pop = 1.04f,
+        stretch = 0.22f,
+        animated = true
+    )
 }
 
 @Composable
@@ -808,13 +783,25 @@ private fun Modifier.navSurfaceMaterial(
 ): Modifier {
     val liquid = style.floating
     if (liquid) {
-        val capsuleColors = rememberLiquidCapsuleColors(ThemeProvider.tokens)
-        return this.liquidCapsuleGlass(
-            colors = capsuleColors,
-            glass = glass,
+        val baseConfig = LocalAuraGlassConfig.current
+        val glassConfig = remember(baseConfig, tuning.surfaceTone) {
+            when (tuning.surfaceTone) {
+                NavSurfaceTone.Light -> baseConfig.copy(
+                    customTint = Color(0xFFF5F5F9),
+                    opacity = baseConfig.opacity.coerceIn(0.38f, 0.72f)
+                )
+                NavSurfaceTone.Dark -> baseConfig.copy(
+                    customTint = Color.Black,
+                    opacity = baseConfig.opacity.coerceIn(0.58f, 0.85f)
+                )
+                NavSurfaceTone.Auto -> baseConfig
+            }
+        }
+        return this.auraGlassSurface(
             shape = shape,
-            elevation = (14f + 10f * depth).dp,
-            mini = false
+            config = glassConfig,
+            backdrop = glass,
+            shadowElevation = (14f + 10f * depth).dp
         )
     }
     val opacity = tuning.opacity.coerceIn(50, 100) / 100f
@@ -881,8 +868,8 @@ fun LevyraStyledNavigationBar(
     val style = settings.style
     val tuning = settings.activeTuning()
     val colors = rememberStyledNavColors(style, tuning, tokens)
-    val motion = remember(tuning.motion, tuning.intensity) {
-        navMotionSpecFor(tuning.motion, tuning.intensity)
+    val motion = remember(tuning.motion) {
+        navMotionSpecFor(tuning.motion)
     }
 
     val visibleDestinations = remember(tuning.order, tuning.hidden) { tuning.visibleOrder() }
@@ -1042,6 +1029,14 @@ fun LevyraStyledNavigationBar(
     }
 }
 
+internal fun View.performNavHaptic(dragTick: Boolean = false) {
+    val constant = if (dragTick) HapticFeedbackConstants.CLOCK_TICK else HapticFeedbackConstants.VIRTUAL_KEY
+    val fired = performHapticFeedback(constant, HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING)
+    if (!fired && dragTick) {
+        performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY, HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING)
+    }
+}
+
 @Composable
 private fun StyledTabContainer(
     entries: List<StyledTabEntry>,
@@ -1057,7 +1052,7 @@ private fun StyledTabContainer(
     onSelectTab: (AppleMusicTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val haptics = LocalHapticFeedback.current
+    val view = LocalView.current
     val density = LocalDensity.current
     val isRtl = androidx.compose.ui.platform.LocalLayoutDirection.current == LayoutDirection.Rtl
     val scope = androidx.compose.runtime.rememberCoroutineScope()
@@ -1102,12 +1097,14 @@ private fun StyledTabContainer(
 
     val dragModifier = if (enableDragScrub && !useExpanding && entries.size > 1) {
         Modifier.pointerInput(entries, selectedTab, tuning.haptics, useExhaleLiftedPill) {
+            var lastDragIdx = -1
             detectHorizontalDragGestures(
                 onDragStart = { start ->
                     isDragging = true
                     val slot = (size.width / entries.size.toFloat()).coerceAtLeast(1f)
                     val initial = ((start.x / slot) - 0.5f).coerceIn(0f, entries.lastIndex.toFloat())
                     dragFraction = initial
+                    lastDragIdx = initial.roundToInt().coerceIn(0, entries.lastIndex)
                     if (useExhaleLiftedPill) {
                         exhalePill.startDrag()
                         exhalePill.dragTo(initial)
@@ -1118,20 +1115,27 @@ private fun StyledTabContainer(
                     val slot = (size.width / entries.size.toFloat()).coerceAtLeast(1f)
                     val next = ((change.position.x / slot) - 0.5f).coerceIn(0f, entries.lastIndex.toFloat())
                     dragFraction = next
+                    val idx = next.roundToInt().coerceIn(0, entries.lastIndex)
+                    if (tuning.haptics && idx != lastDragIdx) {
+                        lastDragIdx = idx
+                        view.performNavHaptic(dragTick = true)
+                    }
                     if (useExhaleLiftedPill) exhalePill.dragTo(next)
                 },
                 onDragEnd = {
                     val idx = dragFraction.roundToInt().coerceIn(0, entries.lastIndex)
                     isDragging = false
+                    lastDragIdx = -1
                     if (useExhaleLiftedPill) exhalePill.release(idx)
                     val picked = entries[idx].tab
                     if (picked != selectedTab && tuning.haptics) {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        view.performNavHaptic()
                     }
                     onSelectTab(picked)
                 },
                 onDragCancel = {
                     isDragging = false
+                    lastDragIdx = -1
                     if (useExhaleLiftedPill) exhalePill.release(restingIndex)
                 }
             )
@@ -1215,7 +1219,7 @@ private fun StyledTabContainer(
                             compaction = compaction,
                             onClick = {
                                 if (entry.tab != selectedTab && tuning.haptics) {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    view.performNavHaptic()
                                 }
                                 exhalePill.animateTo(index)
                                 onSelectTab(entry.tab)
@@ -1266,7 +1270,7 @@ private fun StyledTabContainer(
                             compaction = compaction,
                             onClick = {
                                 if (entry.tab != selectedTab && tuning.haptics) {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    view.performNavHaptic()
                                 }
                                 onSelectTab(entry.tab)
                             }
@@ -1483,7 +1487,7 @@ private fun StyledExpandingTabRow(
     indicatorAlpha: Float,
     onSelectTab: (AppleMusicTab) -> Unit
 ) {
-    val haptics = LocalHapticFeedback.current
+    val view = LocalView.current
     val expansion = remember(style) { navExpansionFor(style) }
     val fractions = entries.map { entry ->
         key(entry.destination) {
@@ -1588,7 +1592,7 @@ private fun StyledExpandingTabRow(
                                 indication = null,
                                 onClick = {
                                     if (!isSelected && tuning.haptics) {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        view.performNavHaptic()
                                     }
                                     onSelectTab(entry.tab)
                                 }
@@ -1676,7 +1680,7 @@ private fun StyledSearchOrb(
     showSelectionCircle: Boolean = true,
     onClick: () -> Unit
 ) {
-    val haptics = LocalHapticFeedback.current
+    val view = LocalView.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val tint by animateColorAsState(
@@ -1750,7 +1754,7 @@ private fun StyledSearchOrb(
                 indication = null,
                 onClick = {
                     if (!isSelected && tuning.haptics) {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        view.performNavHaptic()
                     }
                     onClick()
                 }

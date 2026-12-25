@@ -322,20 +322,9 @@ internal fun ExhaleArtistActionRow(
     modifier: Modifier = Modifier
 ) {
     val pageBgRgb = pageTint.toArgb() and 0xFFFFFF
-    val playFillColor = if (dark) Color.White else accentTint
-    val playGlyphColor = if (dark) ExhaleArtistColors.color(ExhaleArtistColors.playGlyph(pageBgRgb)) else Color.White
-    val sideFill = if (dark) {
-        Color.White.copy(alpha = 0.14f)
-    } else {
-        Color.Black.copy(alpha = 0.08f)
-    }
-    val sideSheen = Brush.verticalGradient(
-        if (dark) {
-            listOf(Color.White.copy(alpha = 0.24f), Color.White.copy(alpha = 0.04f), Color.White.copy(alpha = 0.10f))
-        } else {
-            listOf(Color.White.copy(alpha = 0.55f), Color.White.copy(alpha = 0.10f), Color.Transparent)
-        }
-    )
+    val playFill = if (dark) Color.White else accentTint
+    val playGlyph = if (dark) ExhaleArtistColors.color(ExhaleArtistColors.playGlyph(pageBgRgb)) else Color.White
+    val sideFill = if (dark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f)
     val sideTint = if (dark) Color.White else accentTint
 
     Row(
@@ -343,31 +332,39 @@ internal fun ExhaleArtistActionRow(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier.fillMaxWidth()
     ) {
-        // Info (i) glass button
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .size(50.dp)
-                .shadow(8.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.22f), spotColor = Color.Black.copy(alpha = 0.28f))
                 .clip(CircleShape)
                 .background(sideFill)
-                .background(sideSheen)
-                .exhaleSpecularRim(CircleShape, strength = if (dark) 0.55f else 0.42f, width = 0.9.dp)
                 .exhaleBounceClick(onClick = onInfo)
                 .semantics { contentDescription = "About artist" }
         ) {
-            Icon(Icons.Rounded.Info, contentDescription = null, tint = sideTint, modifier = Modifier.size(23.dp))
+            androidx.compose.foundation.Canvas(modifier = Modifier.size(22.dp)) {
+                val stroke = size.width * 0.12f
+                val cx = size.width / 2f
+                drawCircle(
+                    color = sideTint,
+                    radius = stroke * 0.62f,
+                    center = Offset(cx, size.height * 0.20f)
+                )
+                drawLine(
+                    color = sideTint,
+                    start = Offset(cx, size.height * 0.42f),
+                    end = Offset(cx, size.height * 0.84f),
+                    strokeWidth = stroke,
+                    cap = androidx.compose.ui.graphics.StrokeCap.Round
+                )
+            }
         }
 
-        // Play / Pause primary adaptive circle
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .size(73.dp)
-                .shadow(14.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.26f), spotColor = Color.Black.copy(alpha = 0.34f))
                 .clip(CircleShape)
-                .background(playFillColor.copy(alpha = if (playable) 1f else 0.78f))
-                .exhaleSpecularRim(CircleShape, strength = if (dark) 0.30f else 0.45f, width = 0.75.dp)
+                .background(playFill.copy(alpha = if (playable) 1f else 0.72f))
                 .exhaleBounceClick(enabled = playable, pressedScale = 0.94f, onClick = onPlay)
                 .semantics { contentDescription = if (isPlaying) "Pause" else "Play" }
         ) {
@@ -375,22 +372,18 @@ internal fun ExhaleArtistActionRow(
                 Icon(
                     imageVector = if (active) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                     contentDescription = null,
-                    tint = playGlyphColor,
-                    modifier = Modifier.size(40.dp)
+                    tint = playGlyph,
+                    modifier = Modifier.size(38.dp)
                 )
             }
         }
 
-        // Favorite Star glass button
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .size(50.dp)
-                .shadow(8.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.22f), spotColor = Color.Black.copy(alpha = 0.28f))
                 .clip(CircleShape)
                 .background(sideFill)
-                .background(sideSheen)
-                .exhaleSpecularRim(CircleShape, strength = if (dark) 0.55f else 0.42f, width = 0.9.dp)
                 .exhaleBounceClick(onClick = onToggleSave)
                 .semantics { contentDescription = if (isSaved) "Remove artist from favorites" else "Favorite artist" }
         ) {

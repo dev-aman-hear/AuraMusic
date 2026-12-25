@@ -10,7 +10,9 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material3.IconButton
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -167,6 +169,8 @@ fun ExhaleSettingsScreen(
     onGlassLookLevelChange: (Int) -> Unit,
     glassRefractionEnabled: Boolean = true,
     onGlassRefractionChange: (Boolean) -> Unit,
+    glassConfig: com.aman.auramusic.ui.theme.AuraGlassConfig = com.aman.auramusic.ui.theme.LocalAuraGlassConfig.current,
+    onGlassConfigChange: (com.aman.auramusic.ui.theme.AuraGlassConfig) -> Unit = {},
     // Connections and party mode
     authState: AuraAuthState,
     onContinueWithGoogle: () -> Unit,
@@ -268,7 +272,6 @@ fun ExhaleSettingsScreen(
             val bottom = contentPadding.calculateBottomPadding()
             Column(Modifier.fillMaxSize().imePadding()) {
                 header("Settings", true)
-                if (split) SettingsSearch(query, { query = it }, tokens, false)
                 LazyColumn(Modifier.weight(1f).fillMaxWidth(),
                     state = if (searching) searchState else rootState,
                     verticalArrangement = Arrangement.spacedBy(if (split) 14.dp else 20.dp),
@@ -346,9 +349,6 @@ fun ExhaleSettingsScreen(
                         Text("No matching settings", color = tokens.secondaryText, modifier = Modifier.padding(12.dp))
                     }
                 }
-                if (!split) Box(Modifier.padding(bottom = bottom)) {
-                    SettingsSearch(query, { query = it }, tokens, true)
-                }
             }
         }
         @Composable
@@ -363,7 +363,8 @@ fun ExhaleSettingsScreen(
                     ExhaleSettingsRoute.DESIGN, ExhaleSettingsRoute.GLASS -> StudioPage(
                         current == ExhaleSettingsRoute.GLASS, contentPadding, previewArtwork, squareArtwork,
                         onSquareArtworkChange, animatedArt, onAnimatedArtChange, dynamicColorsEnabled,
-                        onDynamicColorsChange, glassRefractionEnabled, onGlassRefractionChange)
+                        onDynamicColorsChange, glassRefractionEnabled, onGlassRefractionChange,
+                        glassConfig, onGlassConfigChange)
                     ExhaleSettingsRoute.COLLECTION_DESIGN -> CollectionDesignPage(contentPadding, previewArtwork)
                     ExhaleSettingsRoute.FOLDERS -> FolderPicker(audioFolders, contentPadding, scanAudio)
                     ExhaleSettingsRoute.PROFILE -> LazyColumn(
@@ -476,40 +477,6 @@ fun ExhaleSettingsScreen(
                     item { ExhaleSettingsCard(tokens) {
                         ExhaleSwitchRow("Focus blur", "Soften lines around the current lyric", lyricBlurEnabled, tokens, onLyricBlurChange)
                     } }
-                    item { ExhaleSectionLabel("MINI-PLAYER LYRIC STRIP", tokens) }
-                    item { ExhaleSettingsCard(tokens) {
-                        val studio = LocalPlayerStudio.current
-                        val stripEnabled = studio.flag("lyricStrip.enabled", true)
-                        ExhaleSwitchRow(
-                            "Live lyric strip",
-                            "Show the current synced line above the mini-player",
-                            stripEnabled,
-                            tokens
-                        ) { studio.setFlag("lyricStrip.enabled", it) }
-                        if (stripEnabled) {
-                            HorizontalDivider(color = tokens.divider)
-                            ExhaleSwitchRow(
-                                "Auto-hide without lyrics",
-                                "Hide the strip when a song has no synced lyrics",
-                                studio.flag("lyricStrip.hideWhenEmpty", true),
-                                tokens
-                            ) { studio.setFlag("lyricStrip.hideWhenEmpty", it) }
-                            HorizontalDivider(color = tokens.divider)
-                            ExhaleSwitchRow(
-                                "Show next line preview",
-                                "Display the upcoming lyric faintly underneath",
-                                studio.flag("lyricStrip.showNextLine", false),
-                                tokens
-                            ) { studio.setFlag("lyricStrip.showNextLine", it) }
-                            HorizontalDivider(color = tokens.divider)
-                            ExhaleSwitchRow(
-                                "Glass pill background",
-                                "Use a translucent rounded pill surface",
-                                studio.flag("lyricStrip.glass", true),
-                                tokens
-                            ) { studio.setFlag("lyricStrip.glass", it) }
-                        }
-                    } }
                 }
 
                 ExhaleSettingsRoute.APPEARANCE -> LazyColumn(state = listState,
@@ -517,9 +484,6 @@ fun ExhaleSettingsScreen(
                     contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, contentPadding.calculateBottomPadding() + 28.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    item("appearance_header") {
-                        ExhaleSectionLabel("THEMES", tokens)
-                    }
                     item("deck") {
                         ExhaleSettingsCard(tokens) {
                             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -705,7 +669,7 @@ private val playerLinks = listOf(
     SettingsEntry(ExhaleSettingsRoute.DESIGN, R.drawable.aura_settings_glyph_main_display,
         Color(0xfffa2d55), "Player design", "artwork cover square animated"),
     SettingsEntry(ExhaleSettingsRoute.LYRICS, R.drawable.aura_settings_glyph_lyrics,
-        Color(0xffaf52de), "Lyrics", "text size focus blur"),
+        Color(0xffaf52de), "Lyrics"),
     SettingsEntry(ExhaleSettingsRoute.GLASS, R.drawable.aura_settings_glyph_main_style, Color(0xff458dfa)),
     SettingsEntry(ExhaleSettingsRoute.COLLECTION_DESIGN, R.drawable.aura_settings_glyph_library,
         Color(0xfffa2d55), "Playlist & Album", "playlist album full bleed dynamic background artwork shuffle metadata track numbers")
@@ -797,36 +761,6 @@ private fun SettingsLinkRow(link: SettingsEntry, tokens: ThemeTokens, selected: 
             if (search && link.title != link.route.title) Text(link.route.title, color = tokens.secondaryText, fontSize = 12.sp)
         }
         Icon(Icons.Rounded.ChevronRight, null, tint = tokens.tertiaryText)
-    }
-}
-
-@Composable
-private fun SettingsSearch(query: String, change: (String) -> Unit, tokens: ThemeTokens, docked: Boolean) {
-    val focus = LocalFocusManager.current
-    var active by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        BasicTextField(query, change, singleLine = true, cursorBrush = SolidColor(tokens.accent),
-            textStyle = TextStyle(color = tokens.primaryText, fontSize = 16.sp),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
-            modifier = Modifier.weight(1f).onFocusChanged { active = it.isFocused }
-                .clip(if (docked) CircleShape else RoundedCornerShape(14.dp)).background(tokens.cardBackground)
-                .heightIn(min = if (docked) 52.dp else 44.dp).padding(horizontal = 12.dp),
-            decorationBox = { input ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Search, null, tint = tokens.secondaryText)
-                    Box(Modifier.weight(1f).padding(start = 8.dp)) {
-                        if (query.isEmpty()) Text("Search settings", color = tokens.secondaryText, fontSize = 16.sp)
-                        input()
-                    }
-                    if (query.isNotEmpty()) IconButton(onClick = { change("") }) {
-                        Icon(Icons.Rounded.Cancel, "Clear search", tint = tokens.secondaryText)
-                    }
-                }
-            })
-        if (active || query.isNotEmpty()) TextButton(onClick = { change(""); focus.clearFocus() }) {
-            Text("Cancel", color = tokens.accent)
-        }
     }
 }
 
@@ -1119,34 +1053,101 @@ private fun CollectionDesignPage(padding: PaddingValues, previewArtwork: String)
 
 private data class ExhaleEqPreset(
     val name: String,
-    val bass: Int,
-    val middle: Int,
-    val treble: Int
+    val bands: List<Int>
 )
 
+private val EqBandLabels = listOf("31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k")
+
 private val ExhaleEqPresets = listOf(
-    ExhaleEqPreset("Flat", 0, 0, 0),
-    ExhaleEqPreset("Bass Boost", 6, 0, 1),
-    ExhaleEqPreset("Vocal", -2, 4, 2),
-    ExhaleEqPreset("Acoustic", 3, 1, 3),
-    ExhaleEqPreset("Pop", 2, 1, 4),
-    ExhaleEqPreset("Electronic", 5, -1, 4),
-    ExhaleEqPreset("Rock", 4, 1, 3),
-    ExhaleEqPreset("Late Night", 2, -2, -3)
+    ExhaleEqPreset("Flat", listOf(0, 0, 0, 0, 0, 0, 0, 0, 0, 0)),
+    ExhaleEqPreset("Bass Boost", listOf(6, 5, 4, 2, 0, 0, 0, 1, 1, 1)),
+    ExhaleEqPreset("Vocal", listOf(-2, -2, -1, 1, 3, 4, 4, 2, 1, 0)),
+    ExhaleEqPreset("Acoustic", listOf(3, 3, 2, 1, 0, 1, 2, 3, 2, 1)),
+    ExhaleEqPreset("Pop", listOf(-1, 1, 3, 3, 1, 0, 1, 2, 3, 3)),
+    ExhaleEqPreset("Electronic", listOf(5, 4, 2, 0, -1, 0, 1, 3, 4, 5)),
+    ExhaleEqPreset("Rock", listOf(4, 3, 2, -1, -2, 0, 2, 3, 4, 4)),
+    ExhaleEqPreset("Late Night", listOf(3, 2, 1, 0, -1, -2, -2, -3, -3, -4))
 )
+
+private fun loadEqBands(prefs: android.content.SharedPreferences): List<Int> {
+    val raw = prefs.getString("eq_bands", null)
+    if (!raw.isNullOrBlank()) {
+        val parsed = raw.split(",").mapNotNull { it.trim().toIntOrNull()?.coerceIn(-12, 12) }
+        if (parsed.size == EqBandLabels.size) return parsed
+    }
+    val b = prefs.getInt("bass", 0)
+    val m = prefs.getInt("middle", 0)
+    val t = prefs.getInt("treble", 0)
+    return listOf(b, b, b, (b + m) / 2, m, m, (m + t) / 2, t, t, t)
+}
+
+private fun loadCustomEqPresets(prefs: android.content.SharedPreferences): List<ExhaleEqPreset> {
+    val raw = prefs.getString("eq_custom_presets", null).orEmpty()
+    if (raw.isBlank()) return emptyList()
+    return raw.split(";").mapNotNull { entry ->
+        val name = entry.substringBefore("=", "").trim()
+        val nums = entry.substringAfter("=", "").split(",").mapNotNull { it.toIntOrNull()?.coerceIn(-12, 12) }
+        if (name.isNotBlank() && nums.size == EqBandLabels.size) ExhaleEqPreset(name, nums) else null
+    }
+}
+
+private fun saveCustomEqPresets(prefs: android.content.SharedPreferences, list: List<ExhaleEqPreset>) {
+    val encoded = list.joinToString(";") { "${it.name}=${it.bands.joinToString(",")}" }
+    prefs.edit().putString("eq_custom_presets", encoded).apply()
+}
 
 @Composable
 private fun ExhaleEqualizerPanel(
     prefs: android.content.SharedPreferences,
     tokens: com.aman.auramusic.ui.theme.engine.ThemeTokens
 ) {
-    var bass by remember { mutableStateOf(prefs.getInt("bass", 0)) }
-    var middle by remember { mutableStateOf(prefs.getInt("middle", 0)) }
-    var treble by remember { mutableStateOf(prefs.getInt("treble", 0)) }
+    var bands by remember { mutableStateOf(loadEqBands(prefs)) }
+    var customPresets by remember { mutableStateOf(loadCustomEqPresets(prefs)) }
+    var showSaveDialog by remember { mutableStateOf(false) }
+    var presetName by remember { mutableStateOf("") }
 
-    fun save(b: Int = bass, m: Int = middle, t: Int = treble) {
-        bass = b; middle = m; treble = t
-        prefs.edit().putInt("bass", b).putInt("middle", m).putInt("treble", t).apply()
+    fun saveBands(next: List<Int>) {
+        val clamped = next.map { it.coerceIn(-12, 12) }
+        bands = clamped
+        val bassAvg = (clamped[0] + clamped[1] + clamped[2]) / 3
+        val midAvg = (clamped[4] + clamped[5]) / 2
+        val trebAvg = (clamped[7] + clamped[8] + clamped[9]) / 3
+        prefs.edit()
+            .putString("eq_bands", clamped.joinToString(","))
+            .putInt("bass", bassAvg)
+            .putInt("middle", midAvg)
+            .putInt("treble", trebAvg)
+            .apply()
+    }
+
+    if (showSaveDialog) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showSaveDialog = false },
+            title = { Text("Save EQ preset") },
+            text = {
+                androidx.compose.material3.OutlinedTextField(
+                    value = presetName,
+                    onValueChange = { presetName = it.take(20) },
+                    singleLine = true,
+                    placeholder = { Text("Preset name") }
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    val clean = presetName.replace(";", "").replace("=", "").trim()
+                    if (clean.isNotBlank()) {
+                        val updated = customPresets.filterNot { it.name.equals(clean, true) } + ExhaleEqPreset(clean, bands)
+                        customPresets = updated
+                        saveCustomEqPresets(prefs, updated)
+                    }
+                    presetName = ""
+                    showSaveDialog = false
+                }) { Text("Save") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { showSaveDialog = false }) { Text("Cancel") }
+            }
+        )
     }
 
     Column(
@@ -1158,10 +1159,10 @@ private fun ExhaleEqualizerPanel(
         androidx.compose.foundation.Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(84.dp)
+                .height(98.dp)
                 .clip(RoundedCornerShape(14.dp))
                 .background(tokens.divider.copy(alpha = 0.25f))
-                .padding(horizontal = 14.dp, vertical = 12.dp)
+                .padding(horizontal = 12.dp, vertical = 12.dp)
         ) {
             val midY = size.height / 2f
             drawLine(
@@ -1171,13 +1172,20 @@ private fun ExhaleEqualizerPanel(
                 strokeWidth = 1.5f
             )
             fun yFor(db: Int): Float = (midY - (db / 12f) * (size.height * 0.44f)).coerceIn(4f, size.height - 4f)
-            val p0 = androidx.compose.ui.geometry.Offset(0f, yFor(bass))
-            val p1 = androidx.compose.ui.geometry.Offset(size.width * 0.5f, yFor(middle))
-            val p2 = androidx.compose.ui.geometry.Offset(size.width, yFor(treble))
+            val pts = bands.mapIndexed { i, db ->
+                val x = if (bands.size > 1) i.toFloat() / (bands.size - 1) * size.width else size.width / 2f
+                androidx.compose.ui.geometry.Offset(x, yFor(db))
+            }
             val path = androidx.compose.ui.graphics.Path().apply {
-                moveTo(p0.x, p0.y)
-                quadraticTo(size.width * 0.25f, (p0.y + p1.y) / 2f, p1.x, p1.y)
-                quadraticTo(size.width * 0.75f, (p1.y + p2.y) / 2f, p2.x, p2.y)
+                if (pts.isNotEmpty()) {
+                    moveTo(pts.first().x, pts.first().y)
+                    for (i in 1 until pts.size) {
+                        val prev = pts[i - 1]
+                        val curr = pts[i]
+                        val cx = (prev.x + curr.x) / 2f
+                        cubicTo(cx, prev.y, cx, curr.y, curr.x, curr.y)
+                    }
+                }
             }
             val fill = androidx.compose.ui.graphics.Path().apply {
                 addPath(path)
@@ -1188,20 +1196,20 @@ private fun ExhaleEqualizerPanel(
             drawPath(
                 path = fill,
                 brush = androidx.compose.ui.graphics.Brush.verticalGradient(
-                    listOf(tokens.accent.copy(alpha = 0.28f), Color.Transparent)
+                    listOf(tokens.accent.copy(alpha = 0.30f), Color.Transparent)
                 )
             )
             drawPath(
                 path = path,
                 color = tokens.accent,
                 style = androidx.compose.ui.graphics.drawscope.Stroke(
-                    width = 4f,
+                    width = 3.5f,
                     cap = androidx.compose.ui.graphics.StrokeCap.Round
                 )
             )
-            listOf(p0, p1, p2).forEach { pt ->
-                drawCircle(color = tokens.accent, radius = 6.5f, center = pt)
-                drawCircle(color = Color.White, radius = 2.8f, center = pt)
+            pts.forEach { pt ->
+                drawCircle(color = tokens.accent, radius = 5f, center = pt)
+                drawCircle(color = Color.White, radius = 2.2f, center = pt)
             }
         }
         Row(
@@ -1210,38 +1218,117 @@ private fun ExhaleEqualizerPanel(
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            ExhaleEqPresets.forEach { preset ->
-                val active = bass == preset.bass && middle == preset.middle && treble == preset.treble
+            (ExhaleEqPresets + customPresets).forEach { preset ->
+                val active = bands == preset.bands
                 FilterChip(
                     selected = active,
-                    onClick = { save(preset.bass, preset.middle, preset.treble) },
+                    onClick = { saveBands(preset.bands) },
                     label = { Text(preset.name, maxLines = 1) }
                 )
             }
+            FilterChip(
+                selected = false,
+                onClick = { showSaveDialog = true },
+                label = { Text("+ Save") }
+            )
         }
-        @Composable
-        fun bandSlider(label: String, value: Int, onChange: (Int) -> Unit, onDone: () -> Unit) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(label, color = tokens.primaryText, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            bands.forEachIndexed { idx, value ->
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.width(38.dp)
+                ) {
                     Text(
-                        text = (if (value > 0) "+$value" else "$value") + " dB",
+                        text = if (value > 0) "+$value" else "$value",
                         color = tokens.accent,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                    var faderHeight by remember { mutableStateOf(1f) }
+                    fun updateFromY(y: Float) {
+                        val norm = (1f - (y / faderHeight.coerceAtLeast(1f))).coerceIn(0f, 1f)
+                        val db = (norm * 24f - 12f).toInt().coerceIn(-12, 12)
+                        val updated = bands.toMutableList()
+                        updated[idx] = db
+                        bands = updated
+                    }
+                    androidx.compose.foundation.Canvas(
+                        modifier = Modifier
+                            .width(28.dp)
+                            .height(118.dp)
+                            .pointerInput(idx) {
+                                faderHeight = size.height.toFloat()
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val change = event.changes.firstOrNull() ?: continue
+                                        if (change.pressed) {
+                                            updateFromY(change.position.y)
+                                            change.consume()
+                                        } else {
+                                            saveBands(bands)
+                                        }
+                                    }
+                                }
+                            }
+                    ) {
+                        val cx = size.width / 2f
+                        val pad = 8.dp.toPx()
+                        val usable = (size.height - pad * 2f).coerceAtLeast(1f)
+                        val midY = pad + usable / 2f
+                        val norm = ((value + 12f) / 24f).coerceIn(0f, 1f)
+                        val thumbY = pad + (1f - norm) * usable
+                        drawLine(
+                            color = tokens.secondaryText.copy(alpha = 0.25f),
+                            start = androidx.compose.ui.geometry.Offset(cx, pad),
+                            end = androidx.compose.ui.geometry.Offset(cx, size.height - pad),
+                            strokeWidth = 4.dp.toPx(),
+                            cap = androidx.compose.ui.graphics.StrokeCap.Round
+                        )
+                        drawLine(
+                            color = tokens.accent,
+                            start = androidx.compose.ui.geometry.Offset(cx, midY),
+                            end = androidx.compose.ui.geometry.Offset(cx, thumbY),
+                            strokeWidth = 4.dp.toPx(),
+                            cap = androidx.compose.ui.graphics.StrokeCap.Round
+                        )
+                        drawCircle(color = tokens.accent.copy(alpha = 0.24f), radius = 10.dp.toPx(), center = androidx.compose.ui.geometry.Offset(cx, thumbY))
+                        drawCircle(color = Color.White, radius = 6.5.dp.toPx(), center = androidx.compose.ui.geometry.Offset(cx, thumbY))
+                        drawCircle(color = tokens.accent, radius = 3.dp.toPx(), center = androidx.compose.ui.geometry.Offset(cx, thumbY))
+                    }
+                    Text(
+                        text = EqBandLabels[idx],
+                        color = tokens.secondaryText,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1
                     )
                 }
-                androidx.compose.material3.Slider(
-                    value = value.toFloat(),
-                    onValueChange = { onChange(it.toInt()) },
-                    valueRange = -12f..12f,
-                    onValueChangeFinished = onDone
-                )
             }
         }
-        bandSlider("Bass", bass, { bass = it }) { save() }
-        bandSlider("Midrange", middle, { middle = it }) { save() }
-        bandSlider("Treble", treble, { treble = it }) { save() }
+        if (customPresets.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                androidx.compose.material3.TextButton(onClick = {
+                    val activeCustom = customPresets.firstOrNull { it.bands == bands }
+                    val updated = if (activeCustom != null) customPresets - activeCustom else customPresets.dropLast(1)
+                    customPresets = updated
+                    saveCustomEqPresets(prefs, updated)
+                }) {
+                    Text("Remove custom preset", color = tokens.secondaryText, fontSize = 12.sp)
+                }
+            }
+        }
     }
 }
 

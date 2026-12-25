@@ -34,6 +34,10 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.*
 import com.aman.auramusic.online.model.OnlinePlaylist
+import com.aman.auramusic.ui.theme.MorphingGlassMenu
+import com.aman.auramusic.ui.theme.MorphingGlassMenuItem
+import com.aman.auramusic.ui.theme.engine.glassBackdropSource
+import com.aman.auramusic.ui.theme.engine.rememberGlassBackdropState
 import kotlinx.coroutines.launch
 
 internal val LocalAppleDownloadedIds = compositionLocalOf<Set<String>> { emptySet() }
@@ -50,7 +54,8 @@ internal fun AppleCollection(
     artistBio: ArtistBioData? = null,
     artistAudience: String? = null,
     similarArtists: List<YouTubeArtist> = emptyList(),
-    openArtist: ((String) -> Unit)? = null
+    openArtist: ((String) -> Unit)? = null,
+    onDownloadAll: ((List<OnlineSong>) -> Unit)? = null
 ) {
     val state = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -114,11 +119,13 @@ internal fun AppleCollection(
             state.animateScrollToItem(targetIndex)
         }
     }
+    val headerBackdrop = rememberGlassBackdropState(enabled = !collapsed)
+    headerBackdrop.sampling = !collapsed
     Box(modifier.fillMaxSize().background(pageBackground)) {
-        LazyColumn(Modifier.fillMaxSize(), state = state,
+        LazyColumn(Modifier.fillMaxSize().glassBackdropSource(headerBackdrop), state = state,
             contentPadding = PaddingValues(bottom = padding.calculateBottomPadding() + 28.dp)) {
             item(key = "hero") {
-                if (artist) {
+            if (artist) {
                     ExhaleArtistHero(
                         name = title,
                         portrait = artwork,
@@ -191,12 +198,15 @@ internal fun AppleCollection(
                 )
             }
             if (filteredSongs.isEmpty()) item(key = "empty") {
-                Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                    if (loading) CircularProgressIndicator(Modifier.size(28.dp), color = albumPalette.accent)
-                    else Text(
-                        if (trackFilter.isNotBlank()) "No matching tracks" else "No songs available",
-                        color = albumPalette.onBackgroundVariant
-                    )
+                if (loading) {
+                    CollectionTrackSkeleton(tint = albumPalette.onBackground, rows = 6)
+                } else {
+                    Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                        Text(
+                            if (trackFilter.isNotBlank()) "No matching tracks" else "No songs available",
+                            color = albumPalette.onBackgroundVariant
+                        )
+                    }
                 }
             }
             itemsIndexed(filteredSongs, key = { idx, song -> "song_${song.id}_$idx" }) { index, song ->
@@ -278,6 +288,54 @@ internal fun AppleCollection(
                     )
                 }
             }
+            if (!artist && songs.isNotEmpty()) {
+                item(key = "about-collection") {
+                    val minutes = songs.sumOf { it.durationSeconds } / 60
+                    val kind = if (subtitle.contains("Album", true) || subtitle.contains("Single", true)) "Album" else "Playlist"
+                    val artistsCount = songs.map { it.artist.trim().lowercase() }.filter { it.isNotBlank() }.distinct().size
+                    val years = songs.mapNotNull { it.year.trim().take(4).toIntOrNull() }.distinct().sorted()
+                    val yearSpan = when {
+                        years.isEmpty() -> null
+                        years.size == 1 -> "${years.first()}"
+                        else -> "${years.first()}–${years.last()}"
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 18.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(albumPalette.onBackground.copy(alpha = 0.08f))
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "About this $kind",
+                            color = albumPalette.onBackground,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = buildList {
+                                add("${songs.size} tracks")
+                                if (minutes > 0) add("$minutes min")
+                                if (artistsCount > 1) add("$artistsCount artists")
+                                if (yearSpan != null) add(yearSpan)
+                            }.joinToString(" · "),
+                            color = albumPalette.onBackgroundVariant,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        if (subtitle.isNotBlank()) {
+                            Text(
+                                text = subtitle,
+                                color = albumPalette.onBackgroundVariant,
+                                fontSize = 13.sp,
+                                lineHeight = 19.sp
+                            )
+                        }
+                    }
+                }
+            }
             if (artist) {
                 item(key = "biography") {
                     if (hasBioSection) {
@@ -321,21 +379,26 @@ internal fun AppleCollection(
         )
         if (!collapsed) {
             if (artist) {
-                ExhaleGlassPillRow(
-                    dark = dark || true,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .statusBarsPadding()
-                        .padding(end = 16.dp, top = 4.dp)
-                ) {
-                    IconButton(
-                        onClick = { more(title, "Artist") },
-                        modifier = Modifier.size(38.dp)
-                    ) {
-                        Icon(Icons.Rounded.MoreHoriz, "More", tint = Color.White, modifier = Modifier.size(21.dp))
+                val artistMenuItems = buildList {
+                    if (songs.isNotEmpty()) {
+                        add(
+                            MorphingGlassMenuItem("Shuffle", Icons.Rounded.Shuffle) {
+                                val shuffled = songs.shuffled()
+                                shuffled.firstOrNull()?.let { play(it, shuffled) }
+                            }
+                        )
                     }
-                    IconButton(
-                        onClick = {
+                    if (save != null) {
+                        add(
+                            MorphingGlassMenuItem(
+                                label = if (saved) "Remove from Library" else "Add to Library",
+                                icon = if (saved) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                                onClick = save
+                            )
+                        )
+                    }
+                    add(
+                        MorphingGlassMenuItem("Share", Icons.Rounded.IosShare) {
                             val send = android.content.Intent(android.content.Intent.ACTION_SEND)
                                 .setType("text/plain")
                                 .putExtra(
@@ -343,29 +406,71 @@ internal fun AppleCollection(
                                     "$title on YouTube Music: https://music.youtube.com/search?q=${android.net.Uri.encode(title)}"
                                 )
                             context.startActivity(android.content.Intent.createChooser(send, "Share $title"))
-                        },
-                        modifier = Modifier.size(38.dp)
-                    ) {
-                        Icon(Icons.Rounded.IosShare, "Share", tint = Color.White, modifier = Modifier.size(19.dp))
-                    }
+                        }
+                    )
+                }
+                if (artistMenuItems.isNotEmpty()) {
+                    MorphingGlassMenu(
+                        items = artistMenuItems,
+                        backdrop = headerBackdrop,
+                        collapsedIcon = Icons.Rounded.MoreHoriz,
+                        contentDescription = "More",
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .statusBarsPadding()
+                            .padding(end = 16.dp, top = 4.dp)
+                    )
                 }
             } else if (showMore) {
-                ExhaleGlassCircleButton(
-                    onClick = { more(title, subtitle) },
+                val isAlbumCollection = subtitle.contains("Album", ignoreCase = true) ||
+                    subtitle.contains("Single", ignoreCase = true)
+                val artistTarget = songs.firstOrNull()?.artist.orEmpty()
+                val collectionMenuItems = buildList {
+                    if (onDownloadAll != null) {
+                        add(
+                            MorphingGlassMenuItem("Download", Icons.Rounded.Download) {
+                                if (songs.isNotEmpty()) {
+                                    onDownloadAll(songs)
+                                } else {
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        if (loading) "Tracks are still loading…" else "No tracks to download",
+                                        android.widget.Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                        )
+                    }
+                    if (isAlbumCollection && artistTarget.isNotBlank() && openArtist != null) {
+                        add(
+                            MorphingGlassMenuItem("Go to Artist", Icons.Rounded.Person) {
+                                openArtist(artistTarget)
+                            }
+                        )
+                    }
+                    add(
+                        MorphingGlassMenuItem("Share", Icons.Rounded.IosShare) {
+                            val query = "$title $subtitle".trim()
+                            val send = android.content.Intent(android.content.Intent.ACTION_SEND)
+                                .setType("text/plain")
+                                .putExtra(
+                                    android.content.Intent.EXTRA_TEXT,
+                                    "$title${if (subtitle.isNotBlank()) " • $subtitle" else ""} — https://music.youtube.com/search?q=${android.net.Uri.encode(query)}"
+                                )
+                            context.startActivity(android.content.Intent.createChooser(send, "Share $title"))
+                        }
+                    )
+                }
+                MorphingGlassMenu(
+                    items = collectionMenuItems,
+                    backdrop = headerBackdrop,
+                    collapsedIcon = Icons.Rounded.MoreHoriz,
                     contentDescription = "More options",
-                    dark = dark || true,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .statusBarsPadding()
                         .padding(end = 16.dp, top = 4.dp)
-                ) {
-                    Icon(
-                        Icons.Rounded.MoreHoriz,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
+                )
             }
         }
     }

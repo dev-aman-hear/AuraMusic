@@ -1,6 +1,6 @@
 package com.aman.auramusic.ui.applemusic
 
-import android.os.Build
+import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
@@ -40,7 +40,6 @@ import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DragIndicator
-import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
@@ -71,10 +70,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -84,12 +82,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import com.aman.auramusic.online.lyrics.model.LyricsLine
+import com.aman.auramusic.online.lyrics.model.SongLyrics
 import com.aman.auramusic.ui.theme.engine.AuraNavDestination
 import com.aman.auramusic.ui.theme.engine.AuraNavStyle
-import com.aman.auramusic.ui.theme.engine.NavBackground
 import com.aman.auramusic.ui.theme.engine.NavColorSource
 import com.aman.auramusic.ui.theme.engine.NavIndicator
-import com.aman.auramusic.ui.theme.engine.NavIndicatorTone
 import com.aman.auramusic.ui.theme.engine.NavLabelMode
 import com.aman.auramusic.ui.theme.engine.NavMotion
 import com.aman.auramusic.ui.theme.engine.NavStyleSpec
@@ -145,7 +143,7 @@ fun NavigationStudioOverlay(
     modifier: Modifier = Modifier
 ) {
     val tokens = ThemeProvider.tokens
-    val haptics = LocalHapticFeedback.current
+    val view = LocalView.current
     val latest by rememberUpdatedState(settings)
     var draft by remember { mutableStateOf<NavTuning?>(null) }
     var confirmRestore by remember { mutableStateOf(false) }
@@ -184,7 +182,7 @@ fun NavigationStudioOverlay(
         val next = workingOrder.toMutableList().apply { add(target, removeAt(index)) }
         workingOrder = next
         commit(tuning.copy(order = next))
-        if (tuning.haptics) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        if (tuning.haptics) view.performNavHaptic()
     }
 
     Box(
@@ -289,7 +287,7 @@ fun NavigationStudioOverlay(
                                     if (option != latest.style) {
                                         draft = null
                                         onUpdate(latest.withStyle(option))
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        view.performNavHaptic()
                                     }
                                 }
                             )
@@ -318,7 +316,7 @@ fun NavigationStudioOverlay(
                             letterSpacing = 0.8.sp
                         )
                         Text(
-                            text = "Hold the drag handle or tap arrows to reorder tabs. Home and Search stay pinned.",
+                            text = "Hold the drag handle or tap arrows to reorder any tab. Home and Search are always shown.",
                             color = tokens.tertiaryText,
                             fontSize = 12.sp
                         )
@@ -361,7 +359,7 @@ fun NavigationStudioOverlay(
                                         onDragStart = {
                                             dragging = dest
                                             dragOffset = 0f
-                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS, HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING)
                                         },
                                         onDragEnd = {
                                             dragging = null
@@ -379,7 +377,7 @@ fun NavigationStudioOverlay(
                                             navReorderStep(workingOrder, dest, dragOffset, rowHeights)?.let { (nextOrder, nextOffset) ->
                                                 workingOrder = nextOrder
                                                 dragOffset = nextOffset
-                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                view.performNavHaptic(dragTick = true)
                                             }
                                         }
                                     )
@@ -425,14 +423,18 @@ fun NavigationStudioOverlay(
                         }
                         if (isEssential) {
                             Box(
-                                modifier = Modifier.padding(horizontal = 10.dp),
+                                modifier = Modifier
+                                    .padding(horizontal = 6.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(tokens.inputBackground)
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Lock,
-                                    contentDescription = "Pinned",
-                                    tint = tokens.tertiaryText,
-                                    modifier = Modifier.size(18.dp)
+                                Text(
+                                    text = "Always on",
+                                    color = tokens.secondaryText,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.SemiBold
                                 )
                             }
                         } else {
@@ -457,7 +459,7 @@ fun NavigationStudioOverlay(
                         onClick = {
                             draft = null
                             onUpdate(latest.resetStyle(latest.style))
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            view.performNavHaptic()
                         },
                         enabled = hasChanges,
                         modifier = Modifier
@@ -519,110 +521,14 @@ private fun LazyListScope.navStudioOptionGroups(
     commit: (NavTuning) -> Unit
 ) {
     if (style.floating) {
-        item(key = "group-exhale-optics") {
-            NavStudioGroupCard("Exhale Glass Optics", tokens) {
-                NavGroupCaption("Glass Presets", tokens)
-                val presets = listOf(
-                    "Exhale Clear" to tuning.copy(
-                        blurDp = 9, vibrancy = 180, lensHeight = 60, lensAmount = 69,
-                        rimOpacity = 58, puckOpacity = 26, opacity = 56, depthEffect = true,
-                        chromaticAberration = false, liftedPill = true
-                    ),
-                    "Balanced" to tuning.copy(
-                        blurDp = 12, vibrancy = 140, lensHeight = 52, lensAmount = 58,
-                        rimOpacity = 55, puckOpacity = 24, opacity = 66, depthEffect = true,
-                        chromaticAberration = false, liftedPill = true
-                    ),
-                    "Frosted" to tuning.copy(
-                        blurDp = 20, vibrancy = 115, lensHeight = 36, lensAmount = 32,
-                        rimOpacity = 42, puckOpacity = 28, opacity = 82, depthEffect = false,
-                        chromaticAberration = false, liftedPill = true
-                    ),
-                    "Prism" to tuning.copy(
-                        blurDp = 8, vibrancy = 195, lensHeight = 76, lensAmount = 88,
-                        rimOpacity = 78, puckOpacity = 22, opacity = 54, depthEffect = true,
-                        chromaticAberration = true, liftedPill = true
-                    )
-                )
-                NavChipRow(
-                    options = presets,
-                    selected = presets.firstOrNull { (_, p) ->
-                        p.blurDp == tuning.blurDp &&
-                            p.lensAmount == tuning.lensAmount &&
-                            p.chromaticAberration == tuning.chromaticAberration &&
-                            p.depthEffect == tuning.depthEffect
-                    } ?: ("" to tuning),
-                    label = { it.first },
-                    tokens = tokens,
-                    onSelect = { commit(it.second) }
-                )
-                NavStudioSliderRow(
-                    title = "Glass Blur",
-                    value = tuning.blurDp,
-                    range = NavTuning.BLUR_RANGE,
-                    unit = "dp",
-                    tokens = tokens,
-                    onPreview = { preview(tuning.copy(blurDp = it)) },
-                    onCommit = { commit(tuning.copy(blurDp = it)) }
-                )
-                NavStudioSliderRow(
-                    title = "Vibrancy",
-                    value = tuning.vibrancy,
-                    range = NavTuning.VIBRANCY_RANGE,
-                    unit = "%",
-                    tokens = tokens,
-                    onPreview = { preview(tuning.copy(vibrancy = it)) },
-                    onCommit = { commit(tuning.copy(vibrancy = it)) }
-                )
-                NavStudioSliderRow(
-                    title = "Lens Height",
-                    value = tuning.lensHeight,
-                    range = 0..100,
-                    unit = "%",
-                    tokens = tokens,
-                    onPreview = { preview(tuning.copy(lensHeight = it)) },
-                    onCommit = { commit(tuning.copy(lensHeight = it)) }
-                )
-                NavStudioSliderRow(
-                    title = "Refraction Amount",
-                    value = tuning.lensAmount,
-                    range = 0..100,
-                    unit = "%",
-                    tokens = tokens,
-                    onPreview = { preview(tuning.copy(lensAmount = it)) },
-                    onCommit = { commit(tuning.copy(lensAmount = it)) }
-                )
-                NavStudioSliderRow(
-                    title = "Rim Highlight",
-                    value = tuning.rimOpacity,
-                    range = 0..100,
-                    unit = "%",
-                    tokens = tokens,
-                    onPreview = { preview(tuning.copy(rimOpacity = it)) },
-                    onCommit = { commit(tuning.copy(rimOpacity = it)) }
-                )
-                NavStudioSliderRow(
-                    title = "Pill Fill Opacity",
-                    value = tuning.puckOpacity,
-                    range = NavTuning.PUCK_OPACITY_RANGE,
-                    unit = "%",
-                    tokens = tokens,
-                    onPreview = { preview(tuning.copy(puckOpacity = it)) },
-                    onCommit = { commit(tuning.copy(puckOpacity = it)) }
-                )
+        item(key = "group-capsule-options") {
+            NavStudioGroupCard("Capsule Options", tokens) {
                 NavStudioToggleRow(
                     title = "3D Depth Bend",
-                    subtitle = "Radial corner lens curvature from Exhale Glass",
+                    subtitle = "Radial corner lens curvature",
                     checked = tuning.depthEffect,
                     tokens = tokens,
                     onCheckedChange = { commit(tuning.copy(depthEffect = it)) }
-                )
-                NavStudioToggleRow(
-                    title = "Chromatic Dispersion",
-                    subtitle = "Subtle RGB prism split along refracted rims",
-                    checked = tuning.chromaticAberration,
-                    tokens = tokens,
-                    onCheckedChange = { commit(tuning.copy(chromaticAberration = it)) }
                 )
                 NavStudioToggleRow(
                     title = "Lifted Glass Pill",
@@ -662,23 +568,17 @@ private fun LazyListScope.navStudioOptionGroups(
                 tokens = tokens,
                 onSelect = { commit(tuning.copy(indicator = it)) }
             )
-            NavGroupCaption("Indicator Tone", tokens)
-            NavChipRow(
-                options = NavIndicatorTone.entries,
-                selected = tuning.indicatorTone,
-                label = { it.label },
-                tokens = tokens,
-                onSelect = { commit(tuning.copy(indicatorTone = it)) }
-            )
-            NavStudioSliderRow(
-                title = "Indicator Size",
-                value = tuning.indicatorScale,
-                range = NavTuning.INDICATOR_SCALE_RANGE,
-                unit = "%",
-                tokens = tokens,
-                onPreview = { preview(tuning.copy(indicatorScale = it)) },
-                onCommit = { commit(tuning.copy(indicatorScale = it)) }
-            )
+            if (tuning.indicator != NavIndicator.None) {
+                NavStudioSliderRow(
+                    title = "Indicator Size",
+                    value = tuning.indicatorScale,
+                    range = NavTuning.INDICATOR_SCALE_RANGE,
+                    unit = "%",
+                    tokens = tokens,
+                    onPreview = { preview(tuning.copy(indicatorScale = it)) },
+                    onCommit = { commit(tuning.copy(indicatorScale = it)) }
+                )
+            }
         }
     }
 
@@ -721,15 +621,9 @@ private fun LazyListScope.navStudioOptionGroups(
                 selected = tuning.colorSource,
                 label = { it.label },
                 tokens = tokens,
+                singleRow = true,
                 onSelect = { commit(tuning.copy(colorSource = it)) }
             )
-            if (tuning.colorSource == NavColorSource.Dynamic && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-                Text(
-                    text = "Wallpaper dynamic colors require Android 12+. Falling back to active theme accent.",
-                    color = tokens.tertiaryText,
-                    fontSize = 11.5.sp
-                )
-            }
             if (tuning.colorSource == NavColorSource.Artwork) {
                 Text(
                     text = "Tints the bar dynamically using colors extracted from the currently playing song.",
@@ -763,17 +657,6 @@ private fun LazyListScope.navStudioOptionGroups(
                     onSelect = { commit(tuning.copy(background = it)) }
                 )
             }
-            if (tuning.background == NavBackground.Translucent) {
-                NavStudioSliderRow(
-                    title = "Glass Opacity",
-                    value = tuning.opacity,
-                    range = NavTuning.OPACITY_RANGE,
-                    unit = "%",
-                    tokens = tokens,
-                    onPreview = { preview(tuning.copy(opacity = it)) },
-                    onCommit = { commit(tuning.copy(opacity = it)) }
-                )
-            }
             Text(
                 text = "Contrast clamping automatically keeps icons and labels readable over any color.",
                 color = tokens.tertiaryText,
@@ -782,73 +665,24 @@ private fun LazyListScope.navStudioOptionGroups(
         }
     }
 
-    item(key = "group-size") {
-        NavStudioGroupCard("Size & Geometry", tokens) {
-            NavStudioSliderRow(
-                title = "Bar Height",
-                value = tuning.heightDp,
-                range = spec.height,
-                unit = "dp",
-                tokens = tokens,
-                onPreview = { preview(tuning.copy(heightDp = it)) },
-                onCommit = { commit(tuning.copy(heightDp = it)) }
-            )
-            if (spec.corner.last > spec.corner.first) {
-                NavStudioSliderRow(
-                    title = "Corner Radius",
-                    value = tuning.cornerDp,
-                    range = spec.corner,
-                    unit = "dp",
+    item(key = "group-motion") {
+        val view = LocalView.current
+        NavStudioGroupCard(if (style.floating) "Motion & Haptics" else "Haptics", tokens) {
+            if (style.floating) {
+                NavStudioMotionSlider(
+                    selected = tuning.motion,
                     tokens = tokens,
-                    onPreview = { preview(tuning.copy(cornerDp = it)) },
-                    onCommit = { commit(tuning.copy(cornerDp = it)) }
+                    onSelect = { commit(tuning.copy(motion = it)) }
                 )
             }
-            NavStudioSliderRow(
-                title = "Item Spacing",
-                value = tuning.spacingDp,
-                range = NavTuning.SPACING_RANGE,
-                unit = "dp",
-                tokens = tokens,
-                onPreview = { preview(tuning.copy(spacingDp = it)) },
-                onCommit = { commit(tuning.copy(spacingDp = it)) }
-            )
-            NavStudioSliderRow(
-                title = "Inner Padding",
-                value = tuning.paddingDp,
-                range = NavTuning.PADDING_RANGE,
-                unit = "dp",
-                tokens = tokens,
-                onPreview = { preview(tuning.copy(paddingDp = it)) },
-                onCommit = { commit(tuning.copy(paddingDp = it)) }
-            )
-        }
-    }
-
-    item(key = "group-motion") {
-        NavStudioGroupCard("Motion & Haptics", tokens) {
-            NavChipRow(
-                options = NavMotion.entries,
-                selected = tuning.motion,
-                label = { it.label },
-                tokens = tokens,
-                onSelect = { commit(tuning.copy(motion = it)) }
-            )
-            if (tuning.motion != NavMotion.Off && tuning.motion != NavMotion.Minimal) {
-                NavStudioSliderRow(
-                    title = "Animation Intensity",
-                    value = tuning.intensity,
-                    range = 0..100,
-                    unit = "%",
-                    tokens = tokens,
-                    onPreview = { preview(tuning.copy(intensity = it)) },
-                    onCommit = { commit(tuning.copy(intensity = it)) }
-                )
+            val toggleHaptics: (Boolean) -> Unit = { enabled ->
+                commit(tuning.copy(haptics = enabled))
+                if (enabled) view.performNavHaptic()
             }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { commit(tuning.copy(haptics = !tuning.haptics)) }
+                    .clickable { toggleHaptics(!tuning.haptics) }
                     .padding(top = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
@@ -861,18 +695,55 @@ private fun LazyListScope.navStudioOptionGroups(
                         fontWeight = FontWeight.Medium
                     )
                     Text(
-                        text = "Subtle tick when switching or dragging tabs",
+                        text = "Crisp tick when switching or dragging tabs",
                         color = tokens.secondaryText,
                         fontSize = 11.5.sp
                     )
                 }
                 Switch(
                     checked = tuning.haptics,
-                    onCheckedChange = { commit(tuning.copy(haptics = it)) },
+                    onCheckedChange = toggleHaptics,
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = tokens.onAccent,
                         checkedTrackColor = tokens.accent
                     )
+                )
+            }
+        }
+    }
+
+    item(key = "group-lyric-strip") {
+        val studio = LocalPlayerStudio.current
+        val stripEnabled = studio.flag("lyricStrip.enabled", true)
+        NavStudioGroupCard("Live Lyric Strip", tokens) {
+            NavStudioToggleRow(
+                title = "Live lyric strip",
+                subtitle = "Show the current synced line above the mini-player",
+                checked = stripEnabled,
+                tokens = tokens,
+                onCheckedChange = { studio.setFlag("lyricStrip.enabled", it) }
+            )
+            if (stripEnabled) {
+                NavStudioToggleRow(
+                    title = "Auto-hide without lyrics",
+                    subtitle = "Hide the strip when a song has no synced lyrics",
+                    checked = studio.flag("lyricStrip.hideWhenEmpty", true),
+                    tokens = tokens,
+                    onCheckedChange = { studio.setFlag("lyricStrip.hideWhenEmpty", it) }
+                )
+                NavStudioToggleRow(
+                    title = "Show next line preview",
+                    subtitle = "Display the upcoming lyric faintly underneath",
+                    checked = studio.flag("lyricStrip.showNextLine", false),
+                    tokens = tokens,
+                    onCheckedChange = { studio.setFlag("lyricStrip.showNextLine", it) }
+                )
+                NavStudioToggleRow(
+                    title = "Glass pill background",
+                    subtitle = "Use a translucent rounded pill surface",
+                    checked = studio.flag("lyricStrip.glass", true),
+                    tokens = tokens,
+                    onCheckedChange = { studio.setFlag("lyricStrip.glass", it) }
                 )
             }
         }
@@ -935,20 +806,40 @@ private fun NavStudioStage(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            repeat(3) { idx ->
+            listOf(activeArtwork.primary, tokens.accent, activeArtwork.secondary).forEachIndexed { idx, tint ->
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(44.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(tokens.accent.copy(alpha = (0.24f - idx * 0.06f).coerceAtLeast(0.08f)))
+                        .height(62.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(
+                                    tint.copy(alpha = 0.42f - idx * 0.06f),
+                                    tokens.cardBackground.copy(alpha = 0.65f)
+                                )
+                            )
+                        )
+                        .border(0.6.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(14.dp))
                 )
             }
         }
-        Spacer(modifier = Modifier.height(6.dp))
+        val demoLyrics = remember {
+            SongLyrics(
+                trackName = "Midnight Echoes",
+                artistName = "Luna",
+                lines = listOf(
+                    LyricsLine("We drift beneath the neon glow", 0L, 4000L),
+                    LyricsLine("Chasing rhythms soft and slow", 4000L, 8000L),
+                    LyricsLine("Every heartbeat starts to fade", 8000L, 12000L)
+                ),
+                isSynced = true
+            )
+        }
+        Spacer(modifier = Modifier.height(4.dp))
         val stageMorph by animateFloatAsState(
             targetValue = if (previewCompact) 1f else 0f,
             animationSpec = if (previewCompact) {
@@ -967,11 +858,17 @@ private fun NavStudioStage(
             )
         }
         CompositionLocalProvider(LocalNavArtworkSeed provides activeArtwork) {
-            Box(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = if (settings.style.floating) 12.dp else 0.dp)
+                    .padding(bottom = if (settings.style.floating) 14.dp else 0.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
+                LiveLyricStrip(
+                    lyrics = demoLyrics,
+                    positionMs = 1500L,
+                    onClick = {}
+                )
                 if (settings.style.floating) {
                     LiquidCapsuleDockMorphContainer(
                         settings = settings,
@@ -1138,12 +1035,10 @@ private fun <T> NavChipRow(
     selected: T,
     label: (T) -> String,
     tokens: ThemeTokens,
+    singleRow: Boolean = false,
     onSelect: (T) -> Unit
 ) {
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp)
-    ) {
+    val chips: @Composable () -> Unit = {
         options.forEach { option ->
             val active = option == selected
             FilterChip(
@@ -1184,6 +1079,85 @@ private fun <T> NavChipRow(
                 ),
                 shape = RoundedCornerShape(12.dp)
             )
+        }
+    }
+    if (singleRow) {
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) { chips() }
+    } else {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) { chips() }
+    }
+}
+
+@Composable
+private fun NavStudioMotionSlider(
+    selected: NavMotion,
+    tokens: ThemeTokens,
+    onSelect: (NavMotion) -> Unit
+) {
+    val options = NavMotion.entries
+    val selectedIndex = options.indexOf(selected).coerceAtLeast(0)
+    var sliderPos by remember(selectedIndex) { mutableFloatStateOf(selectedIndex.toFloat()) }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Slide Speed",
+                color = tokens.primaryText,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Medium
+            )
+            Text(
+                text = selected.label,
+                color = tokens.accent,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        Slider(
+            value = sliderPos,
+            onValueChange = {
+                sliderPos = it
+                val next = options[it.roundToInt().coerceIn(0, options.lastIndex)]
+                if (next != selected) onSelect(next)
+            },
+            onValueChangeFinished = {
+                val snapped = options[sliderPos.roundToInt().coerceIn(0, options.lastIndex)]
+                sliderPos = options.indexOf(snapped).toFloat()
+                if (snapped != selected) onSelect(snapped)
+            },
+            valueRange = 0f..options.lastIndex.toFloat(),
+            steps = (options.size - 2).coerceAtLeast(0),
+            colors = SliderDefaults.colors(
+                thumbColor = tokens.accent,
+                activeTrackColor = tokens.accent,
+                inactiveTrackColor = tokens.progressTrack
+            )
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            options.forEach { option ->
+                val active = option == selected
+                Text(
+                    text = option.label,
+                    color = if (active) tokens.accent else tokens.secondaryText,
+                    fontSize = 11.5.sp,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                    modifier = Modifier
+                        .clickable { onSelect(option) }
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                )
+            }
         }
     }
 }

@@ -91,7 +91,7 @@ private fun DockedSkinMiniPlayer(
     val tokens = com.aman.auramusic.ui.theme.engine.ThemeProvider.tokens
     val isSpotify = tokens.preset == com.aman.auramusic.ui.theme.engine.ThemePreset.SPOTIFY
     val isYtm = tokens.preset == com.aman.auramusic.ui.theme.engine.ThemePreset.YOUTUBE_MUSIC
-    val isApple = tokens.preset == com.aman.auramusic.ui.theme.engine.ThemePreset.APPLE_MUSIC
+    val isClassicFlat = !isSpotify
     val palette = rememberArtworkPalette(
         artworkUrl = track.artworkUrl,
         dynamicColorsEnabled = isSpotify && !track.artworkUrl.isNullOrBlank(),
@@ -107,42 +107,23 @@ private fun DockedSkinMiniPlayer(
         label = "docked_mini_bg"
     )
     val auraTokens = com.aman.auramusic.ui.theme.auratokens.AuraTheme.tokens
-    val shape = when {
-        isApple -> auraTokens.capsuleShape
-        isSpotify -> auraTokens.cardShape
-        else -> RoundedCornerShape(0.dp)
-    }
-    val horizontalInset = when {
-        isApple -> 20.dp
-        isSpotify -> 8.dp
-        else -> 0.dp
-    }
-    val artworkCorner = if (isApple) 5.dp else auraTokens.thumbnailCornerRadius
-    val containerColor = when {
-        isApple -> com.aman.auramusic.ui.themes.applemusic.AppleMusicDesign.chrome
-        isSpotify -> animatedContainer
-        else -> tokens.miniPlayerBackground
-    }
+    val shape = if (isSpotify) auraTokens.cardShape else RoundedCornerShape(0.dp)
+    val horizontalInset = if (isSpotify) 8.dp else 0.dp
+    val artworkCorner = if (isClassicFlat) 6.dp else auraTokens.thumbnailCornerRadius
+    val containerColor = if (isSpotify) animatedContainer else tokens.miniPlayerBackground
     val haptics = LocalHapticFeedback.current
     var dragOffsetX by remember(track.title) { mutableFloatStateOf(0f) }
+
+    val surfaceModifier = Modifier
+        .clip(shape)
+        .background(containerColor)
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = horizontalInset)
-            .height(if (isApple) 48.dp else AppleMusicTokens.MiniPlayerHeight)
-            .then(
-                if (auraTokens.cardElevation > 0.dp) {
-                    Modifier.shadow(auraTokens.cardElevation, shape)
-                } else Modifier
-            )
-            .clip(shape)
-            .background(containerColor)
-            .then(
-                if (auraTokens.cardBorderWidth > 0.dp && isApple) {
-                    Modifier.border(0.5.dp, com.aman.auramusic.ui.themes.applemusic.AppleMusicDesign.chromeStroke, shape)
-                } else Modifier
-            )
+            .height(AppleMusicTokens.MiniPlayerHeight)
+            .then(surfaceModifier)
             .pointerInput(track.title) {
                 detectHorizontalDragGestures(
                     onHorizontalDrag = { change, dragAmount ->
@@ -171,7 +152,7 @@ private fun DockedSkinMiniPlayer(
                 onClick = onExpand
             )
     ) {
-        if (isYtm) {
+        if (isClassicFlat) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -188,7 +169,7 @@ private fun DockedSkinMiniPlayer(
         ) {
             if (!LocalPlayerStudio.current.flag("hideThumb")) {
             EmptyArtworkPlaceholder(
-                modifier = Modifier.size(if (isApple) 36.dp else 40.dp),
+                modifier = Modifier.size(40.dp),
                 artworkUrl = track.artworkUrl,
                 cornerRadius = LocalPlayerStudio.current.get("thumbRadius", artworkCorner.value.toInt()).dp,
                 iconSize = 20.dp
@@ -201,9 +182,9 @@ private fun DockedSkinMiniPlayer(
                 Text(
                     text = track.title,
                     color = auraTokens.primaryText,
-                    fontSize = if (isApple) 12.sp else 14.sp,
+                    fontSize = 14.sp,
                     lineHeight = 16.sp,
-                    fontWeight = if (isApple) FontWeight.Medium else FontWeight.SemiBold,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
@@ -248,11 +229,12 @@ private fun DockedSkinMiniPlayer(
         }
 
         // Bottom progress indicator line strictly from AuraTheme.tokens
+        val progressColor = if (isSpotify || isYtm) auraTokens.progressBarAccent else tokens.accent
         Box(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .fillMaxWidth()
-                .padding(horizontal = if (isSpotify || isApple) 12.dp else 0.dp)
+                .padding(horizontal = if (isSpotify) 12.dp else 0.dp)
                 .height(2.dp)
                 .background(auraTokens.divider)
         ) {
@@ -260,7 +242,7 @@ private fun DockedSkinMiniPlayer(
                 modifier = Modifier
                     .fillMaxWidth(track.progress.coerceIn(0f, 1f))
                     .fillMaxHeight()
-                    .background(auraTokens.progressBarAccent)
+                    .background(progressColor)
             )
         }
     }

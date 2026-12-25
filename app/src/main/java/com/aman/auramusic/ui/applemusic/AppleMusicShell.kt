@@ -34,6 +34,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -45,6 +47,25 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.LibraryAdd
+import androidx.compose.material.icons.rounded.LibraryAddCheck
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
@@ -230,6 +251,9 @@ fun AppleMusicShell(
     }
     var glassRefractionEnabled by remember {
         mutableStateOf(ThemeRepository.loadGlassRefraction(context))
+    }
+    var glassConfig by remember {
+        mutableStateOf(ThemeRepository.loadAuraGlassConfig(context))
     }
     var dynamicColorsEnabled by remember { mutableStateOf(AppleMusicLibraryStore.loadDynamicColors(context)) }
     var animatedArtwork by remember { mutableStateOf(AppleMusicLibraryStore.animatedArtwork(context)) }
@@ -908,6 +932,31 @@ fun AppleMusicShell(
     }
     var openLibraryCategory by remember { mutableStateOf<String?>(null) }
     var optionsTrack by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var optionsCollectionSongs by remember { mutableStateOf<List<OnlineSong>>(emptyList()) }
+    var playlistPickerSong by remember { mutableStateOf<OnlineSong?>(null) }
+    var newPlaylistPromptSong by remember { mutableStateOf<OnlineSong?>(null) }
+    val downloadAllTracks: (List<OnlineSong>) -> Unit = { batch ->
+        if (batch.isNotEmpty()) {
+            android.widget.Toast.makeText(
+                context,
+                "Queueing ${batch.size} track${if (batch.size == 1) "" else "s"} in background…",
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
+            val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+            downloadCoordinator.enqueueAll(batch) { queued, skipped ->
+                val msg = buildString {
+                    if (queued > 0) append("Queued $queued track${if (queued == 1) "" else "s"}")
+                    if (skipped > 0) {
+                        if (isNotEmpty()) append(" · ")
+                        append("$skipped unavailable")
+                    }
+                }.ifBlank { "All tracks already downloaded" }
+                mainHandler.post {
+                    android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
 
     LaunchedEffect(openPlaylist, openArtist, localOnlyMode) {
         if (localOnlyMode) return@LaunchedEffect
@@ -1235,7 +1284,9 @@ fun AppleMusicShell(
             }
         }
     }
-    val displaySong = if (localOnlyMode) currentSong?.takeIf { it.source == AudioSource.LOCAL } else currentSong ?: recentlyPlayedSongs.firstOrNull()
+    val displaySong = if (localOnlyMode) {
+        currentSong?.takeIf { it.source == AudioSource.LOCAL || it.extractorTier == "Offline Download" }
+    } else currentSong ?: recentlyPlayedSongs.firstOrNull()
     val handleTogglePlayPause: () -> Unit = {
         if (currentSong != null) {
             playbackManager.togglePlayPause()
@@ -1318,7 +1369,8 @@ fun AppleMusicShell(
         preset = ThemePreset.fromLegacySkin(appSkin),
         themeMode = themeMode,
         navBarStyle = navBarStyle,
-        glassStyle = studio.glass(effectiveGlassStyle)
+        glassStyle = studio.glass(effectiveGlassStyle),
+        glassConfig = glassConfig
     ) {
         val activeThemeTokens = ThemeProvider.tokens
         val view = androidx.compose.ui.platform.LocalView.current
@@ -1352,12 +1404,20 @@ fun AppleMusicShell(
         val usesFloatingNav = activeNavStyle.floating
         val canCollapseDock = activeNavStyle.floating && studio.flag("g.collapse", activeNavTuning.scrollCollapse)
         val needsBackdropGlass = activeNavStyle.floating ||
-            activeNavTuning.background == NavBackground.Translucent
+            activeNavTuning.background == NavBackground.Translucent ||
+            activeThemeTokens.preset == ThemePreset.APPLE_MUSIC
         val glassBackdropState = rememberGlassBackdropState(
             enabled = !themedDock && needsBackdropGlass && !isPlayerExpanded && !openNavigationStudio,
-            allowOutsideThemePreset = activeNavStyle.floating
+            allowOutsideThemePreset = activeNavStyle.floating || activeThemeTokens.preset == ThemePreset.APPLE_MUSIC
         )
         glassBackdropState.sampling = !themedDock && needsBackdropGlass && !isPlayerExpanded && !openNavigationStudio
+        var playerPopupOpen by remember { mutableStateOf(false) }
+        val playerBackdropState = rememberGlassBackdropState(
+            enabled = isPlayerExpanded && activeThemeTokens.preset == ThemePreset.APPLE_MUSIC,
+            allowOutsideThemePreset = true
+        )
+        playerBackdropState.sampling = isPlayerExpanded && activeThemeTokens.preset == ThemePreset.APPLE_MUSIC &&
+            (optionsTrack != null || artistPickerChoices != null || playerPopupOpen)
         val navArtworkPalette = rememberArtworkPalette(
             artworkUrl = track.artworkUrl,
             dynamicColorsEnabled = activeNavTuning.colorSource == NavColorSource.Artwork && !track.artworkUrl.isNullOrBlank(),
@@ -1387,6 +1447,7 @@ fun AppleMusicShell(
     Box(
         modifier = modifier
             .fillMaxSize()
+            .recordExhaleMenuAnchor()
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
@@ -1573,6 +1634,11 @@ fun AppleMusicShell(
                     glassRefractionEnabled = it
                     ThemeRepository.saveGlassRefraction(context, it)
                 },
+                glassConfig = glassConfig,
+                onGlassConfigChange = { next ->
+                    glassConfig = next.normalized()
+                    ThemeRepository.saveAuraGlassConfig(context, glassConfig)
+                },
                 authState = authState,
                 onContinueWithGoogle = {
                     val act = context as? Activity ?: return@ExhaleSettingsScreen
@@ -1623,7 +1689,17 @@ fun AppleMusicShell(
                     requestPlayback(song, queue)
                 }
             )
-            (localOnlyMode && activeLibraryCategory != "Downloaded") || activeLibraryCategory in listOf("Local","Local Songs","FLAC","History","Most Played") -> androidx.compose.runtime.key(activeLibraryCategory) {
+            activeLibraryCategory == "Cached Audio" -> {
+                AudioCacheBrowserPage(
+                    padding = bottomOverlayPadding,
+                    knownTracks = remember(recentlyPlayedSongs.size, likedSongs.size, librarySongs.size, offlineTracks.size) {
+                        (recentlyPlayedSongs + likedSongs + librarySongs + offlineTracks).distinctBy { it.id }
+                    },
+                    onPlayTrack = { song -> requestPlayback(song, listOf(song)) },
+                    onBack = { openLibraryCategory = null }
+                )
+            }
+            (localOnlyMode && activeLibraryCategory != "Downloaded") || activeLibraryCategory in listOf("Local","Local Songs","FLAC","History","Most Played","Recently Liked","Top Artists") -> androidx.compose.runtime.key(activeLibraryCategory) {
                 val localPage = activeLibraryCategory == null || localOnlyMode
                 val isDeviceOnlyCategory = activeLibraryCategory in listOf("Local", "Local Songs")
                 val source = when {
@@ -1631,6 +1707,11 @@ fun AppleMusicShell(
                     localPage -> offlineTracks
                     activeLibraryCategory == "FLAC" -> offlineTracks.filter { it.format.equals("flac",true) }
                     activeLibraryCategory == "History" -> recentlyPlayedSongs.toList()
+                    activeLibraryCategory == "Recently Liked" -> likedSongs.toList()
+                    activeLibraryCategory == "Top Artists" -> (recentlyPlayedSongs + likedSongs + librarySongs + offlineTracks)
+                        .distinctBy { it.id }
+                        .sortedByDescending { playCounts.getInt(it.id, 0) }
+                        .distinctBy { it.artist.trim().lowercase() }
                     activeLibraryCategory == "Most Played" -> (recentlyPlayedSongs + librarySongs + likedSongs + offlineTracks)
                         .distinctBy { it.id }.filter { playCounts.getInt(it.id,0)>0 }.sortedByDescending { playCounts.getInt(it.id,0) }
                     else -> deviceOnlineSongs
@@ -1642,6 +1723,24 @@ fun AppleMusicShell(
                 heading = if (localPage) null else if (isDeviceOnlyCategory) "Local Songs" else activeLibraryCategory,
                 back = if (localPage) null else ({ openLibraryCategory = null }),
                 downloads = if (localPage && selectedTab == AppleMusicTab.LIBRARY) ({ openLibraryCategory = "Downloaded" }) else null,
+                onPlayNext = { song ->
+                    val qTrack = com.aman.auramusic.playback.PlaybackQueueCoordinator.createTrack(song)
+                    val res = com.aman.auramusic.playback.PlaybackQueueCoordinator.playNext(qTrack)
+                    val msg = when (res) {
+                        is com.aman.auramusic.playback.QueueActionResult.Added -> res.message
+                        is com.aman.auramusic.playback.QueueActionResult.AlreadyQueued -> res.message
+                    }
+                    android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                },
+                onAddToQueue = { song ->
+                    val qTrack = com.aman.auramusic.playback.PlaybackQueueCoordinator.createTrack(song)
+                    val res = com.aman.auramusic.playback.PlaybackQueueCoordinator.addToQueue(qTrack)
+                    val msg = when (res) {
+                        is com.aman.auramusic.playback.QueueActionResult.Added -> res.message
+                        is com.aman.auramusic.playback.QueueActionResult.AlreadyQueued -> res.message
+                    }
+                    android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                },
                 settings = { openSettings = true },
                 reload = {
                     if (androidx.core.content.ContextCompat.checkSelfPermission(context, audioPermission) ==
@@ -1711,7 +1810,7 @@ fun AppleMusicShell(
                                 album = d.album,
                                 artworkUrl = d.artworkUrl,
                                 durationSeconds = d.durationMs / 1000L,
-                                source = runCatching { AudioSource.valueOf(d.sourceName) }.getOrDefault(AudioSource.JIOSAAVN),
+                                source = if (localOnlyMode) AudioSource.LOCAL else runCatching { AudioSource.valueOf(d.sourceName) }.getOrDefault(AudioSource.JIOSAAVN),
                                 streamUrl = d.localPathOrUri,
                                 format = d.fileExtension.uppercase(),
                                 extractorTier = "Offline Download"
@@ -1747,7 +1846,9 @@ fun AppleMusicShell(
                     },
                     onMoreClick = { title, artist ->
                         optionsTrack = title to artist
-                    }
+                    },
+                    onArtistClick = { navigateToArtist(it) },
+                    onDownloadAll = downloadAllTracks
                 )
             }
             activeLibraryCategory != null -> when (activeLibraryCategory) {
@@ -1809,7 +1910,7 @@ fun AppleMusicShell(
                                     album = d.album,
                                     artworkUrl = d.artworkUrl,
                                     durationSeconds = d.durationMs / 1000L,
-                                    source = runCatching { AudioSource.valueOf(d.sourceName) }.getOrDefault(AudioSource.JIOSAAVN),
+                                    source = if (localOnlyMode) AudioSource.LOCAL else runCatching { AudioSource.valueOf(d.sourceName) }.getOrDefault(AudioSource.JIOSAAVN),
                                     streamUrl = d.localPathOrUri,
                                     format = d.fileExtension.uppercase(),
                                     extractorTier = "Offline Download"
@@ -1933,7 +2034,15 @@ fun AppleMusicShell(
                         browseTargetList.add(0, activeBrowse.title to browseSubtitle.ifBlank { if (browseIsAlbum) "Album" else "Playlist" })
                     }
                 }) else null,
-                onMoreCollection = { title, sub -> optionsTrack = title to sub },
+                onMoreCollection = { title, sub ->
+                    optionsCollectionSongs = emptyList()
+                    optionsTrack = title to sub
+                },
+                onMoreCollectionSongs = { title, sub, list ->
+                    optionsCollectionSongs = list
+                    optionsTrack = title to sub
+                },
+                onDownloadAll = downloadAllTracks,
                 onProfileClick = { openSettings = true }
             )
             }
@@ -2061,6 +2170,8 @@ fun AppleMusicShell(
                 onLoadMoodCategoryPage = { bId, p ->
                     pipedService.fetchCategoryBrowsePage(bId, p)
                 },
+                dailyCharts = dailyCharts,
+                onOpenChart = { openChart = it },
                 onOnlineSongClick = { song, queue ->
                     playbackManager.setStreamingEngine(StreamingEngine.RIPLAY)
                     requestPlayback(song, queue)
@@ -2410,12 +2521,20 @@ fun AppleMusicShell(
         AnimatedVisibility(
             visible = isPlayerExpanded,
             enter = slideInVertically(
-                initialOffsetY = { it },
-                animationSpec = tween(280)
-            ) + fadeIn(tween(200)),
+                initialOffsetY = { (it * 0.24f).toInt() },
+                animationSpec = tween(320, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+            ) + scaleIn(
+                initialScale = 0.88f,
+                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0.92f),
+                animationSpec = tween(320, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+            ) + fadeIn(tween(220)),
             exit = slideOutVertically(
-                targetOffsetY = { it },
-                animationSpec = tween(240)
+                targetOffsetY = { (it * 0.22f).toInt() },
+                animationSpec = tween(250, easing = androidx.compose.animation.core.FastOutLinearInEasing)
+            ) + scaleOut(
+                targetScale = 0.90f,
+                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0.92f),
+                animationSpec = tween(250)
             ) + fadeOut(tween(180))
         ) {
             val isCurrentFavorite = currentSong != null && likedSongs.any { it.id == currentSong.id }
@@ -2490,7 +2609,9 @@ fun AppleMusicShell(
                 onMoreClick = {
                     optionsTrack = track.title to track.artist
                 },
-                dynamicColorsEnabled = dynamicColorsEnabled
+                dynamicColorsEnabled = dynamicColorsEnabled,
+                playerBackdrop = playerBackdropState,
+                onPopupOpenChange = { playerPopupOpen = it }
             )
         }
 
@@ -2596,11 +2717,31 @@ fun AppleMusicShell(
             val dlEntity = downloadsBySongId[matchedOnline.id]
             val dlStatus = dlEntity?.statusEnum() ?: com.aman.auramusic.download.DownloadStatus.NONE
             val isDownloaded = dlStatus == com.aman.auramusic.download.DownloadStatus.COMPLETED
-            val isCollectionMenu = openPlaylist != null &&
-                optTitle.equals(openPlaylist!!.first, ignoreCase = true) &&
-                detailSongs.isNotEmpty()
+            val activeBrowseForMenu = browseStack.lastOrNull()
+            val isBrowseCollectionHeader = !isPlayerExpanded &&
+                activeBrowseForMenu != null &&
+                (activeBrowseForMenu.album != null || activeBrowseForMenu.collection != null) &&
+                optTitle.equals(activeBrowseForMenu.title, ignoreCase = true)
+            val isOpenPlaylistHeader = !isPlayerExpanded &&
+                openPlaylist != null &&
+                optTitle.equals(openPlaylist!!.first, ignoreCase = true)
+            val isArtistMenu = !isPlayerExpanded &&
+                openArtist != null &&
+                optTitle.equals(openArtist, ignoreCase = true) &&
+                optArtist.equals("Artist", ignoreCase = true)
+            val isCollectionMenu = (isOpenPlaylistHeader && detailSongs.isNotEmpty()) ||
+                (isBrowseCollectionHeader && optionsCollectionSongs.isNotEmpty())
+            val collectionMenuSongs = when {
+                isBrowseCollectionHeader -> optionsCollectionSongs
+                isOpenPlaylistHeader -> detailSongs
+                else -> emptyList()
+            }
+            val dismissOptions = {
+                optionsTrack = null
+                optionsCollectionSongs = emptyList()
+            }
             val dlLabel = when {
-                isCollectionMenu -> "Download All (${detailSongs.size} tracks)"
+                isCollectionMenu -> "Download All (${collectionMenuSongs.size} tracks)"
                 dlStatus == com.aman.auramusic.download.DownloadStatus.NONE -> "Download"
                 dlStatus == com.aman.auramusic.download.DownloadStatus.QUEUED -> "Queued • Cancel"
                 dlStatus == com.aman.auramusic.download.DownloadStatus.DOWNLOADING -> "Downloading ${dlEntity?.progressPercent ?: 0}% • Cancel"
@@ -2609,85 +2750,476 @@ fun AppleMusicShell(
                 dlStatus == com.aman.auramusic.download.DownloadStatus.FAILED -> "Failed • Retry"
                 else -> "File Missing • Retry"
             }
-
-            AppleMusicTrackOptionsSheet(
-                title = optTitle,
-                artist = optArtist,
-                isInSongs = isInSongs,
-                isLiked = isLiked,
-                isDownloaded = isDownloaded,
-                downloadLabel = dlLabel,
-                showQueueActions = !isPlayerExpanded,
-                artworkSelector = if (isPlayerExpanded && activeThemeTokens.preset == ThemePreset.APPLE_MUSIC) {
-                    { ArtworkSelector(squareArtwork) { setSquareArtwork(it); optionsTrack = null } }
-                } else null,
-                showAddToSongs = !(openArtist != null && optArtist == "Artist") && openPlaylist == null,
-                showGoToArtist = (openArtist == null),
-                sourceDetail = optionSourceDetail,
-                onDismiss = { optionsTrack = null },
-                onPlayNext = { enqueueTrack(true) },
-                onAddToQueue = { enqueueTrack(false) },
-                onToggleInSongs = {
-                    val idx = librarySongs.indexOfFirst { it.title == optTitle && it.artist == optArtist }
-                    if (idx >= 0) librarySongs.removeAt(idx) else librarySongs.add(0, matchedOnline)
-                },
-                onToggleLiked = {
-                    val idx = likedSongs.indexOfFirst { it.title == optTitle && it.artist == optArtist }
-                    if (idx >= 0) likedSongs.removeAt(idx) else { likedSongs.add(0, matchedOnline); downloadLiked(matchedOnline) }
-                },
-                onToggleDownload = {
-                    if (isCollectionMenu) {
-                        val batch = detailSongs.toList()
-                        android.widget.Toast.makeText(
-                            context,
-                            "Queueing ${batch.size} tracks in background…",
-                            android.widget.Toast.LENGTH_SHORT
-                        ).show()
-                        val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
-                        downloadCoordinator.enqueueAll(batch) { queued, skipped ->
-                            val msg = buildString {
-                                if (queued > 0) append("Queued $queued track${if (queued == 1) "" else "s"}")
-                                if (skipped > 0) {
-                                    if (isNotEmpty()) append(" · ")
-                                    append("$skipped unavailable")
-                                }
-                            }.ifBlank { "All tracks already downloaded" }
-                            mainHandler.post {
-                                android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
+            val toggleDownloadAction: () -> Unit = {
+                if (isCollectionMenu) {
+                    val batch = collectionMenuSongs.toList()
+                    android.widget.Toast.makeText(
+                        context,
+                        "Queueing ${batch.size} tracks in background…",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                    val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+                    downloadCoordinator.enqueueAll(batch) { queued, skipped ->
+                        val msg = buildString {
+                            if (queued > 0) append("Queued $queued track${if (queued == 1) "" else "s"}")
+                            if (skipped > 0) {
+                                if (isNotEmpty()) append(" · ")
+                                append("$skipped unavailable")
                             }
-                        }
-                    } else when (dlStatus) {
-                        com.aman.auramusic.download.DownloadStatus.COMPLETED,
-                        com.aman.auramusic.download.DownloadStatus.QUEUED,
-                        com.aman.auramusic.download.DownloadStatus.DOWNLOADING -> {
-                            downloadCoordinator.cancelAndDelete(matchedOnline.id)
-                            android.widget.Toast.makeText(context, "Removed download", android.widget.Toast.LENGTH_SHORT).show()
-                        }
-                        com.aman.auramusic.download.DownloadStatus.PAUSED -> {
-                            downloadCoordinator.resumeDownload(matchedOnline.id)
-                        }
-                        com.aman.auramusic.download.DownloadStatus.FAILED,
-                        com.aman.auramusic.download.DownloadStatus.FILE_MISSING -> {
-                            downloadCoordinator.retryDownload(matchedOnline.id)
-                        }
-                        com.aman.auramusic.download.DownloadStatus.NONE -> {
-                            coroutineScope.launch {
-                                val res = downloadCoordinator.requestDownload(matchedOnline)
-                                val msg = res.getOrElse { it.localizedMessage ?: "Download unavailable" }
-                                android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
-                            }
+                        }.ifBlank { "All tracks already downloaded" }
+                        mainHandler.post {
+                            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
                         }
                     }
+                } else when (dlStatus) {
+                    com.aman.auramusic.download.DownloadStatus.COMPLETED,
+                    com.aman.auramusic.download.DownloadStatus.QUEUED,
+                    com.aman.auramusic.download.DownloadStatus.DOWNLOADING -> {
+                        downloadCoordinator.cancelAndDelete(matchedOnline.id)
+                        android.widget.Toast.makeText(context, "Removed download", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                    com.aman.auramusic.download.DownloadStatus.PAUSED -> {
+                        downloadCoordinator.resumeDownload(matchedOnline.id)
+                    }
+                    com.aman.auramusic.download.DownloadStatus.FAILED,
+                    com.aman.auramusic.download.DownloadStatus.FILE_MISSING -> {
+                        downloadCoordinator.retryDownload(matchedOnline.id)
+                    }
+                    com.aman.auramusic.download.DownloadStatus.NONE -> {
+                        coroutineScope.launch {
+                            val res = downloadCoordinator.requestDownload(matchedOnline)
+                            val msg = res.getOrElse { it.localizedMessage ?: "Download unavailable" }
+                            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+            }
+            val toggleInSongsAction: () -> Unit = {
+                val idx = librarySongs.indexOfFirst { it.title == optTitle && it.artist == optArtist }
+                if (idx >= 0) librarySongs.removeAt(idx) else librarySongs.add(0, matchedOnline)
+            }
+            val toggleLikedAction: () -> Unit = {
+                val idx = likedSongs.indexOfFirst { it.title == optTitle && it.artist == optArtist }
+                if (idx >= 0) likedSongs.removeAt(idx) else { likedSongs.add(0, matchedOnline); downloadLiked(matchedOnline) }
+            }
+            val shareText: (String) -> Unit = { shareBody ->
+                val send = android.content.Intent(android.content.Intent.ACTION_SEND)
+                    .setType("text/plain")
+                    .putExtra(android.content.Intent.EXTRA_TEXT, shareBody)
+                context.startActivity(android.content.Intent.createChooser(send, "Share $optTitle"))
+            }
+
+            if (activeThemeTokens.preset == ThemePreset.APPLE_MUSIC) {
+                val headerArt = when {
+                    isArtistMenu -> artistPortraitUrl ?: ArtworkSmartCache.get("artist:$optTitle")
+                    isBrowseCollectionHeader -> activeBrowseForMenu?.collection?.artworkUrl?.ifBlank {
+                        activeBrowseForMenu.album?.artworkUrl.orEmpty()
+                    } ?: activeBrowseForMenu?.album?.artworkUrl?.ifBlank {
+                        collectionMenuSongs.firstOrNull()?.artworkUrl.orEmpty()
+                    }
+                    isOpenPlaylistHeader -> ArtworkSmartCache.get("playlist:$optTitle")
+                        ?: collectionMenuSongs.firstOrNull()?.artworkUrl
+                    else -> matchedOnline.artworkUrl.ifBlank {
+                        ArtworkSmartCache.get("$optTitle|$optArtist") ?: ArtworkSmartCache.get(optTitle)
+                    }
+                }
+                val isAlbumCollection = (isOpenPlaylistHeader || isBrowseCollectionHeader) && (
+                    optArtist.contains("Album", ignoreCase = true) ||
+                        optArtist.contains("Single", ignoreCase = true) ||
+                        (isBrowseCollectionHeader && activeBrowseForMenu?.album != null)
+                    )
+                val collectionList = if (isAlbumCollection) libraryAlbums else libraryPlaylists
+                val isCollectionSaved = (isOpenPlaylistHeader || isBrowseCollectionHeader) &&
+                    collectionList.any { it.first.equals(optTitle, ignoreCase = true) }
+                val toggleCollectionSave: () -> Unit = {
+                    val idx = collectionList.indexOfFirst { it.first.equals(optTitle, ignoreCase = true) }
+                    if (idx >= 0) {
+                        collectionList.removeAt(idx)
+                    } else {
+                        if (!headerArt.isNullOrBlank()) ArtworkSmartCache.put("playlist:$optTitle", headerArt)
+                        collectionList.add(0, optTitle to optArtist.ifBlank { if (isAlbumCollection) "Album" else "Playlist" })
+                    }
+                }
+                val isArtistLibSaved = isArtistMenu &&
+                    libraryArtists.any { it.first.equals(optTitle, ignoreCase = true) }
+                val toggleArtistLibSave: () -> Unit = {
+                    val idx = libraryArtists.indexOfFirst { it.first.equals(optTitle, ignoreCase = true) }
+                    if (idx >= 0) libraryArtists.removeAt(idx)
+                    else libraryArtists.add(0, optTitle to (artistPortraitUrl ?: ""))
+                }
+                val isLibFolderMenu = isOpenPlaylistHeader &&
+                    optTitle in setOf("Liked Songs", "Songs", "Downloaded")
+
+                val menuHeader = ExhaleGlassMenuHeader(
+                    title = optTitle,
+                    subtitle = when {
+                        isArtistMenu -> artistAudience?.takeIf {
+                            it.isNotBlank() &&
+                                !it.equals("YouTube Music", true) &&
+                                !it.equals("YouTube Music Artist", true)
+                        } ?: "Artist"
+                        isCollectionMenu -> buildList {
+                            if (optArtist.isNotBlank()) add(optArtist)
+                            add("${collectionMenuSongs.size} tracks")
+                        }.joinToString(" · ")
+                        else -> optArtist
+                    },
+                    artworkUrl = headerArt,
+                    infoRows = if (isArtistMenu || isCollectionMenu) {
+                        emptyList()
+                    } else {
+                        buildList {
+                            add("Title" to optTitle)
+                            add("Artist" to optArtist)
+                            if (matchedOnline.album.isNotBlank()) add("Album" to matchedOnline.album)
+                            add("Source" to optionSourceDetail)
+                        }
+                    }
+                )
+
+                val isCollectionTrackMenu = !isPlayerExpanded &&
+                    !isArtistMenu &&
+                    !isOpenPlaylistHeader &&
+                    !isBrowseCollectionHeader &&
+                    (openPlaylist != null || openArtist != null || (activeBrowseForMenu != null && (activeBrowseForMenu.album != null || activeBrowseForMenu.collection != null)))
+
+                val quickActions = when {
+                    isArtistMenu || isOpenPlaylistHeader || isBrowseCollectionHeader || isCollectionTrackMenu -> emptyList()
+                    else -> listOf(
+                        ExhaleGlassMenuItem(
+                            label = if (isLiked) "Liked" else "Like",
+                            icon = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                            selected = isLiked,
+                            onClick = toggleLikedAction
+                        ),
+                        ExhaleGlassMenuItem(
+                            label = if (isInSongs) "In Songs" else "Save",
+                            icon = if (isInSongs) Icons.Rounded.LibraryAddCheck else Icons.Rounded.LibraryAdd,
+                            selected = isInSongs,
+                            onClick = toggleInSongsAction
+                        ),
+                        ExhaleGlassMenuItem("Share", Icons.Rounded.Share) {
+                            shareText("$optTitle by $optArtist — https://music.youtube.com/search?q=${android.net.Uri.encode("$optTitle $optArtist")}")
+                        }
+                    )
+                }
+
+                val menuItems = when {
+                    isArtistMenu -> buildList {
+                        if (detailSongs.isNotEmpty()) {
+                            add(
+                                ExhaleGlassMenuItem(
+                                    label = "Shuffle",
+                                    icon = Icons.Rounded.Shuffle,
+                                    onClick = {
+                                        val shuffled = detailSongs.shuffled()
+                                        playbackManager.setStreamingEngine(StreamingEngine.RIPLAY)
+                                        requestPlayback(shuffled.first(), shuffled)
+                                    }
+                                )
+                            )
+                        }
+                        add(
+                            ExhaleGlassMenuItem(
+                                label = if (isArtistLibSaved) "Remove from Library" else "Add to Library",
+                                icon = if (isArtistLibSaved) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                                selected = isArtistLibSaved,
+                                dividerBefore = detailSongs.isNotEmpty(),
+                                onClick = toggleArtistLibSave
+                            )
+                        )
+                        add(
+                            ExhaleGlassMenuItem(
+                                label = "Share",
+                                icon = Icons.Rounded.Share,
+                                dividerBefore = true,
+                                onClick = {
+                                    shareText("$optTitle on YouTube Music: https://music.youtube.com/search?q=${android.net.Uri.encode(optTitle)}")
+                                }
+                            )
+                        )
+                    }
+                    isOpenPlaylistHeader || isBrowseCollectionHeader -> buildList {
+                        if (collectionMenuSongs.isNotEmpty()) {
+                            add(
+                                ExhaleGlassMenuItem(
+                                    label = "Shuffle",
+                                    icon = Icons.Rounded.Shuffle,
+                                    onClick = {
+                                        val shuffled = collectionMenuSongs.shuffled()
+                                        playbackManager.setStreamingEngine(StreamingEngine.RIPLAY)
+                                        requestPlayback(shuffled.first(), shuffled)
+                                    }
+                                )
+                            )
+                            add(
+                                ExhaleGlassMenuItem(
+                                    label = dlLabel,
+                                    icon = Icons.Rounded.Download,
+                                    dividerBefore = true,
+                                    onClick = toggleDownloadAction
+                                )
+                            )
+                            add(
+                                ExhaleGlassMenuItem(
+                                    label = "Add All to Queue",
+                                    icon = Icons.AutoMirrored.Rounded.QueueMusic,
+                                    dividerBefore = true,
+                                    onClick = {
+                                        var added = 0
+                                        collectionMenuSongs.forEach { s ->
+                                            val r = com.aman.auramusic.playback.PlaybackQueueCoordinator.addToQueue(
+                                                com.aman.auramusic.playback.PlaybackQueueCoordinator.createTrack(s)
+                                            )
+                                            if (r is com.aman.auramusic.playback.QueueActionResult.Added) added++
+                                        }
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            if (added > 0) "Added $added tracks to queue" else "Already in queue",
+                                            android.widget.Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                )
+                            )
+                        }
+                        if (!isLibFolderMenu) {
+                            add(
+                                ExhaleGlassMenuItem(
+                                    label = if (isCollectionSaved) "Remove from Library" else "Add to Library",
+                                    icon = if (isCollectionSaved) Icons.Rounded.Check else Icons.Rounded.Add,
+                                    selected = isCollectionSaved,
+                                    dividerBefore = collectionMenuSongs.isNotEmpty(),
+                                    onClick = toggleCollectionSave
+                                )
+                            )
+                        }
+                        val artistTarget = if (isBrowseCollectionHeader) activeBrowseForMenu?.album?.artist.orEmpty() else ""
+                        if (artistTarget.isNotBlank()) {
+                            add(
+                                ExhaleGlassMenuItem(
+                                    label = "Go to Artist",
+                                    icon = Icons.Rounded.Person,
+                                    dividerBefore = true,
+                                    onClick = { navigateToArtist(artistTarget) }
+                                )
+                            )
+                        }
+                        add(
+                            ExhaleGlassMenuItem(
+                                label = "Share",
+                                icon = Icons.Rounded.Share,
+                                dividerBefore = true,
+                                onClick = {
+                                    shareText("$optTitle${if (optArtist.isNotBlank()) " • $optArtist" else ""} — https://music.youtube.com/search?q=${android.net.Uri.encode("$optTitle $optArtist".trim())}")
+                                }
+                            )
+                        )
+                    }
+                    isCollectionTrackMenu -> listOf(
+                        ExhaleGlassMenuItem(
+                            label = if (isLiked) "Remove from Favorites" else "Add to Favorites",
+                            icon = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                            selected = isLiked,
+                            onClick = toggleLikedAction
+                        ),
+                        ExhaleGlassMenuItem(
+                            label = "Add to Playlist",
+                            icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                            onClick = { playlistPickerSong = matchedOnline }
+                        ),
+                        ExhaleGlassMenuItem(
+                            label = "Add to Queue",
+                            icon = Icons.AutoMirrored.Rounded.QueueMusic,
+                            onClick = { enqueueTrack(false) }
+                        ),
+                        ExhaleGlassMenuItem(
+                            label = dlLabel,
+                            icon = when (dlStatus) {
+                                com.aman.auramusic.download.DownloadStatus.COMPLETED -> Icons.Rounded.DeleteOutline
+                                com.aman.auramusic.download.DownloadStatus.FAILED,
+                                com.aman.auramusic.download.DownloadStatus.FILE_MISSING -> Icons.Rounded.Refresh
+                                else -> Icons.Rounded.Download
+                            },
+                            destructive = dlStatus == com.aman.auramusic.download.DownloadStatus.COMPLETED,
+                            onClick = toggleDownloadAction
+                        )
+                    )
+                    else -> buildList {
+                        if (!isPlayerExpanded) {
+                            add(ExhaleGlassMenuItem("Play Next", Icons.AutoMirrored.Rounded.PlaylistPlay) { enqueueTrack(true) })
+                            add(ExhaleGlassMenuItem("Add to Queue", Icons.AutoMirrored.Rounded.QueueMusic) { enqueueTrack(false) })
+                        }
+                        add(
+                            ExhaleGlassMenuItem(
+                                label = dlLabel,
+                                icon = when (dlStatus) {
+                                    com.aman.auramusic.download.DownloadStatus.COMPLETED -> Icons.Rounded.DeleteOutline
+                                    com.aman.auramusic.download.DownloadStatus.FAILED,
+                                    com.aman.auramusic.download.DownloadStatus.FILE_MISSING -> Icons.Rounded.Refresh
+                                    else -> Icons.Rounded.Download
+                                },
+                                destructive = dlStatus == com.aman.auramusic.download.DownloadStatus.COMPLETED,
+                                dividerBefore = !isPlayerExpanded,
+                                onClick = toggleDownloadAction
+                            )
+                        )
+                        if (openArtist == null) {
+                            add(
+                                ExhaleGlassMenuItem(
+                                    label = "Go to Artist",
+                                    icon = Icons.Rounded.Person,
+                                    dividerBefore = true,
+                                    onClick = {
+                                        isPlayerExpanded = false
+                                        navigateToArtist(optArtist)
+                                    }
+                                )
+                            )
+                        }
+                    }
+                }
+
+                ExhaleGlassContextMenu(
+                    title = if (isCollectionTrackMenu) "OPTIONS" else null,
+                    header = if (isCollectionTrackMenu) null else menuHeader,
+                    quickActions = quickActions,
+                    items = menuItems,
+                    customContent = if (isPlayerExpanded) {
+                        { ArtworkSelector(squareArtwork, { setSquareArtwork(it); dismissOptions() }, forceDark = true) }
+                    } else null,
+                    forceDark = isPlayerExpanded,
+                    backdrop = if (isPlayerExpanded) playerBackdropState else glassBackdropState,
+                    rightAlignedIcons = isCollectionTrackMenu,
+                    showCloseButton = isCollectionTrackMenu,
+                    onDismiss = dismissOptions
+                )
+            } else {
+                AppleMusicTrackOptionsSheet(
+                    title = optTitle,
+                    artist = optArtist,
+                    isInSongs = isInSongs,
+                    isLiked = isLiked,
+                    isDownloaded = isDownloaded,
+                    downloadLabel = dlLabel,
+                    showQueueActions = !isPlayerExpanded,
+                    artworkSelector = null,
+                    showAddToSongs = !(openArtist != null && optArtist == "Artist") && openPlaylist == null,
+                    showGoToArtist = (openArtist == null),
+                    sourceDetail = optionSourceDetail,
+                    onDismiss = dismissOptions,
+                    onPlayNext = { enqueueTrack(true) },
+                    onAddToQueue = { enqueueTrack(false) },
+                    onToggleInSongs = toggleInSongsAction,
+                    onToggleLiked = toggleLikedAction,
+                    onToggleDownload = toggleDownloadAction,
+                    onGoToArtist = {
+                        isPlayerExpanded = false
+                        navigateToArtist(optArtist)
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+
+        playlistPickerSong?.let { targetSong ->
+            val addToPlaylistItems = buildList {
+                add(
+                    ExhaleGlassMenuItem(
+                        label = "New Playlist",
+                        icon = Icons.Rounded.Add,
+                        onClick = { newPlaylistPromptSong = targetSong }
+                    )
+                )
+                libraryPlaylists.forEachIndexed { idx, (plName, _) ->
+                    add(
+                        ExhaleGlassMenuItem(
+                            label = plName,
+                            icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                            dividerBefore = idx == 0,
+                            onClick = {
+                                val existing = AppleMusicLibraryStore.loadSongs(context, "custom_playlist_$plName")
+                                if (existing.any { it.id == targetSong.id || (it.title.equals(targetSong.title, true) && it.artist.equals(targetSong.artist, true)) }) {
+                                    android.widget.Toast.makeText(context, "Already in $plName", android.widget.Toast.LENGTH_SHORT).show()
+                                } else {
+                                    val updated = listOf(targetSong) + existing
+                                    AppleMusicLibraryStore.saveSongs(context, "custom_playlist_$plName", updated)
+                                    val plIdx = libraryPlaylists.indexOfFirst { it.first.equals(plName, ignoreCase = true) }
+                                    if (plIdx >= 0) {
+                                        libraryPlaylists[plIdx] = plName to "Playlist · ${updated.size} tracks"
+                                    }
+                                    android.widget.Toast.makeText(context, "Added to $plName", android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        )
+                    )
+                }
+            }
+            ExhaleGlassContextMenu(
+                title = "ADD TO PLAYLIST",
+                items = addToPlaylistItems,
+                rightAlignedIcons = true,
+                showCloseButton = true,
+                backdrop = glassBackdropState,
+                onDismiss = { playlistPickerSong = null }
+            )
+        }
+
+        newPlaylistPromptSong?.let { targetSong ->
+            var name by remember(targetSong) { mutableStateOf("") }
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { newPlaylistPromptSong = null },
+                title = { Text("New Playlist") },
+                text = {
+                    androidx.compose.material3.OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        singleLine = true,
+                        placeholder = { Text("Playlist name") }
+                    )
                 },
-                onGoToArtist = {
-                    isPlayerExpanded = false
-                    navigateToArtist(optArtist)
+                confirmButton = {
+                    androidx.compose.material3.TextButton(
+                        enabled = name.trim().isNotEmpty(),
+                        onClick = {
+                            val finalName = name.trim()
+                            val existing = AppleMusicLibraryStore.loadSongs(context, "custom_playlist_$finalName")
+                            val updated = listOf(targetSong) + existing.filterNot { it.id == targetSong.id }
+                            AppleMusicLibraryStore.saveSongs(context, "custom_playlist_$finalName", updated)
+                            if (targetSong.artworkUrl.isNotBlank()) {
+                                ArtworkSmartCache.put("playlist:$finalName", targetSong.artworkUrl)
+                                AppleMusicLibraryStore.saveArtworkCache(context, ArtworkSmartCache.snapshot())
+                            }
+                            val plIdx = libraryPlaylists.indexOfFirst { it.first.equals(finalName, ignoreCase = true) }
+                            val entry = finalName to "Playlist · ${updated.size} tracks"
+                            if (plIdx >= 0) libraryPlaylists[plIdx] = entry else libraryPlaylists.add(0, entry)
+                            android.widget.Toast.makeText(context, "Added to $finalName", android.widget.Toast.LENGTH_SHORT).show()
+                            newPlaylistPromptSong = null
+                        }
+                    ) { Text("Create & Add") }
                 },
-                modifier = Modifier.fillMaxSize()
+                dismissButton = {
+                    androidx.compose.material3.TextButton(onClick = { newPlaylistPromptSong = null }) {
+                        Text("Cancel")
+                    }
+                }
             )
         }
 
         artistPickerChoices?.let { choices ->
+            if (activeThemeTokens.preset == ThemePreset.APPLE_MUSIC) {
+                ExhaleGlassContextMenu(
+                    title = "Select Artist",
+                    items = choices.map { singleArtist ->
+                        ExhaleGlassMenuItem(
+                            label = singleArtist,
+                            icon = Icons.Rounded.Person,
+                            onClick = { openArtist = singleArtist }
+                        )
+                    },
+                    backdrop = if (isPlayerExpanded) playerBackdropState else glassBackdropState,
+                    onDismiss = { artistPickerChoices = null }
+                )
+            } else {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -2736,6 +3268,7 @@ fun AppleMusicShell(
                         }
                     }
                 }
+            }
             }
         }
     }

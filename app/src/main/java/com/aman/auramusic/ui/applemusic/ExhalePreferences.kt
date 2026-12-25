@@ -1,5 +1,7 @@
 package com.aman.auramusic.ui.applemusic
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -14,6 +16,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
@@ -24,25 +30,65 @@ import com.aman.auramusic.ui.theme.engine.ThemeTokens
 
 @Composable
 internal fun AppearancePreview(mode: ThemeMode, change: (ThemeMode) -> Unit, colors: ThemeTokens) {
-    Row(Modifier.fillMaxWidth().background(colors.cardBackground, RoundedCornerShape(22.dp)).padding(12.dp)) {
-        ThemeMode.entries.forEach { choice ->
-            val selected = mode == choice
-            val dark = choice == ThemeMode.DARK || (choice == ThemeMode.SYSTEM && isSystemInDarkTheme())
-            val ink = if (dark) Color.White else Color.Black
-            Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).clickable { change(choice) }.padding(6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                Column(Modifier.width(74.dp).height(112.dp).clip(RoundedCornerShape(14.dp))
-                    .background(if (dark) Color(0xff17171a) else Color(0xfffafafa))
-                    .border(if (selected) 2.dp else 1.dp, if (selected) colors.accent else colors.divider, RoundedCornerShape(14.dp))
-                    .padding(8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Box(Modifier.align(Alignment.CenterHorizontally).size(20.dp, 4.dp).background(ink, RoundedCornerShape(4.dp)))
-                    Box(Modifier.fillMaxWidth().height(48.dp).background(Brush.linearGradient(listOf(colors.accent, Color(0xff63399c))), RoundedCornerShape(7.dp)))
-                    repeat(2) { Box(Modifier.fillMaxWidth(if (it == 0) .9f else .6f).height(4.dp).background(ink.copy(alpha = .45f))) }
-                    Box(Modifier.fillMaxWidth().height(9.dp).background(ink.copy(alpha = .14f), RoundedCornerShape(6.dp)))
-                }
-                Text(choice.name.lowercase().replaceFirstChar { it.uppercase() }, color = colors.primaryText, fontSize = 14.sp)
-                Icon(if (selected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked, null,
-                    Modifier.size(21.dp), tint = if (selected) colors.accent else colors.secondaryText)
+    val view = LocalView.current
+    val options = listOf(
+        Triple(ThemeMode.SYSTEM, "Auto", Icons.Rounded.BrightnessAuto),
+        Triple(ThemeMode.LIGHT, "Light", Icons.Rounded.LightMode),
+        Triple(ThemeMode.DARK, "Dark", Icons.Rounded.DarkMode)
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(44.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(colors.inputBackground)
+            .border(1.dp, colors.cardBorder, RoundedCornerShape(14.dp))
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        options.forEach { (choice, label, icon) ->
+            val isSelected = mode == choice
+            val bg by animateColorAsState(
+                targetValue = if (isSelected) colors.accent else Color.Transparent,
+                animationSpec = tween(180),
+                label = "theme_mode_bg"
+            )
+            val fg by animateColorAsState(
+                targetValue = if (isSelected) colors.onAccent else colors.secondaryText,
+                animationSpec = tween(180),
+                label = "theme_mode_fg"
+            )
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(bg)
+                    .semantics { selected = isSelected }
+                    .clickable(role = Role.RadioButton) {
+                        if (!isSelected) {
+                            view.performNavHaptic()
+                            change(choice)
+                        }
+                    },
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = fg,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = label,
+                    color = fg,
+                    fontSize = 13.sp,
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 1
+                )
             }
         }
     }

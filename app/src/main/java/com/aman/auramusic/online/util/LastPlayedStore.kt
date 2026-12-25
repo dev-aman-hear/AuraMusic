@@ -38,6 +38,8 @@ object LastPlayedStore {
         }
     }
 
+    private const val MAX_PERSISTED_QUEUE = 100
+
     fun saveOnline(
         context: Context,
         song: OnlineSong,
@@ -45,15 +47,26 @@ object LastPlayedStore {
         queue: List<OnlineSong> = emptyList()
     ) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val slimSong = song.copy(lyrics = null, syncedLyrics = null)
         val songJson = try {
-            gson.toJson(song)
-        } catch (_: Exception) { "" }
+            gson.toJson(slimSong)
+        } catch (_: Throwable) { "" }
 
         val queueJson = try {
-            if (queue.isNotEmpty() && context.getSharedPreferences("aura_playback_options", Context.MODE_PRIVATE).getBoolean("persistent",true)) gson.toJson(queue) else ""
-        } catch (_: Exception) { "" }
+            val persistQueue = queue.isNotEmpty() &&
+                context.getSharedPreferences("aura_playback_options", Context.MODE_PRIVATE)
+                    .getBoolean("persistent", true)
+            if (persistQueue) {
+                val idx = queue.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
+                val half = MAX_PERSISTED_QUEUE / 2
+                val start = (idx - half).coerceAtLeast(0)
+                val end = (start + MAX_PERSISTED_QUEUE).coerceAtMost(queue.size)
+                val window = queue.subList(start, end).map { it.copy(lyrics = null, syncedLyrics = null) }
+                gson.toJson(window)
+            } else ""
+        } catch (_: Throwable) { "" }
 
-        prefs.edit(commit = true) {
+        prefs.edit(commit = false) {
             putString(KEY_SOURCE_TYPE, SOURCE_ONLINE)
             putString(KEY_ONLINE_SONG_JSON, songJson)
             putString(KEY_ONLINE_QUEUE_JSON, queueJson)

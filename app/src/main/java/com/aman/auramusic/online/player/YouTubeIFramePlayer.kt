@@ -191,10 +191,17 @@ class YouTubeIFramePlayer(
 
     fun pause() {
         mainHandler.post {
-            if (isUsingWebFallback) {
-                directWebPlayer?.evaluateJavascript("document.querySelector('video')?.pause();", null)
-            } else {
-                activeYouTubePlayer?.pause()
+            pendingVideoId = null
+            webPlayerProgressRunnable?.let { mainHandler.removeCallbacks(it) }
+            webPlayerProgressRunnable = null
+            try {
+                if (isUsingWebFallback) {
+                    directWebPlayer?.evaluateJavascript("document.querySelector('video')?.pause();", null)
+                } else {
+                    activeYouTubePlayer?.pause()
+                }
+            } catch (t: Throwable) {
+                Log.w(tag, "Safe pause ignored error: ${t.message}")
             }
         }
     }
@@ -298,6 +305,18 @@ class YouTubeIFramePlayer(
             }
         }
         mainHandler.post(webPlayerProgressRunnable!!)
+    }
+
+    fun releaseWebFallback() {
+        mainHandler.post {
+            if (!isUsingWebFallback) {
+                try {
+                    directWebPlayer?.stopLoading()
+                    directWebPlayer?.destroy()
+                } catch (_: Throwable) {}
+                directWebPlayer = null
+            }
+        }
     }
 
     fun release() {

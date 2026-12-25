@@ -52,6 +52,8 @@ fun AppleMusicHomeScreen(
     homeResetTrigger: Int = 0,
     onLoadMoodSongs: suspend (String) -> List<OnlineSong> = { emptyList() },
     onLoadMoodCategoryPage: suspend (String, String?) -> CategoryBrowsePage = { _, _ -> CategoryBrowsePage("", emptyList()) },
+    dailyCharts: List<com.aman.auramusic.online.network.apple.AppleDailyChart> = emptyList(),
+    onOpenChart: (AuraChartRef) -> Unit = {},
     onOnlineSongClick: (OnlineSong, List<OnlineSong>) -> Unit = { _, _ -> },
     onMoreClick: (String, String) -> Unit = { _, _ -> },
     onArtistClick: (String) -> Unit = {},
@@ -291,6 +293,18 @@ fun AppleMusicHomeScreen(
                             }
                         }
                     }
+                }
+                item("songs-of-year") {
+                    SongsOfYearShelf(
+                        year = homeFeed.year,
+                        dailyCharts = dailyCharts,
+                        artworks = (feed.picks + feed.trending + live).mapNotNull {
+                            it.artworkUrl.takeIf { url -> url.isNotBlank() }
+                        }.distinct(),
+                        onOpenChart = onOpenChart,
+                        onOpenPlaylist = onCardClick,
+                        onSeeAll = { onSectionClick("Top Songs of ${homeFeed.year}") }
+                    )
                 }
                 fun LazyListScope.songRail(key: String, title: String, songs: List<OnlineSong>) {
                     if (songs.isEmpty()) return

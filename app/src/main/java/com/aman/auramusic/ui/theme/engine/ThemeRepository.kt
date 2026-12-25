@@ -1,7 +1,11 @@
 package com.aman.auramusic.ui.theme.engine
 
 import android.content.Context
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import com.aman.auramusic.data.model.ThemeMode
+import com.aman.auramusic.ui.theme.AuraGlassConfig
+import com.aman.auramusic.ui.theme.GlassStylePreset
 
 /**
  * Persists selected [ThemePreset] and [ThemeMode] across app restarts,
@@ -16,6 +20,12 @@ object ThemeRepository {
     private const val KEY_NAV_STUDIO_SETTINGS = "nav_studio_settings_v1"
     private const val KEY_GLASS_LOOK = "glass_look_level"
     private const val KEY_GLASS_REFRACTION = "glass_refraction_enabled"
+    private const val KEY_GLASS_PRESET = "aura_glass_preset"
+    private const val KEY_GLASS_BLUR = "aura_glass_blur_dp"
+    private const val KEY_GLASS_OPACITY = "aura_glass_opacity"
+    private const val KEY_GLASS_SATURATION = "aura_glass_saturation"
+    private const val KEY_GLASS_BORDER_ALPHA = "aura_glass_border_alpha"
+    private const val KEY_GLASS_TINT = "aura_glass_tint_argb"
     private const val LEGACY_KEY_SKIN = "app_skin"
 
     fun loadPreset(context: Context): ThemePreset {
@@ -94,6 +104,33 @@ object ThemeRepository {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_GLASS_REFRACTION, enabled)
+            .apply()
+    }
+
+    fun loadAuraGlassConfig(context: Context): AuraGlassConfig {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val preset = GlassStylePreset.fromKey(prefs.getString(KEY_GLASS_PRESET, null))
+        val fallback = AuraGlassConfig.forPreset(preset)
+        return AuraGlassConfig(
+            preset = preset,
+            blurRadius = prefs.getFloat(KEY_GLASS_BLUR, fallback.blurRadius.value).dp,
+            opacity = prefs.getFloat(KEY_GLASS_OPACITY, fallback.opacity),
+            saturation = prefs.getFloat(KEY_GLASS_SATURATION, fallback.saturation),
+            borderAlpha = prefs.getFloat(KEY_GLASS_BORDER_ALPHA, fallback.borderAlpha),
+            customTint = if (prefs.contains(KEY_GLASS_TINT)) Color(prefs.getInt(KEY_GLASS_TINT, AuraGlassConfig.encodeTintArgb(fallback.customTint))) else fallback.customTint
+        ).normalized()
+    }
+
+    fun saveAuraGlassConfig(context: Context, config: AuraGlassConfig) {
+        val normalized = config.normalized()
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_GLASS_PRESET, normalized.preset.name)
+            .putFloat(KEY_GLASS_BLUR, normalized.blurRadius.value)
+            .putFloat(KEY_GLASS_OPACITY, normalized.opacity)
+            .putFloat(KEY_GLASS_SATURATION, normalized.saturation)
+            .putFloat(KEY_GLASS_BORDER_ALPHA, normalized.borderAlpha)
+            .putInt(KEY_GLASS_TINT, AuraGlassConfig.encodeTintArgb(normalized.customTint))
             .apply()
     }
 

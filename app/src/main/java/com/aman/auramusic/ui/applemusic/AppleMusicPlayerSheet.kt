@@ -13,6 +13,7 @@ import androidx.palette.graphics.Palette
 import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
+import com.aman.auramusic.ui.theme.engine.glassBackdropSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.animation.core.Animatable
@@ -57,6 +58,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -287,6 +289,8 @@ fun AppleMusicPlayerSheet(
     positionMs: Long = 0,
     durationMs: Long = 0,
     onMoveQueueItem: (Int, Int) -> Unit = { _, _ -> },
+    playerBackdrop: com.aman.auramusic.ui.theme.engine.GlassBackdropState? = null,
+    onPopupOpenChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val sheetDragY = remember { Animatable(0f) }
@@ -341,6 +345,10 @@ fun AppleMusicPlayerSheet(
     val haptics = LocalHapticFeedback.current
     var showQualitySheet by remember { mutableStateOf(false) }
     var showOutputSheet by remember { mutableStateOf(false) }
+    DisposableEffect(showQualitySheet, showOutputSheet) {
+        onPopupOpenChange(showQualitySheet || showOutputSheet)
+        onDispose { onPopupOpenChange(false) }
+    }
 
     Box(
         modifier = modifier
@@ -349,25 +357,38 @@ fun AppleMusicPlayerSheet(
                 translationY = sheetDragY.value.coerceAtLeast(0f)
             }
             .then(if (mode == PlayerSheetMode.PLAYER && activePreset != com.aman.auramusic.ui.theme.engine.ThemePreset.SPOTIFY) dragModifier else Modifier)
-            .background(
-                if (auraTokens.usesDynamicArtworkGlow) {
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            palette.topBg,
-                            palette.midBg,
-                            palette.bottomBg
-                        )
-                    )
-                } else {
-                    Brush.verticalGradient(
-                        colors = listOf(auraTokens.background, auraTokens.background)
-                    )
-                }
-            )
     ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(
+                    if (playerBackdrop != null) Modifier.glassBackdropSource(playerBackdrop) else Modifier
+                )
+                .background(
+                    if (auraTokens.usesDynamicArtworkGlow) {
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                palette.topBg,
+                                palette.midBg,
+                                palette.bottomBg
+                            )
+                        )
+                    } else {
+                        Brush.verticalGradient(
+                            colors = listOf(auraTokens.background, auraTokens.background)
+                        )
+                    }
+                )
+        ) {
         if (isAppleSkin) {
             if (studio.get("background") != 0) StudioBackdrop(track.artworkUrl.orEmpty(),palette,track.isPlaying)
-            else if (dynamicColorsEnabled) AppleLyricsBackdrop(track.artworkUrl, track.isPlaying && animatedArt)
+            else if (dynamicColorsEnabled) {
+                ExhaleMeshBackdrop(
+                    primary = palette.accent,
+                    secondary = palette.topBg,
+                    playing = track.isPlaying && animatedArt
+                )
+            }
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = studio.get("dim", if (dynamicColorsEnabled || isDarkTheme || studio.get("background") != 0) 32 else 72) / 100f)))
             AppleMusicDeck(
                 track, positionMs, durationMs, mode, onModeChange, onDismiss, onTogglePlayPause, onPrevious, onNext, onSeek,
@@ -376,7 +397,8 @@ fun AppleMusicPlayerSheet(
                 quality = { showQualitySheet = true }, output = { showOutputSheet = true },
                 drag = dragModifier, favorite = isFavorite, toggleFavorite = onToggleFavorite,
                 artist = onArtistClick, more = onMoreClick, nextTitle = queueSongs.getOrNull(currentQueueIndex + 1)?.title,
-                lyrics = lyrics
+                lyrics = lyrics,
+                blurWhenPopup = playerBackdrop == null
             ) { page, reading ->
                 if (page == PlayerSheetMode.LYRICS) {
                     ExhaleLyrics(lyrics, durationMs, applePlayhead?.value ?: positionMs, track.isPlaying && !track.isBuffering, lyricSize, lyricBlurEnabled, isLoadingLyrics,
@@ -655,9 +677,10 @@ fun AppleMusicPlayerSheet(
             }
         }
         }
+        }
 
         if (isAppleSkin && (showQualitySheet || showOutputSheet)) {
-            ExhaleGlassPopup(track, showOutputSheet, palette.accent) {
+            ExhaleGlassPopup(track, showOutputSheet, palette.accent, backdrop = playerBackdrop) {
                 showQualitySheet = false
                 showOutputSheet = false
             }

@@ -38,6 +38,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            runCatching { coil.Coil.imageLoader(this).memoryCache?.clear() }
+            runCatching {
+                com.aman.auramusic.online.player.OnlinePlaybackManagerHolder.getIfCreated()
+                    ?.trimMemory(aggressive = level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND)
+            }
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)

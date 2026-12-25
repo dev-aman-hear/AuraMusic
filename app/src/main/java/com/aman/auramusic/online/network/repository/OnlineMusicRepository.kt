@@ -104,6 +104,18 @@ class OnlineMusicRepository(
                     if (i < enrichedJio.size) combined.add(enrichedJio[i])
                     if (i < enrichedYt.size) combined.add(enrichedYt[i])
                 }
+                // Extra metadata/artwork fallback via iTunes Search API for weak/missing covers
+                if (combined.isNotEmpty() && combined.first().artworkUrl.contains("hqdefault.jpg")) {
+                    val itunesMeta = fetchITunesMetadataFallback(query)
+                    if (itunesMeta != null) {
+                        val first = combined[0]
+                        combined[0] = first.copy(
+                            artworkUrl = itunesMeta.artworkUrl.ifBlank { first.artworkUrl },
+                            album = first.album.ifBlank { itunesMeta.album },
+                            year = first.year.ifBlank { itunesMeta.year }
+                        )
+                    }
+                }
                 combined
             }
         }
@@ -448,3 +460,42 @@ internal fun enrichCrossProviderMetadata(
         }
     }
 }
+
+private data class ITunesMetadataFallback(
+    val artworkUrl: String,
+    val album: String,
+    val year: String
+)
+
+private val itunesHttpClient by lazy {
+    okhttp3.OkHttpClient.Builder()
+        .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+        .readTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+        .build()
+}
+
+private suspend fun fetchITunesMetadataFallback(query: String): ITunesMetadataFallback? =
+    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val clean = query.trim()
+        if (clean.isBlank()) return@withContext null
+        runCatching {
+            val encoded = java.net.URLEncoder.encode(clean, "UTF-8")
+            val req = okhttp3.Request.Builder()
+                .url("https://itunes.apple.com/search?term=$encoded&entity=song&limit=1")
+                .header("User-Agent", "AuraMusic/1.0")
+                .build()
+            itunesHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext null
+                val body = resp.body?.string() ?: return@withContext null
+                val results = org.json.JSONObject(body).optJSONArray("results") ?: return@withContext null
+                if (results.length() == 0) return@withContext null
+                val item = results.getJSONObject(0)
+                val art100 = item.optString("artworkUrl100", "")
+                val art600 = if (art100.isNotBlank()) art100.replace("100x100bb", "600x600bb") else ""
+                val album = item.optString("collectionName", "")
+                val releaseDate = item.optString("releaseDate", "").take(4)
+                if (art600.isBlank() && album.isBlank()) null
+                else ITunesMetadataFallback(artworkUrl = art600, album = album, year = releaseDate)
+            }
+        }.getOrNull()
+    }

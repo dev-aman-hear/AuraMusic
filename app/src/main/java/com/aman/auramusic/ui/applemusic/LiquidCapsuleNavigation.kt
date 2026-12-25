@@ -86,6 +86,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aman.auramusic.ui.theme.engine.GlassBackdropState
+import com.aman.auramusic.ui.theme.LocalAuraGlassConfig
+import com.aman.auramusic.ui.theme.auraGlassSurface
 import com.aman.auramusic.ui.theme.engine.LocalGlassBackdrop
 import com.aman.auramusic.ui.theme.engine.ThemePreset
 import com.aman.auramusic.ui.theme.engine.ThemeProvider
@@ -95,9 +97,9 @@ import com.aman.auramusic.ui.themes.applemusic.exhaleSpecularRim
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private val LiquidCapsuleFullHeight = 66.dp
+private val LiquidCapsuleFullHeight = 58.dp
 private val LiquidCapsuleCompactHeight = 54.dp
-private val LiquidCapsuleCorner = 40.dp
+private val LiquidCapsuleCorner = 32.dp
 private val LiquidCapsuleOrbGap = 10.dp
 private val LiquidCapsuleHorizontalPadding = 16.dp
 private val LiquidCapsuleBottomPadding = 8.dp
@@ -416,8 +418,8 @@ private fun LiquidMainCapsule(
                 )
             }
     ) {
-        val horizontalPad = 5.dp
-        val spacing = 2.dp
+        val horizontalPad = 3.dp
+        val spacing = 1.dp
         val slotWidth = ((maxWidth - horizontalPad * 2 - spacing * (entries.size - 1)) / entries.size).coerceAtLeast(0.dp)
 
         // Floating pill backdrop drawn behind tabs
@@ -720,11 +722,21 @@ fun LiquidCapsuleMiniPlayer(
             .fillMaxWidth()
             .padding(horizontal = horizontalPad)
             .height(playerHeight)
-            .liquidCapsuleGlass(
-                colors = colors,
-                glass = glass,
-                shape = capsuleShape,
-                mini = true, elevation = 16.dp
+            .then(
+                with(com.aman.auramusic.ui.theme.auratokens.AuraTheme.tokens) {
+                    if (isGlassEnabled) {
+                        Modifier.auraGlassSurface(
+                            shape = capsuleShape,
+                            config = LocalAuraGlassConfig.current,
+                            backdrop = glass,
+                            shadowElevation = 16.dp
+                        )
+                    } else {
+                        Modifier
+                            .clip(capsuleShape)
+                            .background(elevatedSurface)
+                    }
+                }
             )
             .pointerInput(track.title) {
                 detectHorizontalDragGestures(

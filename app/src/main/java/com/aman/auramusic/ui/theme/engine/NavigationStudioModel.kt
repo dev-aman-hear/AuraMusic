@@ -91,36 +91,47 @@ enum class NavBackground(val storageId: String, val label: String) {
 }
 
 enum class NavMotion(val storageId: String, val label: String) {
-    Spring("spring", "Spring"),
-    Expressive("expressive", "Expressive"),
-    Standard("standard", "Standard"),
-    Minimal("minimal", "Minimal"),
-    Off("off", "Off");
+    Off("off", "Off"),
+    Slow("slow", "Slow"),
+    Fast("fast", "Fast");
 
     companion object {
-        fun from(value: String?): NavMotion? = entries.firstOrNull { it.storageId == value }
+        fun from(value: String?): NavMotion? = when (value) {
+            "off" -> Off
+            "slow", "expressive", "spring" -> Slow
+            "fast", "standard", "minimal" -> Fast
+            else -> null
+        }
     }
 }
 
 enum class NavColorSource(val storageId: String, val label: String) {
     Theme("theme", "Theme"),
-    Dynamic("dynamic", "Wallpaper"),
-    Artwork("artwork", "Artwork"),
-    Custom("custom", "Custom");
+    Custom("custom", "Custom"),
+    Artwork("artwork", "Artwork");
 
     companion object {
-        fun from(value: String?): NavColorSource? = entries.firstOrNull { it.storageId == value }
+        fun from(value: String?): NavColorSource? = when (value) {
+            "theme", "dynamic" -> Theme
+            "custom" -> Custom
+            "artwork" -> Artwork
+            else -> null
+        }
     }
 }
 
 enum class NavSurfaceTone(val storageId: String, val label: String) {
     Auto("auto", "Auto"),
     Light("light", "Light"),
-    Dark("dark", "Dark"),
-    Amoled("amoled", "AMOLED");
+    Dark("dark", "Dark");
 
     companion object {
-        fun from(value: String?): NavSurfaceTone? = entries.firstOrNull { it.storageId == value }
+        fun from(value: String?): NavSurfaceTone? = when (value) {
+            "auto", "glass" -> Auto
+            "light" -> Light
+            "dark", "amoled" -> Dark
+            else -> null
+        }
     }
 }
 
@@ -165,7 +176,7 @@ data class NavTuning(
     val background: NavBackground = NavBackground.Solid,
     val iconDp: Int = 23,
     val heightDp: Int = 66,
-    val motion: NavMotion = NavMotion.Expressive,
+    val motion: NavMotion = NavMotion.Fast,
     val intensity: Int = 60,
     val colorSource: NavColorSource = NavColorSource.Theme,
     val accent: Int = DEFAULT_ACCENT,
@@ -209,8 +220,8 @@ data class NavTuning(
             opacity = opacity.coerceIn(OPACITY_RANGE),
             inactiveAlpha = inactiveAlpha.coerceIn(INACTIVE_RANGE),
             cornerDp = cornerDp.coerceIn(spec.corner),
-            spacingDp = spacingDp.coerceIn(SPACING_RANGE),
-            paddingDp = paddingDp.coerceIn(PADDING_RANGE),
+            spacingDp = if (style == AuraNavStyle.LiquidCapsule) spec.defaults.spacingDp else spacingDp.coerceIn(SPACING_RANGE),
+            paddingDp = if (style == AuraNavStyle.LiquidCapsule) spec.defaults.paddingDp else paddingDp.coerceIn(PADDING_RANGE),
             indicatorScale = indicatorScale.coerceIn(INDICATOR_SCALE_RANGE),
             blurDp = blurDp.coerceIn(BLUR_RANGE),
             vibrancy = vibrancy.coerceIn(VIBRANCY_RANGE),
@@ -369,7 +380,7 @@ data class NavigationStudioSettings(
         private val exhaleGlassSpec = NavStyleSpec(
             height = 58..78,
             corner = 26..40,
-            indicators = listOf(NavIndicator.Floating, NavIndicator.Pill, NavIndicator.Morph, NavIndicator.Circle, NavIndicator.Dot, NavIndicator.Line, NavIndicator.None),
+            indicators = listOf(NavIndicator.Floating, NavIndicator.Pill, NavIndicator.Dot, NavIndicator.Line, NavIndicator.None),
             backgrounds = listOf(NavBackground.Translucent),
             defaults = NavTuning(
                 labels = NavLabelMode.Always,
@@ -378,7 +389,7 @@ data class NavigationStudioSettings(
                 indicatorTone = NavIndicatorTone.Neutral,
                 iconDp = 24,
                 heightDp = 68,
-                motion = NavMotion.Spring,
+                motion = NavMotion.Slow,
                 intensity = 65,
                 opacity = 58,
                 cornerDp = 40,
@@ -401,7 +412,7 @@ data class NavigationStudioSettings(
         private val liquidGlassSpec = NavStyleSpec(
             height = 56..76,
             corner = 20..40,
-            indicators = listOf(NavIndicator.Floating, NavIndicator.Pill, NavIndicator.Morph, NavIndicator.Circle, NavIndicator.Dot, NavIndicator.Line),
+            indicators = listOf(NavIndicator.Floating, NavIndicator.Pill, NavIndicator.Dot, NavIndicator.Line),
             backgrounds = listOf(NavBackground.Translucent),
             defaults = NavTuning(
                 labels = NavLabelMode.Expanding,
@@ -409,7 +420,7 @@ data class NavigationStudioSettings(
                 background = NavBackground.Translucent,
                 iconDp = 23,
                 heightDp = 64,
-                motion = NavMotion.Spring,
+                motion = NavMotion.Slow,
                 intensity = 55,
                 opacity = 68,
                 cornerDp = 40,
@@ -430,17 +441,17 @@ data class NavigationStudioSettings(
         )
 
         private val liquidCapsuleSpec = liquidGlassSpec.copy(
-            height = 58..76,
-            corner = 28..40,
+            height = 58..58,
+            corner = 32..32,
             defaults = liquidGlassSpec.defaults.copy(
                 labels = NavLabelMode.Always,
                 indicator = NavIndicator.Floating,
                 indicatorTone = NavIndicatorTone.Neutral,
-                heightDp = 66,
+                heightDp = 58,
                 opacity = 60,
-                cornerDp = 40,
-                spacingDp = 2,
-                paddingDp = 5,
+                cornerDp = 32,
+                spacingDp = 1,
+                paddingDp = 3,
                 blurDp = 9,
                 vibrancy = 155,
                 lensHeight = 60,
@@ -465,11 +476,11 @@ data class NavigationStudioSettings(
                 background = NavBackground.Solid,
                 iconDp = 23,
                 heightDp = 60,
-                motion = NavMotion.Minimal,
+                motion = NavMotion.Fast,
                 intensity = 0,
                 colorSource = NavColorSource.Custom,
                 accent = 0xFFFFFFFF.toInt(),
-                surfaceTone = NavSurfaceTone.Amoled,
+                surfaceTone = NavSurfaceTone.Dark,
                 cornerDp = 0,
                 spacingDp = 0,
                 paddingDp = 0,

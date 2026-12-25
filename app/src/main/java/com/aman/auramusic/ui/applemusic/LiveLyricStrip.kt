@@ -75,7 +75,8 @@ internal fun LiveLyricStrip(
         }
     }
 
-    val currentText = if (activeIndex in syncedLines.indices) syncedLines[activeIndex].lineText else "No synced lyrics"
+    val activeLine = if (activeIndex in syncedLines.indices) syncedLines[activeIndex] else null
+    val currentText = activeLine?.lineText ?: "No synced lyrics"
     val nextText = if (showNextLine && activeIndex >= 0 && activeIndex + 1 < syncedLines.size) {
         syncedLines[activeIndex + 1].lineText
     } else null
@@ -119,22 +120,33 @@ internal fun LiveLyricStrip(
             modifier = Modifier.size(16.dp)
         )
         Column(modifier = Modifier.weight(1f)) {
-            AnimatedContent(
-                targetState = currentText,
-                transitionSpec = {
-                    (slideInVertically(tween(220)) { it / 2 } + fadeIn(tween(200))) togetherWith
-                        (slideOutVertically(tween(180)) { -it / 2 } + fadeOut(tween(160)))
-                },
-                label = "live-lyric-line"
-            ) { line ->
+            if (activeLine != null && activeLine.words.isNotEmpty()) {
+                val wordText = buildWordSweepText(activeLine, positionMs, primaryColor, secondaryColor)
                 Text(
-                    text = line,
-                    color = primaryColor,
+                    text = wordText,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+            } else {
+                AnimatedContent(
+                    targetState = currentText,
+                    transitionSpec = {
+                        (slideInVertically(tween(220)) { it / 2 } + fadeIn(tween(200))) togetherWith
+                            (slideOutVertically(tween(180)) { -it / 2 } + fadeOut(tween(160)))
+                    },
+                    label = "live-lyric-line"
+                ) { line ->
+                    Text(
+                        text = line,
+                        color = primaryColor,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
             if (!nextText.isNullOrBlank()) {
                 Text(
@@ -146,5 +158,26 @@ internal fun LiveLyricStrip(
                 )
             }
         }
+    }
+}
+
+internal fun buildWordSweepText(
+    line: com.aman.auramusic.online.lyrics.model.LyricsLine,
+    positionMs: Long,
+    activeColor: Color,
+    dimColor: Color
+): androidx.compose.ui.text.AnnotatedString = androidx.compose.ui.text.buildAnnotatedString {
+    line.words.forEachIndexed { i, word ->
+        if (i > 0) append(" ")
+        val progress = when {
+            positionMs >= word.endMs -> 1f
+            positionMs <= word.startMs -> 0f
+            word.endMs > word.startMs -> ((positionMs - word.startMs).toFloat() / (word.endMs - word.startMs)).coerceIn(0f, 1f)
+            else -> 1f
+        }
+        val tint = androidx.compose.ui.graphics.lerp(dimColor, activeColor, progress)
+        pushStyle(androidx.compose.ui.text.SpanStyle(color = tint))
+        append(word.text)
+        pop()
     }
 }

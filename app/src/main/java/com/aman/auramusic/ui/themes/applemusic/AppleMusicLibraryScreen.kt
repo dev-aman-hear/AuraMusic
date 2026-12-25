@@ -89,7 +89,10 @@ fun AppleMusicLibraryScreen(
             AppleLibraryCategory("Local Songs", Icons.Rounded.PhoneAndroid),
             AppleLibraryCategory("FLAC", Icons.Rounded.GraphicEq),
             AppleLibraryCategory("Downloaded", Icons.Rounded.DownloadDone),
+            AppleLibraryCategory("Cached Audio", Icons.Rounded.Storage),
+            AppleLibraryCategory("Recently Liked", Icons.Rounded.Favorite),
             AppleLibraryCategory("Most Played", Icons.Rounded.BarChart),
+            AppleLibraryCategory("Top Artists", Icons.Rounded.Stars),
             AppleLibraryCategory("History", Icons.Rounded.History)
         )
     }

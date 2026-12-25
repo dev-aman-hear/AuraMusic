@@ -41,7 +41,7 @@ class NavigationStudioModelTest {
                         labels = NavLabelMode.Expanding,
                         indicator = NavIndicator.Floating,
                         colorSource = NavColorSource.Artwork,
-                        surfaceTone = NavSurfaceTone.Amoled,
+                        surfaceTone = NavSurfaceTone.Dark,
                         heightDp = 70,
                         cornerDp = 34,
                         iconDp = 25,
@@ -61,7 +61,7 @@ class NavigationStudioModelTest {
         assertFalse(AuraNavDestination.LIBRARY in tuning.visibleOrder())
         assertEquals(NavLabelMode.Expanding, tuning.labels)
         assertEquals(NavColorSource.Artwork, tuning.colorSource)
-        assertEquals(NavSurfaceTone.Amoled, tuning.surfaceTone)
+        assertEquals(NavSurfaceTone.Dark, tuning.surfaceTone)
         assertEquals(70, tuning.heightDp)
         assertEquals(34, tuning.cornerDp)
         assertEquals(25, tuning.iconDp)

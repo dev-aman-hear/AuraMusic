@@ -6,6 +6,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -635,10 +636,23 @@ fun AppleMusicTrackOptionsSheet(
     onGoToArtist: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val studio = LocalPlayerStudio.current
+    val reveal = remember { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(Unit) {
+        reveal.animateTo(1f, androidx.compose.animation.core.tween(210, easing = androidx.compose.animation.core.LinearOutSlowInEasing))
+    }
+    val sheetShape = RoundedCornerShape(studio.get("g.round", 26).coerceIn(18, 32).dp)
+    val rimBrush = Brush.linearGradient(
+        listOf(
+            Color.White.copy(alpha = 0.44f),
+            Color.White.copy(alpha = 0.08f),
+            Color.White.copy(alpha = 0.24f)
+        )
+    )
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .background(Color.Black.copy(alpha = 0.55f))
+            .background(Color.Black.copy(alpha = 0.52f * reveal.value))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -650,12 +664,19 @@ fun AppleMusicTrackOptionsSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 24.dp)
+                .graphicsLayer {
+                    alpha = reveal.value
+                    scaleX = 0.94f + 0.06f * reveal.value
+                    scaleY = scaleX
+                    translationY = (1f - reveal.value) * 48f
+                }
+                .border(0.8.dp, rimBrush, sheetShape)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = {}
                 ),
-            shape = RoundedCornerShape(26.dp),
+            shape = sheetShape,
             darkTint = true,
             elevation = 20.dp
         ) {

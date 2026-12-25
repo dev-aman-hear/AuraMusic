@@ -31,25 +31,27 @@ import com.aman.auramusic.R
 import kotlin.math.roundToLong
 
 @Composable
-internal fun ArtworkSelector(square: Boolean, select: (Boolean) -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
-        Text("Player artwork", color = AppleMusicTokens.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-        Row(Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(15.dp))
-            .background(AppleMusicTokens.TextSecondary.copy(alpha = .12f)).padding(3.dp)) {
+internal fun ArtworkSelector(square: Boolean, select: (Boolean) -> Unit, forceDark: Boolean = false) {
+    val labelColor = if (forceDark) Color.White else AppleMusicTokens.TextPrimary
+    val mutedColor = if (forceDark) Color.White.copy(alpha = 0.72f) else AppleMusicTokens.TextSecondary
+    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        Text("Player artwork", color = labelColor, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+        Row(Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(14.dp))
+            .background(mutedColor.copy(alpha = .14f)).padding(3.dp)) {
             listOf(true, false).forEach { option ->
                 val selected = square == option
-                val tint = if (selected) Color.White else AppleMusicTokens.TextSecondary
-                Row(Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
+                val tint = if (selected) Color.White else mutedColor
+                Row(Modifier.weight(1f).clip(RoundedCornerShape(11.dp))
                     .background(if (selected) Color(0xffcf2445) else Color.Transparent)
                     .selectable(selected, role = Role.RadioButton) { select(option) }
-                    .heightIn(min = 46.dp), verticalAlignment = Alignment.CenterVertically,
+                    .heightIn(min = 38.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center) {
-                    Box(Modifier.size(16.dp, 22.dp).border(1.dp, tint, RoundedCornerShape(4.dp)), contentAlignment = Alignment.TopCenter) {
-                        Box(Modifier.padding(if (option) 3.dp else 1.dp).size(if (option) 10.dp else 14.dp)
+                    Box(Modifier.size(14.dp, 20.dp).border(1.dp, tint, RoundedCornerShape(3.dp)), contentAlignment = Alignment.TopCenter) {
+                        Box(Modifier.padding(if (option) 2.5.dp else 1.dp).size(if (option) 9.dp else 12.dp)
                             .background(tint, RoundedCornerShape(2.dp)))
                     }
-                    Spacer(Modifier.width(8.dp))
-                    Text(if (option) "Square" else "Full bleed", color = tint, fontSize = 14.sp)
+                    Spacer(Modifier.width(7.dp))
+                    Text(if (option) "Square" else "Full bleed", color = tint, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 }
             }
         }

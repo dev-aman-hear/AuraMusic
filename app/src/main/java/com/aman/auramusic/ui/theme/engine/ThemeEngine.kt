@@ -8,6 +8,8 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import com.aman.auramusic.ui.theme.AuraGlassConfig
+import com.aman.auramusic.ui.theme.LocalAuraGlassConfig
 import com.aman.auramusic.ui.theme.auratokens.LocalAuraThemeTokens
 import com.aman.auramusic.ui.theme.auratokens.componentTokens
 import androidx.compose.runtime.Immutable
@@ -228,6 +230,7 @@ fun AuraThemeProvider(
     themeMode: ThemeMode,
     navBarStyle: NavBarStyle = NavBarStyle.LIQUID_CAPSULE,
     glassStyle: AuraGlassStyle = AuraGlassStyle(),
+    glassConfig: AuraGlassConfig = AuraGlassConfig.Frosted,
     content: @Composable () -> Unit
 ) {
     val isDark = when (themeMode) {
@@ -236,6 +239,17 @@ fun AuraThemeProvider(
         ThemeMode.DARK -> true
     }
     val tokens = ThemePaletteFactory.tokensFor(preset, isDark)
+    val componentTokens = tokens.componentTokens()
+    val resolvedGlassConfig = if (componentTokens.isGlassEnabled) {
+        glassConfig.normalized()
+    } else {
+        AuraGlassConfig.OpaqueFallback
+    }
+    val resolvedGlassStyle = if (componentTokens.isGlassEnabled) {
+        resolvedGlassConfig.toGlassStyle(glassStyle, isGlassAllowed = true)
+    } else {
+        glassStyle.copy(blurDp = 0f, refraction = false, lensHeightDp = 0f, lensAmountDp = 0f, rimOpacity = 0f)
+    }
     val shapes = ThemePaletteFactory.shapesFor(preset)
     val typography = ThemePaletteFactory.typographyFor(preset)
 
@@ -269,12 +283,13 @@ fun AuraThemeProvider(
 
     CompositionLocalProvider(
         LocalThemeTokens provides tokens,
-        LocalAuraThemeTokens provides tokens.componentTokens(),
+        LocalAuraThemeTokens provides componentTokens,
         LocalThemeShapes provides shapes,
         LocalThemeTypography provides typography,
         LocalThemeMode provides themeMode,
         LocalNavBarStyle provides navBarStyle,
-        LocalAuraGlassStyle provides glassStyle
+        LocalAuraGlassStyle provides resolvedGlassStyle,
+        LocalAuraGlassConfig provides resolvedGlassConfig
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

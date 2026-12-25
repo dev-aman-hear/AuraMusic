@@ -108,6 +108,29 @@ object CacheManager {
         }
     }
 
+    data class CachedAudioEntry(
+        val key: String,
+        val sizeBytes: Long,
+        val lastModifiedMs: Long
+    )
+
+    fun getCachedEntries(context: Context): List<CachedAudioEntry> = try {
+        val cache = getCache(context)
+        cache.keys.map { key ->
+            val spans = runCatching { cache.getCachedSpans(key) }.getOrDefault(emptySet())
+            val size = spans.sumOf { it.length.coerceAtLeast(0L) }
+            val updated = spans.maxOfOrNull { it.lastTouchTimestamp } ?: 0L
+            CachedAudioEntry(key = key, sizeBytes = size, lastModifiedMs = updated)
+        }.sortedByDescending { it.lastModifiedMs }
+    } catch (_: Exception) {
+        emptyList()
+    }
+
+    @Synchronized
+    fun removeCacheKey(context: Context, key: String) {
+        runCatching { getCache(context).removeResource(key) }
+    }
+
     @Synchronized
     fun clearCache(context: Context) {
         try {

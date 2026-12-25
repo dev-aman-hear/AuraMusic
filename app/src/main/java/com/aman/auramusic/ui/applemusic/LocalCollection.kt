@@ -6,6 +6,8 @@ import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.*
@@ -14,11 +16,14 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import com.aman.auramusic.online.model.OnlineSong
 import com.aman.auramusic.ui.theme.engine.ThemeProvider
+import kotlinx.coroutines.launch
 
 internal fun audioFolder(path: String): String =
     path.substringBeforeLast('/', "").ifBlank { "Unknown folder" }
@@ -69,50 +74,97 @@ internal fun FolderPicker(folders: Map<String, Int>, padding: PaddingValues, sca
 }
 
 @Composable
-internal fun LocalCollection(tab: AppleMusicTab, songs: List<OnlineSong>, currentId: String?, padding: PaddingValues,
-    folderMap: Map<String,String> = emptyMap(), heading: String? = null, back: (() -> Unit)? = null, downloads: (() -> Unit)? = null,
-    settings: () -> Unit, reload: () -> Unit, play: (OnlineSong, List<OnlineSong>) -> Unit) {
+private fun ExhaleHeaderCircle(
+    icon: ImageVector,
+    contentDescription: String,
+    tint: Color,
+    isDark: Boolean,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(36.dp)
+            .clip(androidx.compose.foundation.shape.CircleShape)
+            .background(if (isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.06f))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, contentDescription, tint = tint, modifier = Modifier.size(19.dp))
+    }
+}
+
+@Composable
+internal fun LocalCollection(
+    tab: AppleMusicTab,
+    songs: List<OnlineSong>,
+    currentId: String?,
+    padding: PaddingValues,
+    folderMap: Map<String, String> = emptyMap(),
+    heading: String? = null,
+    back: (() -> Unit)? = null,
+    downloads: (() -> Unit)? = null,
+    onPlayNext: ((OnlineSong) -> Unit)? = null,
+    onAddToQueue: ((OnlineSong) -> Unit)? = null,
+    settings: () -> Unit,
+    reload: () -> Unit,
+    play: (OnlineSong, List<OnlineSong>) -> Unit
+) {
     val t = ThemeProvider.tokens
     val studio = LocalPlayerStudio.current
     var query by rememberSaveable(tab) { mutableStateOf("") }
     var group by rememberSaveable(tab) { mutableStateOf<String?>(null) }
     var mode by rememberSaveable(tab) { mutableStateOf(if (tab == AppleMusicTab.NEW) "Albums" else "Songs") }
+    var flacOnly by rememberSaveable(tab) { mutableStateOf(false) }
+    var menuSong by remember { mutableStateOf<OnlineSong?>(null) }
     val search = tab == AppleMusicTab.SEARCH
-    var finding by rememberSaveable(tab,heading) { mutableStateOf(false) }
+    var finding by rememberSaveable(tab, heading) { mutableStateOf(false) }
     val order = studio.get("librarySort")
     val reversed = studio.flag("libraryReverse")
     var sorting by remember { mutableStateOf(false) }
-    val labels = listOf("Original order","Title","Artist","Album","Duration")
+    val labels = listOf("Original order", "Title", "Artist", "Album", "Duration")
     fun folder(song: OnlineSong) = folderMap[song.id] ?: "Aura downloads"
     val grid = studio.flag("grid", true)
     androidx.activity.compose.BackHandler(group != null) { group = null }
-    val buckets = remember(songs, mode, folderMap) {
+    val filteredSource = remember(songs, flacOnly) {
+        if (flacOnly) songs.filter { it.format.equals("flac", ignoreCase = true) } else songs
+    }
+    val buckets = remember(filteredSource, mode, folderMap) {
         when (mode) {
-            "Folders" -> songs.groupBy { folder(it) }
-            "Albums" -> songs.groupBy { it.album.ifBlank { "Unknown album" } }
-            "Artists" -> songs.groupBy { it.artist.ifBlank { "Unknown artist" } }
+            "Folders" -> filteredSource.groupBy { folder(it) }
+            "Albums" -> filteredSource.groupBy { it.album.ifBlank { "Unknown album" } }
+            "Artists" -> filteredSource.groupBy { it.artist.ifBlank { "Unknown artist" } }
             else -> emptyMap()
         }
     }
     val browsing = mode != "Songs" && group == null
-    val rows = remember(songs, buckets, group, query, browsing, order, reversed, mode) {
+    val rows = remember(filteredSource, buckets, group, query, browsing, order, reversed, mode) {
         val source = if (browsing) buckets.toSortedMap(String.CASE_INSENSITIVE_ORDER.thenBy { it }).values.map { it.first() }
-            else group?.let { buckets[it].orEmpty() } ?: songs
-        val matches = source.filter { query.isBlank() || folder(it).contains(query,true) || it.title.contains(query, true) || it.artist.contains(query, true) || it.album.contains(query, true) }
-        sortLibrarySongs(matches,order,reversed)
+        else group?.let { buckets[it].orEmpty() } ?: filteredSource
+        val matches = source.filter {
+            query.isBlank() ||
+                folder(it).contains(query, true) ||
+                it.title.contains(query, true) ||
+                it.artist.contains(query, true) ||
+                it.album.contains(query, true)
+        }
+        sortLibrarySongs(matches, order, reversed)
     }
     val totalMinutes = remember(songs) { (songs.sumOf { it.durationSeconds } / 60L).toInt() }
     val albumCount = remember(songs) { songs.map { it.album.ifBlank { "Unknown album" } }.distinct().size }
+    val artistCount = remember(songs) { songs.map { it.artist.ifBlank { "Unknown artist" } }.distinct().size }
+    val flacCount = remember(songs) { songs.count { it.format.equals("flac", ignoreCase = true) } }
+    val quickPlay = remember(songs) { songs.take(10) }
     val displayTitle = group?.substringAfterLast('/')
         ?: heading
-        ?: if (search) "Search Offline" else if (tab == AppleMusicTab.HOME) "On This Device" else mode
+        ?: if (search) "Search Offline" else if (tab == AppleMusicTab.HOME) "Offline" else mode
     val subtitleText = if (browsing) {
         "${rows.size} ${mode.lowercase()}"
     } else {
         buildList {
+            if (flacOnly) add("FLAC")
             add("${rows.size} ${if (rows.size == 1) "track" else "tracks"}")
-            if (group == null && !search && albumCount > 0) add("$albumCount albums")
-            if (totalMinutes > 0 && query.isBlank() && group == null) add("$totalMinutes min")
+            if (group == null && !search && albumCount > 0 && !flacOnly) add("$albumCount albums")
+            if (totalMinutes > 0 && query.isBlank() && group == null && !flacOnly) add("$totalMinutes min")
         }.joinToString(" · ")
     }
 
@@ -123,23 +175,22 @@ internal fun LocalCollection(tab: AppleMusicTab, songs: List<OnlineSong>, curren
             .statusBarsPadding()
             .imePadding()
     ) {
-        // Exhale-style large header with compact utility controls
+        // Exhale-style large header with soft circular utility controls
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
-                .padding(top = 8.dp, bottom = 6.dp),
+                .padding(top = 10.dp, bottom = 6.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 if (group != null) {
-                    IconButton({ group = null }, modifier = Modifier.size(36.dp).offset(x = (-8).dp)) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = t.accent)
-                    }
+                    ExhaleHeaderCircle(Icons.AutoMirrored.Rounded.ArrowBack, "Back", t.primaryText, t.isDark) { group = null }
                 } else if (back != null) {
-                    IconButton(back, modifier = Modifier.size(36.dp).offset(x = (-8).dp)) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = t.accent)
-                    }
+                    ExhaleHeaderCircle(Icons.AutoMirrored.Rounded.ArrowBack, "Back", t.primaryText, t.isDark, back)
                 }
                 Text(
                     text = displayTitle,
@@ -151,23 +202,27 @@ internal fun LocalCollection(tab: AppleMusicTab, songs: List<OnlineSong>, curren
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                IconButton({ studio.setFlag("grid", !grid) }, modifier = Modifier.size(36.dp)) {
-                    Icon(
-                        if (grid) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.GridView,
-                        "Change layout",
-                        tint = t.accent,
-                        modifier = Modifier.size(21.dp)
-                    )
-                }
+                ExhaleHeaderCircle(
+                    icon = if (grid) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.GridView,
+                    contentDescription = "Change layout",
+                    tint = t.primaryText,
+                    isDark = t.isDark
+                ) { studio.setFlag("grid", !grid) }
                 if (!search) {
-                    IconButton({ finding = !finding; if (!finding) query = "" }, modifier = Modifier.size(36.dp)) {
-                        Icon(Icons.Rounded.Search, "Search", tint = t.accent, modifier = Modifier.size(21.dp))
-                    }
+                    ExhaleHeaderCircle(
+                        icon = if (finding) Icons.Rounded.Close else Icons.Rounded.Search,
+                        contentDescription = "Search",
+                        tint = if (finding) t.accent else t.primaryText,
+                        isDark = t.isDark
+                    ) { finding = !finding; if (!finding) query = "" }
                 }
                 Box {
-                    IconButton({ sorting = true }, modifier = Modifier.size(36.dp)) {
-                        Icon(Icons.AutoMirrored.Rounded.Sort, "Sort", tint = t.accent, modifier = Modifier.size(21.dp))
-                    }
+                    ExhaleHeaderCircle(
+                        icon = Icons.AutoMirrored.Rounded.Sort,
+                        contentDescription = "Sort",
+                        tint = t.primaryText,
+                        isDark = t.isDark
+                    ) { sorting = true }
                     if (sorting) {
                         ExhaleGlassContextMenu(
                             title = "Sort library",
@@ -193,9 +248,13 @@ internal fun LocalCollection(tab: AppleMusicTab, songs: List<OnlineSong>, curren
                         )
                     }
                 }
-                IconButton(settings, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Rounded.Settings, "Settings", tint = t.accent, modifier = Modifier.size(21.dp))
-                }
+                ExhaleHeaderCircle(
+                    icon = Icons.Rounded.Settings,
+                    contentDescription = "Settings",
+                    tint = t.primaryText,
+                    isDark = t.isDark,
+                    onClick = settings
+                )
             }
             Text(
                 text = subtitleText,
@@ -241,7 +300,7 @@ internal fun LocalCollection(tab: AppleMusicTab, songs: List<OnlineSong>, curren
             }
         }
 
-        key(tab, group, mode, grid, query, order, reversed) {
+        key(tab, group, mode, grid, query, order, reversed, flacOnly) {
             LazyVerticalGrid(
                 columns = if (grid) GridCells.Adaptive(154.dp) else GridCells.Fixed(1),
                 horizontalArrangement = Arrangement.spacedBy(if (grid) 14.dp else 0.dp),
@@ -259,7 +318,7 @@ internal fun LocalCollection(tab: AppleMusicTab, songs: List<OnlineSong>, curren
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState())
-                            .padding(bottom = 6.dp),
+                            .padding(bottom = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         if (downloads != null) {
@@ -277,12 +336,12 @@ internal fun LocalCollection(tab: AppleMusicTab, songs: List<OnlineSong>, curren
                             }
                         }
                         (listOf("Songs", "Albums", "Artists") + if (folderMap.isNotEmpty()) listOf("Folders") else emptyList()).forEach { choice ->
-                            val selected = mode == choice
+                            val selected = mode == choice && !flacOnly
                             Box(
                                 modifier = Modifier
                                     .clip(androidx.compose.foundation.shape.CircleShape)
                                     .background(if (selected) t.accent else t.cardBackground)
-                                    .clickable { mode = choice }
+                                    .clickable { flacOnly = false; mode = choice }
                                     .padding(horizontal = 16.dp, vertical = 8.dp),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -294,6 +353,112 @@ internal fun LocalCollection(tab: AppleMusicTab, songs: List<OnlineSong>, curren
                                 )
                             }
                         }
+                        if (flacCount > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(androidx.compose.foundation.shape.CircleShape)
+                                    .background(if (flacOnly) t.accent else t.cardBackground)
+                                    .clickable { flacOnly = !flacOnly; mode = "Songs" }
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "FLAC · $flacCount",
+                                    color = if (flacOnly) t.onAccent else t.primaryText,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = if (flacOnly) FontWeight.SemiBold else FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Exhale-style offline Home quick summary & horizontal carousel
+                if (tab == AppleMusicTab.HOME && !search && group == null && query.isBlank() && !flacOnly && songs.isNotEmpty() && mode == "Songs") {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                listOf(
+                                    Triple("${songs.size}", "Tracks", "Songs"),
+                                    Triple("$albumCount", "Albums", "Albums"),
+                                    Triple("$artistCount", "Artists", "Artists")
+                                ).forEach { (count, label, targetMode) ->
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(t.cardBackground)
+                                            .clickable { mode = targetMode }
+                                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                                    ) {
+                                        Text(count, color = t.primaryText, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                                        Text(label, color = t.secondaryText, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+                                    }
+                                }
+                            }
+                            Text(
+                                text = "Quick Play",
+                                color = t.primaryText,
+                                fontSize = 19.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                quickPlay.forEach { song ->
+                                    val fmt = song.format.trim().uppercase().takeIf { it.isNotBlank() && it.length <= 5 }
+                                    Column(
+                                        modifier = Modifier
+                                            .width(128.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .clickable { play(song, songs) }
+                                    ) {
+                                        Box(Modifier.size(128.dp)) {
+                                            EmptyArtworkPlaceholder(Modifier.fillMaxSize(), song.artworkUrl, 14.dp)
+                                            if (fmt != null) {
+                                                Text(
+                                                    text = fmt,
+                                                    color = Color.White,
+                                                    fontSize = 9.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier
+                                                        .align(Alignment.BottomEnd)
+                                                        .padding(7.dp)
+                                                        .clip(RoundedCornerShape(5.dp))
+                                                        .background(Color.Black.copy(alpha = 0.62f))
+                                                        .padding(horizontal = 5.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(
+                                            text = song.title,
+                                            color = if (song.id == currentId) t.accent else t.primaryText,
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = song.artist.ifBlank { "Unknown artist" },
+                                            color = t.secondaryText,
+                                            fontSize = 11.5.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -302,7 +467,7 @@ internal fun LocalCollection(tab: AppleMusicTab, songs: List<OnlineSong>, curren
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 8.dp),
+                            .padding(vertical = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Row(
@@ -310,7 +475,7 @@ internal fun LocalCollection(tab: AppleMusicTab, songs: List<OnlineSong>, curren
                                 .weight(1f)
                                 .height(46.dp)
                                 .clip(RoundedCornerShape(14.dp))
-                                .background(t.cardBackground)
+                                .background(t.accent.copy(alpha = 0.14f))
                                 .clickable { play(rows.first(), rows) },
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
@@ -363,8 +528,20 @@ internal fun LocalCollection(tab: AppleMusicTab, songs: List<OnlineSong>, curren
                     val displayName = if (browsing && mode == "Folders") title.substringAfterLast('/') else title
                     val active = !browsing && song.id == currentId
                     val subtitle = if (browsing) {
-                        val count = buckets[title]?.size ?: 0
-                        "$count ${if (count == 1) "track" else "tracks"}"
+                        val list = buckets[title].orEmpty()
+                        val count = list.size
+                        val trackWord = if (count == 1) "track" else "tracks"
+                        when (mode) {
+                            "Albums" -> listOfNotNull(
+                                song.artist.takeIf { it.isNotBlank() },
+                                "$count $trackWord"
+                            ).joinToString(" · ")
+                            "Artists" -> {
+                                val aCount = list.map { it.album.ifBlank { "Unknown album" } }.distinct().size
+                                if (aCount > 1) "$aCount albums · $count $trackWord" else "$count $trackWord"
+                            }
+                            else -> "$count $trackWord"
+                        }
                     } else {
                         song.artist.ifBlank { "Unknown artist" }
                     }
@@ -374,6 +551,7 @@ internal fun LocalCollection(tab: AppleMusicTab, songs: List<OnlineSong>, curren
                         val s = song.durationSeconds % 60
                         "%d:%02d".format(m, s)
                     } else null
+                    val isArtistCard = browsing && mode == "Artists"
 
                     if (grid) {
                         Column(
@@ -383,38 +561,51 @@ internal fun LocalCollection(tab: AppleMusicTab, songs: List<OnlineSong>, curren
                                 .clickable { if (browsing) group = title else play(song, rows) }
                         ) {
                             Box(Modifier.fillMaxWidth().aspectRatio(1f)) {
-                                EmptyArtworkPlaceholder(Modifier.fillMaxSize(), song.artworkUrl, 16.dp)
+                                EmptyArtworkPlaceholder(
+                                    modifier = Modifier.fillMaxSize(),
+                                    artworkUrl = song.artworkUrl,
+                                    cornerRadius = if (isArtistCard) 999.dp else 16.dp
+                                )
                                 if (formatTag != null) {
                                     Text(
                                         text = formatTag,
-                                        color = androidx.compose.ui.graphics.Color.White,
+                                        color = Color.White,
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
                                         modifier = Modifier
                                             .align(Alignment.BottomEnd)
                                             .padding(8.dp)
                                             .clip(RoundedCornerShape(6.dp))
-                                            .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.62f))
+                                            .background(Color.Black.copy(alpha = 0.62f))
                                             .padding(horizontal = 6.dp, vertical = 2.dp)
                                     )
                                 }
                             }
                             Spacer(Modifier.height(7.dp))
-                            Text(
-                                text = displayName,
-                                color = if (active) t.accent else t.primaryText,
-                                fontSize = 14.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = subtitle,
-                                color = t.secondaryText,
-                                fontSize = 12.5.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        text = displayName,
+                                        color = if (active) t.accent else t.primaryText,
+                                        fontSize = 14.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = subtitle,
+                                        color = t.secondaryText,
+                                        fontSize = 12.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (!browsing) {
+                                    IconButton(onClick = { menuSong = song }, modifier = Modifier.size(30.dp)) {
+                                        Icon(Icons.Rounded.MoreVert, "More", tint = t.secondaryText, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
                         }
                     } else {
                         Column(
@@ -432,7 +623,7 @@ internal fun LocalCollection(tab: AppleMusicTab, songs: List<OnlineSong>, curren
                                 EmptyArtworkPlaceholder(
                                     modifier = Modifier.size(52.dp),
                                     artworkUrl = song.artworkUrl,
-                                    cornerRadius = if (browsing && mode == "Artists") 26.dp else 10.dp,
+                                    cornerRadius = if (isArtistCard) 26.dp else 10.dp,
                                     iconSize = 26.dp
                                 )
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -477,7 +668,12 @@ internal fun LocalCollection(tab: AppleMusicTab, songs: List<OnlineSong>, curren
                                         fontSize = 12.5.sp,
                                         fontWeight = FontWeight.Medium
                                     )
-                                } else if (browsing) {
+                                }
+                                if (!browsing) {
+                                    IconButton(onClick = { menuSong = song }, modifier = Modifier.size(32.dp)) {
+                                        Icon(Icons.Rounded.MoreVert, "More", tint = t.secondaryText, modifier = Modifier.size(19.dp))
+                                    }
+                                } else {
                                     Icon(
                                         Icons.Rounded.ChevronRight,
                                         contentDescription = null,
@@ -498,6 +694,37 @@ internal fun LocalCollection(tab: AppleMusicTab, songs: List<OnlineSong>, curren
                 }
             }
         }
+    }
+
+    val picked = menuSong
+    if (picked != null) {
+        ExhaleGlassContextMenu(
+            title = picked.title,
+            items = buildList {
+                add(ExhaleGlassMenuItem("Play", Icons.Rounded.PlayArrow) { play(picked, rows) })
+                if (onPlayNext != null) {
+                    add(ExhaleGlassMenuItem("Play Next", Icons.AutoMirrored.Rounded.PlaylistPlay) { onPlayNext(picked) })
+                }
+                if (onAddToQueue != null) {
+                    add(ExhaleGlassMenuItem("Add to Queue", Icons.AutoMirrored.Rounded.QueueMusic) { onAddToQueue(picked) })
+                }
+                if (picked.artist.isNotBlank()) {
+                    add(ExhaleGlassMenuItem("Show Artist", Icons.Rounded.Person) {
+                        flacOnly = false
+                        mode = "Artists"
+                        group = picked.artist
+                    })
+                }
+                if (picked.album.isNotBlank()) {
+                    add(ExhaleGlassMenuItem("Show Album", Icons.Rounded.Album) {
+                        flacOnly = false
+                        mode = "Albums"
+                        group = picked.album
+                    })
+                }
+            },
+            onDismiss = { menuSong = null }
+        )
     }
 }
 
@@ -552,6 +779,154 @@ private fun LocalAccessCard(
             }
             TextButton(onClick = onSettings) {
                 Text("Open settings", color = t.accent)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AudioCacheBrowserPage(
+    padding: PaddingValues,
+    knownTracks: List<OnlineSong> = emptyList(),
+    onPlayTrack: (OnlineSong) -> Unit = {},
+    onBack: () -> Unit
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    val t = ThemeProvider.tokens
+    var entries by remember { mutableStateOf<List<com.aman.auramusic.online.player.CacheManager.CachedAudioEntry>>(emptyList()) }
+    var totalLabel by remember { mutableStateOf("0 KB") }
+    var loading by remember { mutableStateOf(true) }
+
+    fun matchTrack(key: String): OnlineSong? = knownTracks.firstOrNull { song ->
+        (song.streamUrl.isNotBlank() && (key == song.streamUrl || key.contains(song.streamUrl.substringBefore('?')) || song.streamUrl.contains(key))) ||
+            (song.id.isNotBlank() && key.contains(song.id))
+    }
+
+    fun refresh() {
+        loading = true
+        scope.launch {
+            val loaded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                com.aman.auramusic.online.player.CacheManager.getCachedEntries(context) to
+                    com.aman.auramusic.online.player.CacheManager.getFormattedCacheUsage(context)
+            }
+            entries = loaded.first
+            totalLabel = loaded.second
+            loading = false
+        }
+    }
+
+    LaunchedEffect(Unit) { refresh() }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(t.background)
+            .statusBarsPadding()
+            .padding(horizontal = 20.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack, modifier = Modifier.size(36.dp).offset(x = (-8).dp)) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = t.accent)
+            }
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "Cached Audio",
+                    color = t.primaryText,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
+                Text(
+                    "${entries.size} segments · $totalLabel",
+                    color = t.secondaryText,
+                    fontSize = 13.sp
+                )
+            }
+            if (entries.isNotEmpty()) {
+                TextButton(onClick = {
+                    scope.launch {
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            com.aman.auramusic.online.player.CacheManager.clearCache(context)
+                        }
+                        refresh()
+                    }
+                }) {
+                    Text("Clear All", color = t.accent, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+        if (loading) {
+            Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(Modifier.size(28.dp), color = t.accent)
+            }
+        } else if (entries.isEmpty()) {
+            Box(Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Rounded.Storage, null, tint = t.tertiaryText, modifier = Modifier.size(36.dp))
+                    Text("Audio cache is empty", color = t.primaryText, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Streamed songs will automatically cache here for smoother replay.",
+                        color = t.secondaryText,
+                        fontSize = 13.sp,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                    )
+                }
+            }
+        } else {
+            androidx.compose.foundation.lazy.LazyColumn(
+                contentPadding = PaddingValues(top = 8.dp, bottom = padding.calculateBottomPadding() + 36.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(entries.size, key = { entries[it].key }) { idx ->
+                    val entry = entries[idx]
+                    val sizeMb = entry.sizeBytes.toDouble() / (1024.0 * 1024.0)
+                    val sizeText = if (sizeMb < 1.0) "%.0f KB".format(entry.sizeBytes / 1024.0) else "%.1f MB".format(sizeMb)
+                    val matched = remember(entry.key, knownTracks) { matchTrack(entry.key) }
+                    val label = matched?.title?.takeIf { it.isNotBlank() }
+                        ?: entry.key.substringAfterLast('/').substringBefore('?').ifBlank { "Cached Stream #${idx + 1}" }
+                    val subLabel = matched?.artist?.takeIf { it.isNotBlank() }?.let { "$it · $sizeText" } ?: sizeText
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(t.cardBackground)
+                            .then(if (matched != null) Modifier.clickable { onPlayTrack(matched) } else Modifier)
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        if (matched != null) {
+                            EmptyArtworkPlaceholder(
+                                modifier = Modifier.size(44.dp),
+                                artworkUrl = matched.artworkUrl,
+                                cornerRadius = 9.dp,
+                                iconSize = 20.dp
+                            )
+                        } else {
+                            Icon(Icons.Rounded.GraphicEq, null, tint = t.accent, modifier = Modifier.size(22.dp))
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(label, color = t.primaryText, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(subLabel, color = t.secondaryText, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        IconButton(onClick = {
+                            scope.launch {
+                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    com.aman.auramusic.online.player.CacheManager.removeCacheKey(context, entry.key)
+                                }
+                                refresh()
+                            }
+                        }, modifier = Modifier.size(34.dp)) {
+                            Icon(Icons.Rounded.DeleteOutline, "Remove", tint = t.secondaryText, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
             }
         }
     }
