@@ -36,6 +36,7 @@ class VlcPlayerManager(context: Context) {
     @Volatile private var _libVLC: LibVLC? = null
     @Volatile private var _mediaPlayer: MediaPlayer? = null
     @Volatile private var isReleasedFlag = false
+    @Volatile private var preferredDeviceId: Int? = null
     private val playerLock = Any()
 
     private fun ensureLibVlc(): LibVLC = synchronized(playerLock) {
@@ -47,9 +48,23 @@ class VlcPlayerManager(context: Context) {
         if (existing != null && !existing.isReleased) return existing
         val vlc = ensureLibVlc()
         MediaPlayer(vlc).also { mp ->
+            applyPreferredDevice(mp)
             attachEventListener(mp)
             _mediaPlayer = mp
         }
+    }
+
+    private fun applyPreferredDevice(mp: MediaPlayer) {
+        val target = preferredDeviceId?.takeIf { it >= 0 }?.toString()
+        val ok = runCatching { mp.setAudioOutputDevice(target) }.getOrDefault(false)
+        Log.d("AuraAudioRoute", "VlcPlayerManager.applyPreferredDevice target=$target ok=$ok")
+    }
+
+    fun setPreferredAudioDevice(deviceId: Int?) {
+        preferredDeviceId = deviceId?.takeIf { it >= 0 }
+        val mp = _mediaPlayer ?: return
+        if (mp.isReleased) return
+        applyPreferredDevice(mp)
     }
 
     private var activePfd: android.os.ParcelFileDescriptor? = null
@@ -317,6 +332,7 @@ class VlcPlayerManager(context: Context) {
                 val vlc = ensureLibVlc()
                 MediaPlayer(vlc).also { fresh ->
                     _mediaPlayer = fresh
+                    applyPreferredDevice(fresh)
                     attachEventListener(fresh)
                 }
             }

@@ -54,10 +54,10 @@ internal class PlayerStudio(context: Context) {
         return base.copy(
             blurDp = if (get("g.style") == 2) 0f else get("g.blur", 18).toFloat(),
             vibrancy = get("g.vibrancy", 100) / 100f,
-            lensHeightDp = get("g.height", 22).toFloat(), lensAmountDp = get("g.lens", 14).toFloat(),
-            refraction = get("g.style") == 0 && flag("g.refraction", base.refraction),
-            depthEffect = flag("g.depth"), chromaticAberration = flag("g.prism"),
-            backdropResolution = values["g.resolution"]?.div(100f),
+            lensHeightDp = get("g.height", 14).toFloat(), lensAmountDp = get("g.lens", 18).toFloat(),
+            refraction = get("g.style") == 0 && flag("g.refraction", true),
+            depthEffect = flag("g.depth", true), chromaticAberration = flag("g.prism", true),
+            backdropResolution = (values["g.resolution"] ?: 85) / 100f,
             rimOpacity = get("g.highlight", 55) / 100f
         )
     }
@@ -752,14 +752,14 @@ internal fun StudioPage(glass: Boolean, padding: PaddingValues, art: String,
             if (glassConfig.preset != com.aman.auramusic.ui.theme.GlassStylePreset.OPAQUE_FALLBACK) {
                 StudioBlock("Refraction & Lens") {
                     Choices("g.style",listOf("Liquid","Blur","Transparent"))
-                    if (s.get("g.style") != 2) Dial("g.resolution","Backdrop resolution",100,100,"%",30)
+                    if (s.get("g.style") != 2) Dial("g.resolution","Backdrop resolution",85,100,"%",30)
                     if (s.get("g.style") == 0) {
                         StudioSwitch("Refraction",refraction,setRefraction)
                         if (refraction) {
-                            Dial("g.height","Lens height",22,32)
-                            Dial("g.lens","Lens amount",14,24)
-                            Toggle("g.depth","Depth effect")
-                            Toggle("g.prism","Chromatic aberration")
+                            Dial("g.height","Lens height",14,32)
+                            Dial("g.lens","Lens amount",18,24)
+                            Toggle("g.depth","Depth effect",true)
+                            Toggle("g.prism","Chromatic aberration",true)
                             Text("Lens effects require Android 13 or newer.", color = t.secondaryText, fontSize = 13.sp)
                         }
                     }
@@ -771,6 +771,7 @@ internal fun StudioPage(glass: Boolean, padding: PaddingValues, art: String,
                 Toggle("lyricStrip.glass","Live lyric strip",true)
                 Toggle("g.player","Player buttons",true)
                 Toggle("g.popup","Player pop-ups",true)
+                Toggle("g.output","Sound output popup",true)
                 Dial("g.round","Pop-up corner radius",30,36, min = 22)
             }
         }

@@ -23,6 +23,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import com.aman.auramusic.online.model.OnlineSong
 import com.aman.auramusic.ui.theme.engine.ThemeProvider
+import com.aman.auramusic.ui.theme.engine.glassBackdropSource
+import com.aman.auramusic.ui.theme.engine.rememberGlassBackdropState
 import kotlinx.coroutines.launch
 
 internal fun audioFolder(path: String): String =
@@ -111,6 +113,7 @@ internal fun LocalCollection(
 ) {
     val t = ThemeProvider.tokens
     val studio = LocalPlayerStudio.current
+    val localBackdrop = rememberGlassBackdropState()
     var query by rememberSaveable(tab) { mutableStateOf("") }
     var group by rememberSaveable(tab) { mutableStateOf<String?>(null) }
     var mode by rememberSaveable(tab) { mutableStateOf(if (tab == AppleMusicTab.NEW) "Albums" else "Songs") }
@@ -168,9 +171,11 @@ internal fun LocalCollection(
         }.joinToString(" · ")
     }
 
+    Box(Modifier.fillMaxSize()) {
     Column(
         Modifier
             .fillMaxSize()
+            .glassBackdropSource(localBackdrop)
             .background(t.background)
             .statusBarsPadding()
             .imePadding()
@@ -216,38 +221,12 @@ internal fun LocalCollection(
                         isDark = t.isDark
                     ) { finding = !finding; if (!finding) query = "" }
                 }
-                Box {
-                    ExhaleHeaderCircle(
-                        icon = Icons.AutoMirrored.Rounded.Sort,
-                        contentDescription = "Sort",
-                        tint = t.primaryText,
-                        isDark = t.isDark
-                    ) { sorting = true }
-                    if (sorting) {
-                        ExhaleGlassContextMenu(
-                            title = "Sort library",
-                            items = labels.mapIndexed { index, name ->
-                                ExhaleGlassMenuItem(
-                                    label = name,
-                                    selected = index == order,
-                                    onClick = { studio.set("librarySort", index) }
-                                )
-                            } + listOf(
-                                ExhaleGlassMenuItem(
-                                    label = if (reversed) "Original direction" else "Reverse order",
-                                    icon = Icons.Rounded.SwapVert,
-                                    onClick = { studio.setFlag("libraryReverse", !reversed) }
-                                ),
-                                ExhaleGlassMenuItem(
-                                    label = "Scan device",
-                                    icon = Icons.Rounded.Refresh,
-                                    onClick = reload
-                                )
-                            ),
-                            onDismiss = { sorting = false }
-                        )
-                    }
-                }
+                ExhaleHeaderCircle(
+                    icon = Icons.AutoMirrored.Rounded.Sort,
+                    contentDescription = "Sort",
+                    tint = t.primaryText,
+                    isDark = t.isDark
+                ) { sorting = true }
                 ExhaleHeaderCircle(
                     icon = Icons.Rounded.Settings,
                     contentDescription = "Settings",
@@ -696,10 +675,35 @@ internal fun LocalCollection(
         }
     }
 
+    if (sorting) {
+        ExhaleGlassContextMenu(
+            title = "Sort library",
+            items = labels.mapIndexed { index, name ->
+                ExhaleGlassMenuItem(
+                    label = name,
+                    selected = index == order,
+                    onClick = { studio.set("librarySort", index) }
+                )
+            } + listOf(
+                ExhaleGlassMenuItem(
+                    label = if (reversed) "Original direction" else "Reverse order",
+                    icon = Icons.Rounded.SwapVert,
+                    onClick = { studio.setFlag("libraryReverse", !reversed) }
+                ),
+                ExhaleGlassMenuItem(
+                    label = "Scan device",
+                    icon = Icons.Rounded.Refresh,
+                    onClick = reload
+                )
+            ),
+            backdrop = localBackdrop,
+            onDismiss = { sorting = false }
+        )
+    }
+
     val picked = menuSong
     if (picked != null) {
         ExhaleGlassContextMenu(
-            title = picked.title,
             items = buildList {
                 add(ExhaleGlassMenuItem("Play", Icons.Rounded.PlayArrow) { play(picked, rows) })
                 if (onPlayNext != null) {
@@ -723,8 +727,11 @@ internal fun LocalCollection(
                     })
                 }
             },
+            backdrop = localBackdrop,
+            exhaleQuickStyle = true,
             onDismiss = { menuSong = null }
         )
+    }
     }
 }
 

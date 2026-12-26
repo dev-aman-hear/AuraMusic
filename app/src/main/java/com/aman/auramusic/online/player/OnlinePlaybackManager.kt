@@ -73,6 +73,10 @@ class OnlinePlaybackManager(
     private val _playbackState = MutableStateFlow(PlaybackState())
     val playbackState: StateFlow<PlaybackState> = _playbackState.asStateFlow()
 
+    private val _preferredDeviceId = MutableStateFlow<Int?>(null)
+    val preferredDeviceIdFlow: StateFlow<Int?> = _preferredDeviceId.asStateFlow()
+    val preferredDeviceId: Int? get() = _preferredDeviceId.value
+
     interface PlaybackEventListener {
         fun onSongChanged(song: OnlineSong) {}
         /** Return true to consume natural completion and prevent queue advancement. */
@@ -202,12 +206,53 @@ class OnlinePlaybackManager(
         private var initialized = false
         override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) {
             applyEffects()
+            applyOutputRoute()
             if (initialized && added.any { it.bluetoothOutput() } && options.getBoolean("bluetooth",false) &&
                 hasStartedPlaybackForCurrentSong && playbackState.value.currentSong != null &&
                 !playbackState.value.isPlaying && !playbackState.value.isBuffering) setPlaying(true)
             initialized = true
         }
-        override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) = applyEffects()
+        override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) {
+            applyEffects()
+            applyOutputRoute()
+        }
+    }
+
+    private fun applyOutputRoute() {
+        val targetId = _preferredDeviceId.value
+        val chosen = if (targetId != null) {
+            audioRoutes.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { it.id == targetId }
+        } else null
+        if (targetId != null && chosen == null) {
+            _preferredDeviceId.value = null
+        }
+        Log.d("AuraAudioRoute", "applyOutputRoute target=$targetId chosen=${chosen?.id}/${chosen?.type}/${chosen?.productName} isVlc=$isUsingVlcPlayer isIFrame=$isUsingIFramePlayer")
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            exoPlayer.setPreferredAudioDevice(chosen)
+        } else {
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                exoPlayer.setPreferredAudioDevice(chosen)
+            }
+        }
+        vlcPlayerManager.setPreferredAudioDevice(chosen?.id)
+        com.aman.auramusic.playback.PlaybackService.currentInstance?.setPreferredAudioDevice(chosen?.id)
+    }
+
+    fun setPreferredAudioDevice(deviceId: Int?) {
+        val chosen = if (deviceId != null) {
+            audioRoutes.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { it.id == deviceId }
+        } else null
+        _preferredDeviceId.value = chosen?.id
+        Log.d("AuraAudioRoute", "setPreferredAudioDevice id=$deviceId chosen=${chosen?.id}/${chosen?.type}/${chosen?.productName} isVlc=$isUsingVlcPlayer isIFrame=$isUsingIFramePlayer")
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            exoPlayer.setPreferredAudioDevice(chosen)
+        } else {
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                exoPlayer.setPreferredAudioDevice(chosen)
+            }
+        }
+        vlcPlayerManager.setPreferredAudioDevice(chosen?.id)
+        com.aman.auramusic.playback.PlaybackService.currentInstance?.setPreferredAudioDevice(chosen?.id)
     }
     private val renderers = object : androidx.media3.exoplayer.DefaultRenderersFactory(context) {
         override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean) =

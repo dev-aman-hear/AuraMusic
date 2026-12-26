@@ -97,16 +97,16 @@ data class AuraGlassStyle(
     /** Exhale vibrancy dial (0f..2f); 1f leaves backdrop saturation unchanged. */
     val vibrancy: Float = 1f,
     /** Exhale refraction band height along rounded capsule edges in dp. */
-    val lensHeightDp: Float = 22f,
+    val lensHeightDp: Float = 14f,
     /** Exhale lens refraction strength in dp. */
-    val lensAmountDp: Float = 14f,
+    val lensAmountDp: Float = 18f,
     /** Exhale curved radial corner depth bend. */
-    val depthEffect: Boolean = false,
+    val depthEffect: Boolean = true,
     /** Exhale RGB prism dispersion along refracted rims. */
-    val chromaticAberration: Boolean = false,
+    val chromaticAberration: Boolean = true,
     /** Specular bevel rim opacity multiplier (0f..1f). */
     val rimOpacity: Float = 0.55f,
-    val backdropResolution: Float? = null
+    val backdropResolution: Float? = 0.85f
 ) {
     val blurScale: Float get() = 0.5f + blur.coerceIn(0, 100) / 100f
     val saturation: Float
@@ -717,7 +717,7 @@ private object GlassLens {
 }
 
 private const val GlassSampleMarginShare = 0.75f
-private val GlassLensMinSide = 44.dp
+private val GlassLensMinSide = 24.dp
 private val GlassLensHeight = 22.dp
 private val GlassLensAmount = 14.dp
 private const val GlassLensMaxShare = 0.50f

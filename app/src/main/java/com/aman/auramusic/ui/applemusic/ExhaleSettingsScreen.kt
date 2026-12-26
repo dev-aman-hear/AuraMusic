@@ -1017,7 +1017,7 @@ private fun LyricsSettingsPage(
     val fullscreenStrip = studio.flag("player.lyricStrip", true)
     val fullscreenNext = studio.flag("player.lyricNext", false)
     val fullscreenFade = studio.flag("player.lyricFade", true)
-    val liveStripEnabled = studio.flag("lyricStrip.enabled", true)
+    val liveStripEnabled = studio.flag("lyricStrip.enabled", false)
     val liveStripHideEmpty = studio.flag("lyricStrip.hideWhenEmpty", true)
     val liveStripNext = studio.flag("lyricStrip.showNextLine", false)
     val liveStripGlass = studio.flag("lyricStrip.glass", true)
@@ -2163,7 +2163,15 @@ private fun ExhaleEqualizerPanel(
     var customPresets by remember { mutableStateOf(loadCustomEqPresets(prefs)) }
     var showSaveDialog by remember { mutableStateOf(false) }
     var presetName by remember { mutableStateOf("") }
-    var useCircular by remember { mutableStateOf(prefs.getBoolean("eq_circular_view", true)) }
+    var eqMode by remember {
+        mutableStateOf(
+            prefs.getString("eq_view_mode", null)?.takeIf { it in setOf("circular", "orbit", "sliders") }
+                ?: if (prefs.getBoolean("eq_circular_view", true)) "circular" else "sliders"
+        )
+    }
+    var orbitLayout by remember {
+        mutableStateOf(OrbitLayout.decode(prefs.getString("orbit_layout", null)) ?: OrbitLayout())
+    }
     var pointCount by remember {
         mutableStateOf(prefs.getInt("eq_circle_points", 7).takeIf { it in CircularEqPointCounts } ?: 7)
     }
@@ -2224,43 +2232,71 @@ private fun ExhaleEqualizerPanel(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                FilterChip(
-                    selected = useCircular,
-                    onClick = {
-                        useCircular = true
-                        prefs.edit().putBoolean("eq_circular_view", true).apply()
-                    },
-                    label = { Text("Circular") },
-                    shape = CircleShape,
-                    colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = tokens.accent,
-                        selectedLabelColor = tokens.onAccent
+                listOf("circular" to "Circular", "orbit" to "Orbit", "sliders" to "Sliders").forEach { (key, label) ->
+                    FilterChip(
+                        selected = eqMode == key,
+                        onClick = {
+                            eqMode = key
+                            prefs.edit()
+                                .putString("eq_view_mode", key)
+                                .putBoolean("eq_circular_view", key == "circular")
+                                .apply()
+                        },
+                        label = { Text(label) },
+                        shape = CircleShape,
+                        colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = tokens.accent,
+                            selectedLabelColor = tokens.onAccent
+                        )
                     )
-                )
-                FilterChip(
-                    selected = !useCircular,
-                    onClick = {
-                        useCircular = false
-                        prefs.edit().putBoolean("eq_circular_view", false).apply()
-                    },
-                    label = { Text("Sliders") },
-                    shape = CircleShape,
-                    colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = tokens.accent,
-                        selectedLabelColor = tokens.onAccent
-                    )
-                )
+                }
             }
             if (bands.any { it != 0 }) {
                 androidx.compose.material3.TextButton(
-                    onClick = { saveBands(List(EqBandLabels.size) { 0 }) },
+                    onClick = {
+                        saveBands(List(EqBandLabels.size) { 0 })
+                        if (eqMode == "orbit") {
+                            val reset = OrbitLayout()
+                            orbitLayout = reset
+                            prefs.edit().putString("orbit_layout", reset.encoded()).apply()
+                        }
+                    },
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                 ) {
                     Text("Flat", color = tokens.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
-        if (useCircular) {
+        if (eqMode == "orbit") {
+            OrbitEqualizerControl(
+                initialLayout = orbitLayout,
+                enabled = enabled,
+                tokens = tokens,
+                onApply = { nextBands, nextLayout ->
+                    orbitLayout = nextLayout
+                    prefs.edit().putString("orbit_layout", nextLayout.encoded()).apply()
+                    saveBands(nextBands)
+                },
+                onAuditionFlat = { flat, restoreBands ->
+                    saveBands(if (flat) List(EqBandLabels.size) { 0 } else restoreBands)
+                },
+                onSavePreset = { nextBands, nextLayout ->
+                    val existingNames = customPresets.map { it.name.lowercase() }.toSet()
+                    var name = "Orbit"
+                    var n = 2
+                    while (name.lowercase() in existingNames) {
+                        name = "Orbit $n"
+                        n++
+                    }
+                    val updated = customPresets + ExhaleEqPreset(name, nextBands)
+                    customPresets = updated
+                    saveCustomEqPresets(prefs, updated)
+                    orbitLayout = nextLayout
+                    prefs.edit().putString("orbit_layout", nextLayout.encoded()).apply()
+                    saveBands(nextBands)
+                }
+            )
+        } else if (eqMode == "circular") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),

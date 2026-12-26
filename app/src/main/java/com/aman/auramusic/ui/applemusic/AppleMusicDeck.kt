@@ -23,7 +23,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -41,6 +44,8 @@ internal fun AppleMusicDeck(
     nextTitle: String?,
     lyrics: com.aman.auramusic.online.lyrics.model.SongLyrics? = null,
     blurWhenPopup: Boolean = true,
+    hideFavoriteButton: Boolean = false,
+    onMoreButtonAnchor: ((Offset) -> Unit)? = null,
     secondary: @Composable (PlayerSheetMode, (Boolean) -> Unit) -> Unit
 ) {
     val studio = LocalPlayerStudio.current
@@ -137,7 +142,7 @@ internal fun AppleMusicDeck(
             outputLabelHeight +
             bottomPad
         val controlsHeight = lockedControlsHeight
-        val lyricStripReserve = if (!hasInlineLyrics) 0.dp else if (studio.flag("player.lyricNext", false)) 38.dp else 22.dp
+        val lyricStripReserve = if (!hasInlineLyrics) 0.dp else if (studio.flag("player.lyricNext", false)) 46.dp else 26.dp
         val nextReserve = if (showNext) 20.dp else 0.dp
         val freedSpace = (if (!showVolume) baseVolumeHeight else 0.dp) +
             (if (!showDevice) outputLabelHeight + actionsBottomPad else 0.dp)
@@ -287,13 +292,19 @@ internal fun AppleMusicDeck(
                         animationSpec = spring(dampingRatio = 0.45f, stiffness = 420f),
                         label = "exhale-fav-pop"
                     )
+                    val favVisibility by animateFloatAsState(
+                        targetValue = if (hideFavoriteButton) 0f else 1f,
+                        animationSpec = tween(140),
+                        label = "exhale-fav-visibility"
+                    )
                     ExhalePlayerCircleButton(
-                        onClick = toggleFavorite,
+                        onClick = { if (!hideFavoriteButton) toggleFavorite() },
                         active = favorite,
                         contentDescription = if (favorite) "Remove favorite" else "Favorite",
                         modifier = Modifier.graphicsLayer {
                             scaleX = favScale
                             scaleY = favScale
+                            alpha = favVisibility
                         }
                     ) {
                         Crossfade(targetState = favorite, animationSpec = tween(160), label = "exhale-star") { isFav ->
@@ -305,17 +316,28 @@ internal fun AppleMusicDeck(
                             )
                         }
                     }
-                    ExhalePlayerCircleButton(
-                        onClick = more,
-                        active = false,
-                        contentDescription = "More"
-                    ) {
-                        Icon(
-                            imageVector = ExhaleIcons.Ellipsis,
-                            contentDescription = null,
-                            tint = Color.White.copy(alpha = 0.74f),
-                            modifier = Modifier.size(24.dp)
+                    if (onMoreButtonAnchor != null) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .onGloballyPositioned { coords ->
+                                    val pos = coords.positionInWindow()
+                                    onMoreButtonAnchor(Offset(pos.x + coords.size.width, pos.y))
+                                }
                         )
+                    } else {
+                        ExhalePlayerCircleButton(
+                            onClick = more,
+                            active = false,
+                            contentDescription = "More"
+                        ) {
+                            Icon(
+                                imageVector = ExhaleIcons.Ellipsis,
+                                contentDescription = null,
+                                tint = Color.White.copy(alpha = 0.74f),
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -338,7 +360,7 @@ internal fun AppleMusicDeck(
             horizontalAlignment = Alignment.CenterHorizontally) {
             Column(Modifier.fillMaxWidth().padding(horizontal = gutter), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (hasInlineLyrics) {
-                    Box(Modifier.fillMaxWidth().height(lyricStripReserve).offset(y = 6.dp), contentAlignment = Alignment.BottomCenter) {
+                    Box(Modifier.fillMaxWidth().height(lyricStripReserve).offset(y = 4.dp), contentAlignment = Alignment.BottomCenter) {
                         FullscreenPlayerLyricStrip(
                             lyrics = lyrics,
                             positionMs = playhead?.value ?: positionMs,
@@ -349,9 +371,6 @@ internal fun AppleMusicDeck(
                     }
                 }
                 ExhaleScrubber(track, positionMs, durationMs, seek, accent, quality, playhead)
-                if (showNext) {
-                    Text("Up next · " + nextTitle.orEmpty(), Modifier.height(20.dp).clickable { changeMode(PlayerSheetMode.QUEUE) }, color = Color.White.copy(alpha = .8f), fontSize = 12.5.sp, maxLines = 1)
-                }
                 Spacer(Modifier.height(gapScrubberToTransport))
                 ExhaleTransport(track.isPlaying, track.isBuffering, compact, previous, play, next, playTouchOverride = playTouch)
                 if (showVolume) {
@@ -359,6 +378,16 @@ internal fun AppleMusicDeck(
                     AppleDeckVolume(accent)
                 } else {
                     Spacer(Modifier.height(gapTransportToVolume))
+                }
+                if (showNext) {
+                    Text(
+                        "Up next · " + nextTitle.orEmpty(),
+                        Modifier.height(20.dp).offset(y = if (showVolume) (-3).dp else 0.dp).clickable { changeMode(PlayerSheetMode.QUEUE) },
+                        color = Color.White.copy(alpha = .8f),
+                        fontSize = 12.5.sp,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                    )
                 }
                 if (unusedHiddenSlot > 0.dp) {
                     Spacer(Modifier.height(unusedHiddenSlot))
@@ -497,8 +526,7 @@ private fun FullscreenPlayerLyricStrip(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 2.dp),
+            .clickable(onClick = onClick),
         horizontalAlignment = columnAlign,
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
@@ -511,6 +539,7 @@ private fun FullscreenPlayerLyricStrip(
                     dimColor = Color.White.copy(alpha = 0.45f)
                 ),
                 fontSize = 15.sp,
+                lineHeight = 20.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
@@ -522,10 +551,11 @@ private fun FullscreenPlayerLyricStrip(
                 targetState = currentText,
                 contentAlignment = contentAlign,
                 transitionSpec = {
-                    (androidx.compose.animation.slideInVertically(tween(240)) { it / 2 } +
+                    ((androidx.compose.animation.slideInVertically(tween(240)) { it / 2 } +
                         androidx.compose.animation.fadeIn(tween(220))) togetherWith
                         (androidx.compose.animation.slideOutVertically(tween(200)) { -it / 2 } +
-                            androidx.compose.animation.fadeOut(tween(180)))
+                            androidx.compose.animation.fadeOut(tween(180))))
+                        .using(androidx.compose.animation.SizeTransform(clip = false))
                 },
                 label = "fullscreen-lyric-line",
                 modifier = Modifier.fillMaxWidth()
@@ -534,6 +564,7 @@ private fun FullscreenPlayerLyricStrip(
                     text = line,
                     color = Color.White.copy(alpha = 0.94f),
                     fontSize = 15.sp,
+                    lineHeight = 20.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
@@ -546,6 +577,7 @@ private fun FullscreenPlayerLyricStrip(
                 text = currentText,
                 color = Color.White.copy(alpha = 0.94f),
                 fontSize = 15.sp,
+                lineHeight = 20.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
@@ -558,6 +590,7 @@ private fun FullscreenPlayerLyricStrip(
                 text = nextText,
                 color = Color.White.copy(alpha = 0.48f),
                 fontSize = 12.5.sp,
+                lineHeight = 16.sp,
                 maxLines = 1,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 textAlign = textAlign,

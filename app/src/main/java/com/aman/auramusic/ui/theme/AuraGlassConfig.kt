@@ -25,9 +25,9 @@ enum class GlassStylePreset(val label: String) {
 data class AuraGlassConfig(
     val preset: GlassStylePreset = GlassStylePreset.CLEAR,
     val blurRadius: Dp = 1.dp,
-    val opacity: Float = 0.05f,
-    val saturation: Float = 1.75f,
-    val borderAlpha: Float = 0.0f,
+    val opacity: Float = 0.10f,
+    val saturation: Float = 2.40f,
+    val borderAlpha: Float = 0.05f,
     val customTint: Color = Color(255, 255, 255)
 ) {
     val isTranslucent: Boolean
@@ -78,9 +78,9 @@ data class AuraGlassConfig(
         val Clear = AuraGlassConfig(
             preset = GlassStylePreset.CLEAR,
             blurRadius = 1.dp,
-            opacity = 0.05f,
-            saturation = 1.75f,
-            borderAlpha = 0.0f,
+            opacity = 0.10f,
+            saturation = 2.40f,
+            borderAlpha = 0.05f,
             customTint = Color(255, 255, 255)
         )
 

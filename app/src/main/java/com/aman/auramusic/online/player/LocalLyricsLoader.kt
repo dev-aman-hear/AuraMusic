@@ -44,7 +44,20 @@ internal object LocalLyricsLoader {
             val file = File(File(context.filesDir, CACHE_DIR), "${hashKey(cacheKey)}.json")
             if (!file.exists() || file.length() > MAX_LRC_BYTES) return null
             val parsed = gson.fromJson(file.readText(Charsets.UTF_8), SongLyrics::class.java)
-            parsed?.takeIf { !it.isEmpty }
+            val linesRaw = parsed?.lines as? List<*>
+            val valid = parsed != null && linesRaw != null && linesRaw.all { item ->
+                item is LyricsLine &&
+                    @Suppress("SENSELESS_COMPARISON") (item.lineText != null) &&
+                    (item.words as? List<*>)?.all {
+                        it is com.aman.auramusic.online.lyrics.model.LyricsWord
+                    } == true
+            } && !parsed.isEmpty
+            if (!valid) {
+                runCatching { file.delete() }
+                null
+            } else {
+                parsed
+            }
         }.getOrNull()
     }
 

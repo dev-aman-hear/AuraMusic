@@ -63,8 +63,10 @@ import com.aman.auramusic.data.model.ThemeMode
 import com.aman.auramusic.ui.theme.auratokens.AuraTheme
 import com.aman.auramusic.ui.theme.engine.AuraThemeProvider
 import com.aman.auramusic.ui.theme.engine.GlassBackdropState
+import com.aman.auramusic.ui.theme.engine.LocalAuraGlassStyle
 import com.aman.auramusic.ui.theme.engine.LocalGlassBackdrop
 import com.aman.auramusic.ui.theme.engine.ThemePreset
+import com.aman.auramusic.ui.applemusic.LocalPlayerStudio
 
 @Immutable
 data class MorphingGlassMenuItem(
@@ -87,6 +89,10 @@ fun MorphingGlassMenu(
     config: AuraGlassConfig = LocalAuraGlassConfig.current,
     backdrop: GlassBackdropState? = LocalGlassBackdrop.current,
     collapsedIcon: ImageVector = Icons.Rounded.MoreVert,
+    collapsedIconSize: Dp = 21.dp,
+    collapsedIconTint: Color? = null,
+    showCollapsedSurface: Boolean = true,
+    forceDark: Boolean = false,
     contentDescription: String = "More options"
 ) {
     val haptics = LocalHapticFeedback.current
@@ -98,13 +104,23 @@ fun MorphingGlassMenu(
     }
 
     val tokens = AuraTheme.tokens
+    val studio = LocalPlayerStudio.current
     val useGlass = tokens.isGlassEnabled && config.isTranslucent
-    val isLightSurface = useGlass && config.customTint.luminance() > 0.72f && config.opacity > 0.35f
+    val effectiveDark = forceDark || tokens.background.luminance() < 0.5f
+    val isLightSurface = useGlass && !effectiveDark && config.customTint.luminance() > 0.72f
     val ink = if (useGlass) {
-        if (isLightSurface) Color(0xFF141418) else Color.White.copy(alpha = 0.94f)
+        if (isLightSurface || !effectiveDark) Color(0xFF141418) else Color.White.copy(alpha = 0.94f)
     } else {
         tokens.primaryText
     }
+    val transparentMode = studio.get("g.style") == 2
+    val refractEnabled = studio.get("g.style") == 0 && studio.flag("g.refraction", true)
+    val morphGlassStyle = rememberExhaleDockGlassStyle(
+        config = config,
+        transparentMode = transparentMode,
+        refractEnabled = refractEnabled,
+        enabled = useGlass
+    )
     val mutedInk = ink.copy(alpha = 0.56f)
     val dividerColor = ink.copy(alpha = 0.12f)
 
@@ -141,6 +157,11 @@ fun MorphingGlassMenu(
         label = "morph_content_s"
     )
 
+    val surfaceAlpha by animateFloatAsState(
+        targetValue = if (isExpanded || showCollapsedSurface) 1f else 0f,
+        animationSpec = tween(if (isExpanded) 180 else 160, easing = FastOutSlowInEasing),
+        label = "morph_surface_a"
+    )
     val pressSource = remember { MutableInteractionSource() }
     val pressed by pressSource.collectIsPressedAsState()
     val pressScale by animateFloatAsState(
@@ -152,11 +173,7 @@ fun MorphingGlassMenu(
     val shape = RoundedCornerShape(corner)
 
     Box(modifier = modifier, contentAlignment = Alignment.TopEnd) {
-        AuraGlassSurface(
-            shape = shape,
-            config = config,
-            backdrop = backdrop,
-            shadowElevation = if (isExpanded) 20.dp else 10.dp,
+        Box(
             modifier = Modifier
                 .size(width, height)
                 .graphicsLayer {
@@ -177,6 +194,24 @@ fun MorphingGlassMenu(
                     } else Modifier
                 )
         ) {
+            if (surfaceAlpha > 0.01f) {
+                CompositionLocalProvider(LocalAuraGlassStyle provides morphGlassStyle) {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .graphicsLayer { alpha = surfaceAlpha }
+                            .exhaleDockGlass(
+                                shape = shape,
+                                backdrop = backdrop,
+                                isDark = effectiveDark,
+                                config = config,
+                                shadowElevation = if (isExpanded) 18.dp else 10.dp,
+                                transparentMode = transparentMode,
+                                enabled = useGlass
+                            )
+                    )
+                }
+            }
             if (iconAlpha > 0.01f) {
                 Box(
                     modifier = Modifier
@@ -193,8 +228,8 @@ fun MorphingGlassMenu(
                     Icon(
                         imageVector = collapsedIcon,
                         contentDescription = contentDescription,
-                        tint = ink,
-                        modifier = Modifier.size(21.dp)
+                        tint = collapsedIconTint ?: ink,
+                        modifier = Modifier.size(collapsedIconSize)
                     )
                 }
             }

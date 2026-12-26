@@ -167,8 +167,8 @@ internal fun rememberExhaleDockGlassStyle(
     config: AuraGlassConfig = LocalAuraGlassConfig.current,
     transparentMode: Boolean = false,
     refractEnabled: Boolean = true,
-    lensHeightDp: Float = 18f,
-    lensAmountDp: Float = 14f,
+    lensHeightDp: Float? = null,
+    lensAmountDp: Float? = null,
     enabled: Boolean = true
 ): AuraGlassStyle {
     val base = LocalAuraGlassStyle.current
@@ -183,15 +183,18 @@ internal fun rememberExhaleDockGlassStyle(
         else -> ((config.saturation - 0.5f) / 0.5f).coerceIn(0.5f, 2.4f)
     }
     val refract = glassAllowed && !transparentMode && refractEnabled
-    return remember(base, glassAllowed, blurDp, vibrancy, refract, lensHeightDp, lensAmountDp, config.borderAlpha) {
+    val resolvedLensHeight = lensHeightDp ?: base.lensHeightDp
+    val resolvedLensAmount = lensAmountDp ?: base.lensAmountDp
+    val resolvedRes = base.backdropResolution ?: 0.85f
+    return remember(base, glassAllowed, blurDp, vibrancy, refract, resolvedLensHeight, resolvedLensAmount, resolvedRes, config.borderAlpha) {
         base.copy(
             blurDp = blurDp,
             vibrancy = vibrancy,
             refraction = refract,
-            lensHeightDp = if (refract) lensHeightDp else 0f,
-            lensAmountDp = if (refract) lensAmountDp else 0f,
+            lensHeightDp = if (refract) resolvedLensHeight else 0f,
+            lensAmountDp = if (refract) resolvedLensAmount else 0f,
             rimOpacity = if (glassAllowed) config.borderAlpha.coerceIn(0f, 1f) else 0f,
-            backdropResolution = 0.6f
+            backdropResolution = resolvedRes
         )
     }
 }

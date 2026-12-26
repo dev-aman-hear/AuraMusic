@@ -10,6 +10,7 @@
 -keep class * extends com.google.gson.reflect.TypeToken
 
 -keep class com.aman.auramusic.online.model.** { *; }
+-keep class com.aman.auramusic.online.lyrics.model.** { *; }
 -keep class com.aman.auramusic.online.data.** { *; }
 -keep class com.aman.auramusic.online.cache.** { *; }
 -keep class com.aman.auramusic.data.model.** { *; }

@@ -60,6 +60,7 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.LibraryAdd
 import androidx.compose.material.icons.rounded.LibraryAddCheck
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -67,6 +68,8 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
+import androidx.compose.material.icons.rounded.Timer
+import com.aman.auramusic.ui.theme.MorphingGlassMenuItem
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
@@ -3026,6 +3029,26 @@ fun AppleMusicShell(
                 },
                 dynamicColorsEnabled = dynamicColorsEnabled,
                 playerBackdrop = playerBackdropState,
+                playerMenuItems = rememberPlayerMorphMenuItems(
+                    activeSong = currentSong,
+                    isFavorite = isCurrentFavorite,
+                    allDownloads = allDownloads,
+                    downloadCoordinator = downloadCoordinator,
+                    onToggleFavorite = {
+                        val active = currentSong
+                        if (active != null) {
+                            val existingIdx = likedSongs.indexOfFirst { it.id == active.id }
+                            if (existingIdx >= 0) likedSongs.removeAt(existingIdx)
+                            else { likedSongs.add(0, active); downloadLiked(active) }
+                        }
+                    },
+                    onAddToPlaylist = { song -> playlistPickerSong = song },
+                    onOpenSleepTimer = { showSleepTimerMenu = true },
+                    onGoToArtist = { artistName ->
+                        isPlayerExpanded = false
+                        if (localOnlyMode) selectedTab = AppleMusicTab.LIBRARY else navigateToArtist(artistName)
+                    }
+                ),
                 onPopupOpenChange = { playerPopupOpen = it }
             )
         }
@@ -3267,14 +3290,21 @@ fun AppleMusicShell(
                     }
                 )
 
+                var expandPlayerFullMenu by remember(optTitle, optArtist, isPlayerExpanded) { mutableStateOf(false) }
                 val isCollectionTrackMenu = !isPlayerExpanded &&
                     !isArtistMenu &&
                     !isOpenPlaylistHeader &&
                     !isBrowseCollectionHeader &&
                     (openPlaylist != null || openArtist != null || (activeBrowseForMenu != null && (activeBrowseForMenu.album != null || activeBrowseForMenu.collection != null)))
+                val isSongQuickMenu = !isPlayerExpanded &&
+                    !isArtistMenu &&
+                    !isOpenPlaylistHeader &&
+                    !isBrowseCollectionHeader
+                val isPlayerQuickMenu = isPlayerExpanded && !expandPlayerFullMenu
+                val useExhaleQuick = isPlayerQuickMenu || isSongQuickMenu
 
                 val quickActions = when {
-                    isArtistMenu || isOpenPlaylistHeader || isBrowseCollectionHeader || isCollectionTrackMenu -> emptyList()
+                    isArtistMenu || isOpenPlaylistHeader || isBrowseCollectionHeader || useExhaleQuick -> emptyList()
                     else -> listOf(
                         ExhaleGlassMenuItem(
                             label = if (isLiked) "Liked" else "Like",
@@ -3405,35 +3435,115 @@ fun AppleMusicShell(
                             )
                         )
                     }
-                    isCollectionTrackMenu -> listOf(
-                        ExhaleGlassMenuItem(
-                            label = if (isLiked) "Remove from Favorites" else "Add to Favorites",
-                            icon = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                            selected = isLiked,
-                            onClick = toggleLikedAction
-                        ),
-                        ExhaleGlassMenuItem(
-                            label = "Add to Playlist",
-                            icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
-                            onClick = { playlistPickerSong = matchedOnline }
-                        ),
-                        ExhaleGlassMenuItem(
-                            label = "Add to Queue",
-                            icon = Icons.AutoMirrored.Rounded.QueueMusic,
-                            onClick = { enqueueTrack(false) }
-                        ),
-                        ExhaleGlassMenuItem(
-                            label = dlLabel,
-                            icon = when (dlStatus) {
-                                com.aman.auramusic.download.DownloadStatus.COMPLETED -> Icons.Rounded.DeleteOutline
-                                com.aman.auramusic.download.DownloadStatus.FAILED,
-                                com.aman.auramusic.download.DownloadStatus.FILE_MISSING -> Icons.Rounded.Refresh
-                                else -> Icons.Rounded.Download
-                            },
-                            destructive = dlStatus == com.aman.auramusic.download.DownloadStatus.COMPLETED,
-                            onClick = toggleDownloadAction
+                    isPlayerQuickMenu -> buildList {
+                        add(
+                            ExhaleGlassMenuItem(
+                                label = "Add to Playlist",
+                                icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                                onClick = { playlistPickerSong = matchedOnline }
+                            )
                         )
-                    )
+                        add(
+                            ExhaleGlassMenuItem(
+                                label = if (sleepTimerLabel != null) "Sleep Timer · $sleepTimerLabel" else "Sleep Timer",
+                                icon = Icons.Rounded.Timer,
+                                selected = sleepTimerLabel != null,
+                                onClick = { showSleepTimerMenu = true }
+                            )
+                        )
+                        if (optArtist.isNotBlank()) {
+                            add(
+                                ExhaleGlassMenuItem(
+                                    label = "Go to Artist",
+                                    icon = Icons.Rounded.Person,
+                                    onClick = {
+                                        isPlayerExpanded = false
+                                        navigateToArtist(optArtist)
+                                    }
+                                )
+                            )
+                        }
+                        add(
+                            ExhaleGlassMenuItem(
+                                label = "More options",
+                                icon = Icons.Rounded.MoreHoriz,
+                                dismissOnClick = false,
+                                onClick = { expandPlayerFullMenu = true }
+                            )
+                        )
+                    }
+                    isSongQuickMenu -> buildList {
+                        add(
+                            ExhaleGlassMenuItem(
+                                label = if (isLiked) "Remove from Favorites" else "Add to Favorites",
+                                icon = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                selected = isLiked,
+                                onClick = toggleLikedAction
+                            )
+                        )
+                        if (!isCollectionTrackMenu) {
+                            add(
+                                ExhaleGlassMenuItem(
+                                    label = if (isInSongs) "Remove from Songs" else "Add to Songs",
+                                    icon = if (isInSongs) Icons.Rounded.LibraryAddCheck else Icons.Rounded.LibraryAdd,
+                                    selected = isInSongs,
+                                    onClick = toggleInSongsAction
+                                )
+                            )
+                        }
+                        add(
+                            ExhaleGlassMenuItem(
+                                label = "Play Next",
+                                icon = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                                onClick = { enqueueTrack(true) }
+                            )
+                        )
+                        add(
+                            ExhaleGlassMenuItem(
+                                label = "Add to Queue",
+                                icon = Icons.AutoMirrored.Rounded.QueueMusic,
+                                onClick = { enqueueTrack(false) }
+                            )
+                        )
+                        add(
+                            ExhaleGlassMenuItem(
+                                label = "Add to Playlist",
+                                icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                                onClick = { playlistPickerSong = matchedOnline }
+                            )
+                        )
+                        add(
+                            ExhaleGlassMenuItem(
+                                label = dlLabel,
+                                icon = when (dlStatus) {
+                                    com.aman.auramusic.download.DownloadStatus.COMPLETED -> Icons.Rounded.DeleteOutline
+                                    com.aman.auramusic.download.DownloadStatus.FAILED,
+                                    com.aman.auramusic.download.DownloadStatus.FILE_MISSING -> Icons.Rounded.Refresh
+                                    else -> Icons.Rounded.Download
+                                },
+                                destructive = dlStatus == com.aman.auramusic.download.DownloadStatus.COMPLETED,
+                                onClick = toggleDownloadAction
+                            )
+                        )
+                        if (openArtist == null && optArtist.isNotBlank()) {
+                            add(
+                                ExhaleGlassMenuItem(
+                                    label = "Go to Artist",
+                                    icon = Icons.Rounded.Person,
+                                    onClick = { navigateToArtist(optArtist) }
+                                )
+                            )
+                        }
+                        add(
+                            ExhaleGlassMenuItem(
+                                label = "Share",
+                                icon = Icons.Rounded.Share,
+                                onClick = {
+                                    shareText("$optTitle by $optArtist — https://music.youtube.com/search?q=${android.net.Uri.encode("$optTitle $optArtist")}")
+                                }
+                            )
+                        )
+                    }
                     else -> buildList {
                         if (!isPlayerExpanded) {
                             add(ExhaleGlassMenuItem("Play Next", Icons.AutoMirrored.Rounded.PlaylistPlay) { enqueueTrack(true) })
@@ -3481,17 +3591,18 @@ fun AppleMusicShell(
                 }
 
                 ExhaleGlassContextMenu(
-                    title = if (isCollectionTrackMenu) "OPTIONS" else null,
-                    header = if (isCollectionTrackMenu) null else menuHeader,
+                    title = null,
+                    header = if (useExhaleQuick) null else menuHeader,
                     quickActions = quickActions,
                     items = menuItems,
-                    customContent = if (isPlayerExpanded) {
+                    customContent = if (isPlayerExpanded && expandPlayerFullMenu) {
                         { ArtworkSelector(squareArtwork, { setSquareArtwork(it); dismissOptions() }, forceDark = true) }
                     } else null,
                     forceDark = isPlayerExpanded,
                     backdrop = if (isPlayerExpanded) playerBackdropState else glassBackdropState,
-                    rightAlignedIcons = isCollectionTrackMenu,
-                    showCloseButton = isCollectionTrackMenu,
+                    rightAlignedIcons = false,
+                    showCloseButton = false,
+                    exhaleQuickStyle = useExhaleQuick,
                     onDismiss = dismissOptions
                 )
             } else {
@@ -3869,6 +3980,104 @@ private fun LibraryCategoryContent(
                 isLibraryFolder = true,
                 onOnlineSongClick = onOnlineSongClick,
                 onMoreClick = onMoreClick
+            )
+        }
+    }
+}
+
+@Composable
+private fun rememberPlayerMorphMenuItems(
+    activeSong: OnlineSong?,
+    isFavorite: Boolean,
+    allDownloads: List<com.aman.auramusic.download.data.DownloadEntity>,
+    downloadCoordinator: com.aman.auramusic.download.DownloadCoordinator,
+    onToggleFavorite: () -> Unit,
+    onAddToPlaylist: (OnlineSong) -> Unit,
+    onOpenSleepTimer: () -> Unit,
+    onGoToArtist: (String) -> Unit
+): List<MorphingGlassMenuItem> {
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    val sleepTimerLabel = rememberSleepTimerLabel()
+    val dlEntity = activeSong?.let { song -> allDownloads.firstOrNull { it.songId == song.id } }
+    val dlStatus = dlEntity?.statusEnum() ?: com.aman.auramusic.download.DownloadStatus.NONE
+    val dlLabel = when (dlStatus) {
+        com.aman.auramusic.download.DownloadStatus.NONE -> "Download"
+        com.aman.auramusic.download.DownloadStatus.QUEUED -> "Queued • Cancel"
+        com.aman.auramusic.download.DownloadStatus.DOWNLOADING -> "Downloading ${dlEntity?.progressPercent ?: 0}% • Cancel"
+        com.aman.auramusic.download.DownloadStatus.PAUSED -> "Paused • Resume"
+        com.aman.auramusic.download.DownloadStatus.COMPLETED -> "Downloaded • Delete"
+        com.aman.auramusic.download.DownloadStatus.FAILED -> "Failed • Retry"
+        else -> "File Missing • Retry"
+    }
+    val dlIcon = when (dlStatus) {
+        com.aman.auramusic.download.DownloadStatus.COMPLETED -> Icons.Rounded.DeleteOutline
+        com.aman.auramusic.download.DownloadStatus.FAILED,
+        com.aman.auramusic.download.DownloadStatus.FILE_MISSING -> Icons.Rounded.Refresh
+        else -> Icons.Rounded.Download
+    }
+    val favTint = if (isFavorite) Color(0xFFFF375F) else null
+    val timerTint = if (sleepTimerLabel != null) Color(0xFFFF375F) else null
+    return buildList {
+        add(
+            MorphingGlassMenuItem(
+                label = if (isFavorite) "Remove from Favorites" else "Add to Favorites",
+                icon = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                tint = favTint,
+                onClick = onToggleFavorite
+            )
+        )
+        if (activeSong != null) {
+            add(
+                MorphingGlassMenuItem(
+                    label = "Add to Playlist",
+                    icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                    onClick = { onAddToPlaylist(activeSong) }
+                )
+            )
+        }
+        add(
+            MorphingGlassMenuItem(
+                label = if (sleepTimerLabel != null) "Sleep Timer · $sleepTimerLabel" else "Sleep Timer",
+                icon = Icons.Rounded.Timer,
+                tint = timerTint,
+                onClick = onOpenSleepTimer
+            )
+        )
+        if (activeSong != null && activeSong.artist.isNotBlank()) {
+            add(
+                MorphingGlassMenuItem(
+                    label = "Go to Artist",
+                    icon = Icons.Rounded.Person,
+                    onClick = { onGoToArtist(activeSong.artist) }
+                )
+            )
+        }
+        if (activeSong != null) {
+            add(
+                MorphingGlassMenuItem(
+                    label = dlLabel,
+                    icon = dlIcon,
+                    destructive = dlStatus == com.aman.auramusic.download.DownloadStatus.COMPLETED,
+                    onClick = {
+                        when (dlStatus) {
+                            com.aman.auramusic.download.DownloadStatus.COMPLETED,
+                            com.aman.auramusic.download.DownloadStatus.QUEUED,
+                            com.aman.auramusic.download.DownloadStatus.DOWNLOADING -> {
+                                downloadCoordinator.cancelAndDelete(activeSong.id)
+                                android.widget.Toast.makeText(context, "Removed download", android.widget.Toast.LENGTH_SHORT).show()
+                            }
+                            com.aman.auramusic.download.DownloadStatus.PAUSED -> downloadCoordinator.resumeDownload(activeSong.id)
+                            com.aman.auramusic.download.DownloadStatus.FAILED,
+                            com.aman.auramusic.download.DownloadStatus.FILE_MISSING -> downloadCoordinator.retryDownload(activeSong.id)
+                            com.aman.auramusic.download.DownloadStatus.NONE -> coroutineScope.launch {
+                                val res = downloadCoordinator.requestDownload(activeSong)
+                                val msg = res.getOrElse { it.localizedMessage ?: "Download unavailable" }
+                                android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }
+                )
             )
         }
     }

@@ -32,7 +32,17 @@ import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.isSpecified
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.unit.IntOffset
+import com.aman.auramusic.ui.theme.MorphingGlassMenu
+import com.aman.auramusic.ui.theme.MorphingGlassMenuItem
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.animation.core.animateDpAsState
@@ -290,6 +300,7 @@ fun AppleMusicPlayerSheet(
     durationMs: Long = 0,
     onMoveQueueItem: (Int, Int) -> Unit = { _, _ -> },
     playerBackdrop: com.aman.auramusic.ui.theme.engine.GlassBackdropState? = null,
+    playerMenuItems: List<MorphingGlassMenuItem> = emptyList(),
     onPopupOpenChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -345,14 +356,30 @@ fun AppleMusicPlayerSheet(
     val haptics = LocalHapticFeedback.current
     var showQualitySheet by remember { mutableStateOf(false) }
     var showOutputSheet by remember { mutableStateOf(false) }
-    DisposableEffect(showQualitySheet, showOutputSheet) {
-        onPopupOpenChange(showQualitySheet || showOutputSheet)
+    var showMoreOutputs by remember { mutableStateOf(false) }
+    var playerMenuExpanded by remember { mutableStateOf(false) }
+    var outerOrigin by remember { mutableStateOf(Offset.Zero) }
+    var outerWidthPx by remember { mutableIntStateOf(0) }
+    var outerHeightPx by remember { mutableIntStateOf(0) }
+    var moreAnchorWindow by remember { mutableStateOf(Offset.Unspecified) }
+    LaunchedEffect(mode, isAppleSkin) {
+        if (!isAppleSkin || mode != PlayerSheetMode.PLAYER) playerMenuExpanded = false
+    }
+    androidx.activity.compose.BackHandler(enabled = playerMenuExpanded) {
+        playerMenuExpanded = false
+    }
+    DisposableEffect(showQualitySheet, showOutputSheet, showMoreOutputs) {
+        onPopupOpenChange(showQualitySheet || showOutputSheet || showMoreOutputs)
         onDispose { onPopupOpenChange(false) }
     }
 
     Box(
         modifier = modifier
             .fillMaxSize()
+            .onSizeChanged {
+                outerWidthPx = it.width
+                outerHeightPx = it.height
+            }
             .graphicsLayer {
                 translationY = sheetDragY.value.coerceAtLeast(0f)
             }
@@ -361,6 +388,11 @@ fun AppleMusicPlayerSheet(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .onGloballyPositioned {
+                    if (sheetDragY.value <= 0.5f) {
+                        outerOrigin = it.positionInWindow()
+                    }
+                }
                 .then(
                     if (playerBackdrop != null) Modifier.glassBackdropSource(playerBackdrop) else Modifier
                 )
@@ -398,7 +430,15 @@ fun AppleMusicPlayerSheet(
                 drag = dragModifier, favorite = isFavorite, toggleFavorite = onToggleFavorite,
                 artist = onArtistClick, more = onMoreClick, nextTitle = queueSongs.getOrNull(currentQueueIndex + 1)?.title,
                 lyrics = lyrics,
-                blurWhenPopup = playerBackdrop == null
+                blurWhenPopup = playerBackdrop == null,
+                hideFavoriteButton = playerMenuExpanded,
+                onMoreButtonAnchor = if (isAppleSkin && playerMenuItems.isNotEmpty()) {
+                    { anchor ->
+                        if (sheetDragY.value <= 0.5f) {
+                            moreAnchorWindow = anchor
+                        }
+                    }
+                } else null
             ) { page, reading ->
                 if (page == PlayerSheetMode.LYRICS) {
                     ExhaleLyrics(lyrics, durationMs, applePlayhead?.value ?: positionMs, track.isPlaying && !track.isBuffering, lyricSize, lyricBlurEnabled, isLoadingLyrics,
@@ -679,11 +719,32 @@ fun AppleMusicPlayerSheet(
         }
         }
 
-        if (isAppleSkin && (showQualitySheet || showOutputSheet)) {
-            ExhaleGlassPopup(track, showOutputSheet, palette.accent, backdrop = playerBackdrop) {
+        if (isAppleSkin && showQualitySheet) {
+            ExhaleGlassPopup(track, false, palette.accent, backdrop = playerBackdrop) {
                 showQualitySheet = false
-                showOutputSheet = false
             }
+        }
+        if (isAppleSkin && showOutputSheet) {
+            ExhaleSoundOutputPopupSheet(
+                track = track,
+                backdrop = playerBackdrop,
+                onMoreOutputs = {
+                    showOutputSheet = false
+                    showMoreOutputs = true
+                },
+                onDismiss = {
+                    showOutputSheet = false
+                }
+            )
+        }
+        if (isAppleSkin && showMoreOutputs) {
+            ExhaleAudioDeviceMenuSheet(
+                accent = palette.accent,
+                backdrop = playerBackdrop,
+                onDismiss = {
+                    showMoreOutputs = false
+                }
+            )
         }
         if (!isAppleSkin && showQualitySheet) {
             Box(
@@ -812,6 +873,53 @@ fun AppleMusicPlayerSheet(
                         }
                     }
                 }
+            }
+        }
+        if (isAppleSkin && playerMenuItems.isNotEmpty() && moreAnchorWindow.isSpecified && outerWidthPx > 0) {
+            if (playerMenuExpanded) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { playerMenuExpanded = false }
+                )
+            }
+            val localRight = moreAnchorWindow.x - outerOrigin.x
+            val localTop = moreAnchorWindow.y - outerOrigin.y
+            val expandedH = with(density) { (50 + playerMenuItems.size.coerceAtLeast(1) * 44).dp.toPx() }
+            val safeBottom = outerHeightPx - with(density) { 24.dp.toPx() }
+            val targetY = if (playerMenuExpanded && localTop + expandedH > safeBottom) {
+                (safeBottom - expandedH).coerceAtLeast(0f)
+            } else {
+                localTop
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .offset {
+                        IntOffset(
+                            x = -(outerWidthPx - localRight).roundToInt(),
+                            y = targetY.roundToInt().coerceAtLeast(0)
+                        )
+                    },
+                contentAlignment = Alignment.TopEnd
+            ) {
+                MorphingGlassMenu(
+                    items = playerMenuItems,
+                    expanded = playerMenuExpanded,
+                    onExpandedChange = { playerMenuExpanded = it },
+                    collapsedSize = 44.dp,
+                    expandedWidth = 232.dp,
+                    backdrop = playerBackdrop,
+                    collapsedIcon = ExhaleIcons.Ellipsis,
+                    collapsedIconSize = 24.dp,
+                    collapsedIconTint = Color.White.copy(alpha = 0.74f),
+                    showCollapsedSurface = false,
+                    forceDark = true,
+                    contentDescription = "More"
+                )
             }
         }
     }
