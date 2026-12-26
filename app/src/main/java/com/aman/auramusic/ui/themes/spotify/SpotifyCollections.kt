@@ -118,7 +118,8 @@ internal fun SpotifyCollection(
     padding: PaddingValues, back: () -> Unit, saved: Boolean, save: (() -> Unit)?,
     play: (OnlineSong, List<OnlineSong>) -> Unit, more: (String, String) -> Unit,
     modifier: Modifier, albums: List<OnlinePlaylist> = emptyList(),
-    openAlbum: ((String, String) -> Unit)? = null, info: (() -> Unit)? = null
+    openAlbum: ((String, String) -> Unit)? = null, info: (() -> Unit)? = null,
+    matchingProgress: Float? = null
 ) = SpotifyFrame(modifier) {
     val artist = openAlbum != null
     val palette = rememberArtworkPalette(art, true, true)
@@ -165,6 +166,18 @@ internal fun SpotifyCollection(
                         modifier = Modifier.size(56.dp).background(if (songs.isEmpty()) SpotifyDesign.faint else SpotifyDesign.green, CircleShape)) {
                         Icon(Icons.Rounded.PlayArrow, "Play", Modifier.size(32.dp), Color.Black)
                     }
+                }
+                if (matchingProgress != null) {
+                    androidx.compose.material3.LinearProgressIndicator(
+                        progress = { matchingProgress.coerceIn(0f, 1f) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                            .height(3.dp)
+                            .clip(CircleShape),
+                        color = SpotifyDesign.green,
+                        trackColor = Color.White.copy(alpha = 0.16f)
+                    )
                 }
                 if (artist && songs.isNotEmpty()) SpotifyTitle("Popular")
             }

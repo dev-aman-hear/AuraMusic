@@ -34,6 +34,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aman.auramusic.online.lyrics.model.SongLyrics
+import com.aman.auramusic.ui.theme.LocalAuraGlassConfig
+import com.aman.auramusic.ui.theme.auraGlassSurface
+import com.aman.auramusic.ui.theme.engine.LocalGlassBackdrop
 import com.aman.auramusic.ui.theme.engine.ThemeProvider
 
 /**
@@ -49,10 +52,13 @@ internal fun LiveLyricStrip(
     lyrics: SongLyrics?,
     positionMs: Long,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    sampleBackdrop: Boolean = true,
+    isDockCollapsed: Boolean = false
 ) {
     val studio = LocalPlayerStudio.current
     if (!studio.flag("lyricStrip.enabled", true)) return
+    if (isDockCollapsed && !studio.flag("lyricStrip.showWhenCollapsed", false)) return
     val hideWhenEmpty = studio.flag("lyricStrip.hideWhenEmpty", true)
     val showNextLine = studio.flag("lyricStrip.showNextLine", false)
     val useGlass = studio.flag("lyricStrip.glass", true)
@@ -82,27 +88,28 @@ internal fun LiveLyricStrip(
     } else null
 
     val tokens = ThemeProvider.tokens
+    val glassConfig = LocalAuraGlassConfig.current
+    val backdrop = if (sampleBackdrop) LocalGlassBackdrop.current else null
     val isDark = tokens.background.luminance() < 0.5f
+    val brightGlass = useGlass && glassConfig.customTint.luminance() > 0.72f && glassConfig.opacity >= 0.34f
     val shape = RoundedCornerShape(18.dp)
-    val baseFill = if (isDark) Color(0xCC1C1C22) else Color(0xCCF4F4F7)
-    val borderBrush = Brush.linearGradient(
-        if (isDark) listOf(Color.White.copy(alpha = 0.24f), Color.White.copy(alpha = 0.06f))
-        else listOf(Color.White.copy(alpha = 0.85f), Color.Black.copy(alpha = 0.08f))
-    )
-    val primaryColor = if (isDark) Color.White else Color(0xFF111114)
-    val secondaryColor = if (isDark) Color.White.copy(alpha = 0.58f) else Color(0xFF55555E)
+    val primaryColor = if (brightGlass) Color(0xFF111114) else if (isDark) Color.White else Color(0xFF111114)
+    val secondaryColor = if (brightGlass) Color(0xFF45454E) else if (isDark) Color.White.copy(alpha = 0.60f) else Color(0xFF55555E)
 
     val containerModifier = modifier
         .padding(horizontal = 16.dp, vertical = 4.dp)
         .fillMaxWidth()
-        .clip(shape)
         .then(
             if (useGlass) {
-                Modifier
-                    .background(baseFill)
-                    .border(0.8.dp, borderBrush, shape)
+                Modifier.auraGlassSurface(
+                    shape = shape,
+                    config = glassConfig,
+                    backdrop = backdrop,
+                    shadowElevation = 0.dp,
+                    borderWidth = 0.8.dp
+                )
             } else {
-                Modifier.background(Color.Transparent)
+                Modifier.clip(shape)
             }
         )
         .clickable(onClick = onClick)

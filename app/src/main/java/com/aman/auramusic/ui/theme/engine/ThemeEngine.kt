@@ -167,7 +167,7 @@ enum class NavBarStyle(
 ) {
     LIQUID_CAPSULE(
         key = "liquid_capsule",
-        title = "Liquid Capsule",
+        title = "Glass Dock",
         subtitle = "Floating refractive glass capsule & Search orb across every theme"
     ),
     DOCKED_CLASSIC(
@@ -230,7 +230,7 @@ fun AuraThemeProvider(
     themeMode: ThemeMode,
     navBarStyle: NavBarStyle = NavBarStyle.LIQUID_CAPSULE,
     glassStyle: AuraGlassStyle = AuraGlassStyle(),
-    glassConfig: AuraGlassConfig = AuraGlassConfig.Frosted,
+    glassConfig: AuraGlassConfig = AuraGlassConfig.Clear,
     content: @Composable () -> Unit
 ) {
     val isDark = when (themeMode) {

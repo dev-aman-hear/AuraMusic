@@ -103,7 +103,7 @@ internal fun ExhaleBar(value: Float, accent: Color, label: String, onChange: (Fl
         if (volume) 10.dp else 12.dp
     } else if (volume) 6.dp else 7.dp, tween(150), label = "bar-height")
     Slider(value.coerceIn(0f, 1f), onValueChange = onChange, interactionSource = interaction,
-        modifier = modifier.fillMaxWidth().height(34.dp).semantics { contentDescription = label },
+        modifier = modifier.fillMaxWidth().height(if (volume) 32.dp else 34.dp).semantics { contentDescription = label },
         enabled = enabled, onValueChangeFinished = commit, thumb = { Spacer(Modifier.size(1.dp)) },
         track = { state ->
             val style = LocalPlayerStudio.current.get("slider")
@@ -129,8 +129,8 @@ internal fun ExhaleScrubber(track: AppleMusicTrackUi, position: Long, duration: 
     }
     ExhaleBar(fraction, accent, "Seek", { preview = it }, enabled = duration > 0,
         commit = { preview?.let(seek); preview = null })
-    Box(Modifier.fillMaxWidth().height(30.dp)) {
-        val ink = Color.White.copy(alpha = if (preview == null) .66f else 1f)
+    Box(Modifier.fillMaxWidth().height(16.dp).offset(y = (-9).dp)) {
+        val ink = Color.White.copy(alpha = if (preview == null) .55f else 1f)
         Text(time(elapsed), Modifier.align(Alignment.CenterStart), fontSize = 12.sp, color = ink)
         Text(if (showTotal) time(duration) else if (duration > 0) "−" + time(duration - elapsed) else "0:00",
             Modifier.align(Alignment.CenterEnd), fontSize = 12.sp, color = ink)

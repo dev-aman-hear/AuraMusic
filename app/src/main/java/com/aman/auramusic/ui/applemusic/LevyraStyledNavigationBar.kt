@@ -113,8 +113,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.lerp as lerpDp
 import androidx.compose.ui.unit.sp
+import com.aman.auramusic.ui.theme.ExhaleDockGlassBox
+import com.aman.auramusic.ui.theme.ExhaleDockGlassTone
 import com.aman.auramusic.ui.theme.LocalAuraGlassConfig
-import com.aman.auramusic.ui.theme.auraGlassSurface
+import com.aman.auramusic.ui.theme.exhaleDockGlass
+import com.aman.auramusic.ui.theme.rememberExhaleDockGlassStyle
+import com.aman.auramusic.ui.theme.engine.LocalAuraGlassStyle
 import com.aman.auramusic.ui.theme.engine.AuraNavDestination
 import com.aman.auramusic.ui.theme.engine.AuraNavStyle
 import com.aman.auramusic.ui.theme.engine.GlassBackdropState
@@ -283,10 +287,22 @@ fun LiquidCapsuleDockMorphContainer(
                 .fillMaxWidth()
                 .height(barHeight)
         ) {
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .navSurfaceMaterial(style, tuning, colors, glass, barShape, depth)
+            val studio = LocalPlayerStudio.current
+            val dockTone = when (tuning.surfaceTone) {
+                NavSurfaceTone.Light -> ExhaleDockGlassTone.LIGHT
+                NavSurfaceTone.Dark -> ExhaleDockGlassTone.DARK
+                NavSurfaceTone.Auto -> ExhaleDockGlassTone.AUTO
+            }
+            ExhaleDockGlassBox(
+                shape = barShape,
+                backdrop = glass,
+                isDark = !colors.isLight,
+                tone = dockTone,
+                shadowElevation = (14f + 10f * depth).dp,
+                transparentMode = studio.get("g.style") == 2,
+                refractEnabled = studio.get("g.style") == 0 && studio.flag("g.refraction", true),
+                enabled = studio.flag("g.nav", true),
+                modifier = Modifier.matchParentSize()
             )
             if (morph < 0.96f) {
                 Box(
@@ -648,23 +664,18 @@ private fun rememberStyledNavColors(
         artworkSecondary,
         artworkTarget != null
     ) {
-        val baseSurface = when (tuning.surfaceTone) {
+        val resolvedTone = when (tuning.surfaceTone) {
+            NavSurfaceTone.Auto -> if (tokens.isDark) NavSurfaceTone.Dark else NavSurfaceTone.Light
+            else -> tuning.surfaceTone
+        }
+        val baseSurface = when (resolvedTone) {
             NavSurfaceTone.Light -> NavLightSurface
-            NavSurfaceTone.Dark -> Color.Black
-            NavSurfaceTone.Auto -> when {
-                style == AuraNavStyle.YtMusic -> if (tokens.isDark) Color.Black else Color.White
-                style.floating && !tokens.isDark -> Color(0xFFF8F8FC)
-                style.floating && tokens.preset == ThemePreset.SPOTIFY -> Color(0xFF222B25)
-                style.floating && tokens.preset == ThemePreset.YOUTUBE_MUSIC -> Color(0xFF24242A)
-                style.floating -> Color(0xFF2B2B38)
-                else -> tokens.navBarBackground
-            }
+            NavSurfaceTone.Dark, NavSurfaceTone.Auto -> Color.Black
         }
         val baseIsLight = baseSurface.luminance() > 0.5f
         val baseContent = if (baseIsLight) NavLightContent else NavDarkContent
         val baseVariant = if (baseIsLight) NavLightVariant else NavDarkVariant
-        val isPitchBlack = tuning.surfaceTone == NavSurfaceTone.Dark ||
-            (style == AuraNavStyle.YtMusic && tuning.surfaceTone == NavSurfaceTone.Auto && tokens.isDark)
+        val isPitchBlack = resolvedTone == NavSurfaceTone.Dark
         val tintedSurface = if (artworkTarget != null && !isPitchBlack) {
             lerpColor(baseSurface, artworkSecondary, if (baseIsLight) 0.08f else 0.14f)
         } else {
@@ -691,7 +702,11 @@ private fun rememberStyledNavColors(
             }
             NavIndicatorTone.Vivid -> accent.copy(alpha = (0.65f + 0.35f * puckAlpha).coerceIn(0.65f, 1f)) to (if (navContrastRatio(Color.Black, accent) > navContrastRatio(Color.White, accent)) Color.Black else Color.White)
             NavIndicatorTone.Neutral -> {
-                val fill = if (isLight) Color.White.copy(alpha = (0.55f + 0.43f * puckAlpha).coerceIn(0.55f, 0.98f)) else Color.White.copy(alpha = puckAlpha.coerceIn(0.12f, 0.65f))
+                val fill = if (isLight) {
+                    Color.Black.copy(alpha = (0.065f + 0.045f * puckAlpha).coerceIn(0.065f, 0.11f))
+                } else {
+                    Color.White.copy(alpha = puckAlpha.coerceIn(0.12f, 0.42f))
+                }
                 val solidUnder = lerpColor(tintedSurface, fill.copy(alpha = 1f), fill.alpha)
                 fill to (if (style == AuraNavStyle.LiquidCapsule || style == AuraNavStyle.ExhaleGlass) accent else baseContent).navReadableOn(solidUnder, NavIconContrast)
             }
@@ -726,16 +741,18 @@ private fun rememberStyledNavColors(
     val studio = LocalPlayerStudio.current
     val rawPuck = studio.color("g.puck", base.indicator)
     val rawPuckAlpha = studio.get("g.puckOpacity", (base.indicator.alpha * 100).toInt()) / 100f
-    val softPuckColor = if (base.isLight && rawPuck.luminance() < 0.35f) {
-        lerpColor(Color.White, rawPuck, 0.28f)
+    val softPuckColor = if (base.isLight && rawPuck.luminance() > 0.72f) {
+        Color.Black
+    } else if (base.isLight && rawPuck.luminance() < 0.35f) {
+        rawPuck
     } else {
         rawPuck
     }
     val finalIndicator = softPuckColor.copy(
-        alpha = if (base.isLight && rawPuck.luminance() < 0.35f) {
-            rawPuckAlpha.coerceAtMost(0.24f)
+        alpha = if (base.isLight) {
+            if (rawPuck.luminance() > 0.72f) 0.08f else rawPuckAlpha.coerceIn(0.08f, 0.16f)
         } else {
-            rawPuckAlpha.coerceAtMost(if (base.isLight) 0.56f else 0.30f)
+            rawPuckAlpha.coerceAtMost(0.24f)
         }
     )
     val adaptive = studio.flag("g.contrast", true)
@@ -783,25 +800,20 @@ private fun Modifier.navSurfaceMaterial(
 ): Modifier {
     val liquid = style.floating
     if (liquid) {
-        val baseConfig = LocalAuraGlassConfig.current
-        val glassConfig = remember(baseConfig, tuning.surfaceTone) {
-            when (tuning.surfaceTone) {
-                NavSurfaceTone.Light -> baseConfig.copy(
-                    customTint = Color(0xFFF5F5F9),
-                    opacity = baseConfig.opacity.coerceIn(0.38f, 0.72f)
-                )
-                NavSurfaceTone.Dark -> baseConfig.copy(
-                    customTint = Color.Black,
-                    opacity = baseConfig.opacity.coerceIn(0.58f, 0.85f)
-                )
-                NavSurfaceTone.Auto -> baseConfig
-            }
+        val studio = LocalPlayerStudio.current
+        val tone = when (tuning.surfaceTone) {
+            NavSurfaceTone.Light -> ExhaleDockGlassTone.LIGHT
+            NavSurfaceTone.Dark -> ExhaleDockGlassTone.DARK
+            NavSurfaceTone.Auto -> ExhaleDockGlassTone.AUTO
         }
-        return this.auraGlassSurface(
+        return this.exhaleDockGlass(
             shape = shape,
-            config = glassConfig,
             backdrop = glass,
-            shadowElevation = (14f + 10f * depth).dp
+            isDark = !colors.isLight,
+            tone = tone,
+            shadowElevation = (14f + 10f * depth).dp,
+            transparentMode = studio.get("g.style") == 2,
+            enabled = studio.flag("g.nav", true)
         )
     }
     val opacity = tuning.opacity.coerceIn(50, 100) / 100f
@@ -937,10 +949,22 @@ fun LevyraStyledNavigationBar(
                     .weight(1f)
                     .height(barHeight)
             ) {
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .navSurfaceMaterial(style, tuning, colors, glass, mainShape, depth)
+                val studio = LocalPlayerStudio.current
+                val dockTone = when (tuning.surfaceTone) {
+                    NavSurfaceTone.Light -> ExhaleDockGlassTone.LIGHT
+                    NavSurfaceTone.Dark -> ExhaleDockGlassTone.DARK
+                    NavSurfaceTone.Auto -> ExhaleDockGlassTone.AUTO
+                }
+                ExhaleDockGlassBox(
+                    shape = mainShape,
+                    backdrop = glass,
+                    isDark = !colors.isLight,
+                    tone = dockTone,
+                    shadowElevation = (14f + 10f * depth).dp,
+                    transparentMode = studio.get("g.style") == 2,
+                    refractEnabled = studio.get("g.style") == 0 && studio.flag("g.refraction", true),
+                    enabled = studio.flag("g.nav", true),
+                    modifier = Modifier.matchParentSize()
                 )
                 StyledTabContainer(
                     entries = mainEntries,
@@ -994,37 +1018,81 @@ fun LevyraStyledNavigationBar(
         } else {
             Modifier
         }
-        val surfaceModifier = Modifier.navSurfaceMaterial(style, tuning, colors, glass, barShape, depth)
-        Box(
-            modifier = modifier
-                .fillMaxWidth()
-                .then(if (style.floating) insetModifier.then(outerPaddingMod) else Modifier)
-        ) {
+        if (style.floating) {
+            val studio = LocalPlayerStudio.current
+            val dockTone = when (tuning.surfaceTone) {
+                NavSurfaceTone.Light -> ExhaleDockGlassTone.LIGHT
+                NavSurfaceTone.Dark -> ExhaleDockGlassTone.DARK
+                NavSurfaceTone.Auto -> ExhaleDockGlassTone.AUTO
+            }
             Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .then(surfaceModifier)
-            )
-            StyledTabContainer(
-                entries = allEntries,
-                selectedTab = selectedTab,
-                style = style,
-                tuning = tuning,
-                colors = colors,
-                motion = motion,
-                compaction = compaction,
-                indicatorAlpha = 1f,
-                enableDragScrub = style.floating,
-                glass = glass,
-                onSelectTab = { tab ->
-                    if (isMinimized) onExpandFromMinimized()
-                    onSelectTab(tab)
-                },
-                modifier = Modifier
+                modifier = modifier
                     .fillMaxWidth()
-                    .then(if (!style.floating) insetModifier else Modifier)
-                    .height(barHeight)
-            )
+                    .then(insetModifier.then(outerPaddingMod))
+            ) {
+                ExhaleDockGlassBox(
+                    shape = barShape,
+                    backdrop = glass,
+                    isDark = !colors.isLight,
+                    tone = dockTone,
+                    shadowElevation = (14f + 10f * depth).dp,
+                    transparentMode = studio.get("g.style") == 2,
+                    refractEnabled = studio.get("g.style") == 0 && studio.flag("g.refraction", true),
+                    enabled = studio.flag("g.nav", true),
+                    modifier = Modifier.matchParentSize()
+                )
+                StyledTabContainer(
+                    entries = allEntries,
+                    selectedTab = selectedTab,
+                    style = style,
+                    tuning = tuning,
+                    colors = colors,
+                    motion = motion,
+                    compaction = compaction,
+                    indicatorAlpha = 1f,
+                    enableDragScrub = true,
+                    glass = glass,
+                    onSelectTab = { tab ->
+                        if (isMinimized) onExpandFromMinimized()
+                        onSelectTab(tab)
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(barHeight)
+                )
+            }
+        } else {
+            val surfaceModifier = Modifier.navSurfaceMaterial(style, tuning, colors, glass, barShape, depth)
+            Box(
+                modifier = modifier
+                    .fillMaxWidth()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .then(surfaceModifier)
+                )
+                StyledTabContainer(
+                    entries = allEntries,
+                    selectedTab = selectedTab,
+                    style = style,
+                    tuning = tuning,
+                    colors = colors,
+                    motion = motion,
+                    compaction = compaction,
+                    indicatorAlpha = 1f,
+                    enableDragScrub = false,
+                    glass = glass,
+                    onSelectTab = { tab ->
+                        if (isMinimized) onExpandFromMinimized()
+                        onSelectTab(tab)
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(insetModifier)
+                        .height(barHeight)
+                )
+            }
         }
     }
 }
@@ -1415,7 +1483,7 @@ private fun RowScope.StyledTabButton(
         label = "styled_tab_scale"
     )
     val labelVisible = compaction < 0.62f && when (tuning.labels) {
-        NavLabelMode.Always, NavLabelMode.Compact -> true
+        NavLabelMode.Always -> true
         NavLabelMode.ActiveOnly -> isSelected
         NavLabelMode.Never, NavLabelMode.Expanding -> false
     }
@@ -1456,11 +1524,10 @@ private fun RowScope.StyledTabButton(
                 modifier = Modifier.size(tuning.iconDp.dp)
             )
             if (labelVisible || labelAlpha > 0.02f) {
-                val compact = tuning.labels == NavLabelMode.Compact
                 Text(
                     text = entry.label,
                     color = textTint,
-                    fontSize = if (compact) 9.8.sp else 10.8.sp,
+                    fontSize = 10.8.sp,
                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                     maxLines = 1,
                     softWrap = false,
@@ -1714,6 +1781,13 @@ private fun StyledSearchOrb(
     )
     val filled = tuning.indicator.filled
 
+    val dockStudio = LocalPlayerStudio.current
+    val orbGlassStyle = rememberExhaleDockGlassStyle(
+        transparentMode = dockStudio.get("g.style") == 2,
+        refractEnabled = dockStudio.get("g.style") == 0 && dockStudio.flag("g.refraction", true),
+        enabled = style.floating && dockStudio.flag("g.nav", true)
+    )
+    androidx.compose.runtime.CompositionLocalProvider(LocalAuraGlassStyle provides orbGlassStyle) {
     Box(
         modifier = Modifier
             .size(size)
@@ -1773,5 +1847,6 @@ private fun StyledSearchOrb(
                     rotationZ = tilt
                 }
         )
+    }
     }
 }

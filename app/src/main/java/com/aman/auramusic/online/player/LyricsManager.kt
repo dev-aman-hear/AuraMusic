@@ -1,5 +1,6 @@
 package com.aman.auramusic.online.player
 
+import android.content.Context
 import com.aman.auramusic.online.lyrics.model.LyricsLine
 import com.aman.auramusic.online.lyrics.model.SongLyrics
 import com.aman.auramusic.online.lyrics.network.LrclibService
@@ -21,7 +22,8 @@ class LyricsManager(
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(8, TimeUnit.SECONDS)
         .build(),
-    private val lrclibService: LrclibService = LrclibService(httpClient)
+    private val lrclibService: LrclibService = LrclibService(httpClient),
+    private val context: Context? = null
 ) {
     private data class CachedLyrics(
         val lyrics: SongLyrics,
@@ -37,6 +39,10 @@ class LyricsManager(
             if (now < entry.expiresAtMs) return@withContext entry.lyrics
             lyricsCache.remove(cacheKey)
         }
+        LocalLyricsLoader.loadLocalLyrics(context, song, cacheKey)?.let { local ->
+            lyricsCache[cacheKey] = CachedLyrics(local, now + POSITIVE_CACHE_TTL_MS)
+            return@withContext local
+        }
 
         val primary = lrclibService.getLyrics(
             title = song.title,
@@ -51,7 +57,21 @@ class LyricsManager(
 
         val ttl = if (!fetched.isEmpty) POSITIVE_CACHE_TTL_MS else NEGATIVE_CACHE_TTL_MS
         lyricsCache[cacheKey] = CachedLyrics(fetched, now + ttl)
+        if (!fetched.isEmpty) {
+            LocalLyricsLoader.saveToDiskCache(context, cacheKey, fetched)
+        }
         fetched
+    }
+
+    suspend fun getLocalLyrics(song: OnlineSong): SongLyrics? = withContext(Dispatchers.IO) {
+        val cacheKey = buildCacheKey(song)
+        val now = System.currentTimeMillis()
+        lyricsCache[cacheKey]?.let { entry ->
+            if (now < entry.expiresAtMs && !entry.lyrics.isEmpty) return@withContext entry.lyrics
+        }
+        val local = LocalLyricsLoader.loadLocalLyrics(context, song, cacheKey) ?: return@withContext null
+        lyricsCache[cacheKey] = CachedLyrics(local, now + POSITIVE_CACHE_TTL_MS)
+        local
     }
 
     fun getCachedLyrics(song: OnlineSong): SongLyrics? {

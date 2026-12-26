@@ -23,10 +23,12 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.aman.auramusic.ui.theme.auratokens.AuraTheme
+import com.aman.auramusic.ui.theme.engine.AuraGlassStyle
 import com.aman.auramusic.ui.theme.engine.GlassBackdropState
 import com.aman.auramusic.ui.theme.engine.LocalAuraGlassStyle
 import com.aman.auramusic.ui.theme.engine.LocalGlassBackdrop
 import com.aman.auramusic.ui.theme.engine.glassFrost
+import com.aman.auramusic.ui.themes.applemusic.exhaleSpecularRim
 
 @Composable
 fun AuraGlassSurface(
@@ -83,48 +85,47 @@ fun Modifier.auraGlassSurface(
             .background(opaqueFill)
     }
 
-    val topAlpha = (config.opacity + 0.08f).coerceIn(0f, 0.94f)
-    val bottomAlpha = config.opacity.coerceIn(0f, 0.90f)
+    val transparentMode = LocalAuraGlassStyle.current.blurDp == 0f
+    val effectiveBlur = if (transparentMode) 0.dp else config.blurRadius.coerceAtMost(32.dp)
+    val topAlpha = if (transparentMode) 0.08f else (config.opacity + 0.08f).coerceIn(0f, 0.94f)
+    val bottomAlpha = if (transparentMode) 0.04f else config.opacity.coerceIn(0f, 0.90f)
     val tintFill = Brush.verticalGradient(
         0f to config.customTint.copy(alpha = topAlpha),
         1f to config.customTint.copy(alpha = bottomAlpha)
     )
-    val fallbackFill = Brush.verticalGradient(
+    val fallbackFill = if (transparentMode) tintFill else Brush.verticalGradient(
         0f to config.customTint.copy(alpha = (topAlpha + 0.16f).coerceAtMost(0.92f)),
         1f to config.customTint.copy(alpha = (bottomAlpha + 0.14f).coerceAtMost(0.88f))
     )
-    val isBrightTint = config.customTint.luminance() > 0.72f
     val borderBrush = Brush.verticalGradient(
         0f to Color.White.copy(alpha = (config.borderAlpha * 1.15f).coerceIn(0f, 0.85f)),
         0.5f to Color.White.copy(alpha = (config.borderAlpha * 0.55f).coerceIn(0f, 0.55f)),
         1f to Color.White.copy(alpha = (config.borderAlpha * 0.85f).coerceIn(0f, 0.65f))
     )
-    val glassLayer = if (backdrop != null && config.blurRadius > 0.dp) {
+    val glassLayer = if (backdrop != null && effectiveBlur > 0.dp) {
         Modifier.glassFrost(
             state = backdrop,
-            blurRadius = config.blurRadius.coerceAtMost(32.dp),
+            blurRadius = effectiveBlur,
             refractionShape = shape,
             followsLook = false,
             allowOutsideThemePreset = true,
             onDrawFrosted = {
                 drawRect(tintFill)
-                if (isBrightTint) {
-                    drawRect(Color.White.copy(alpha = 0.06f))
-                }
             },
             onDrawFallback = {
                 drawRect(fallbackFill)
             }
         )
     } else {
-        Modifier.background(if (config.blurRadius <= 0.dp) tintFill else fallbackFill)
+        Modifier.background(if (effectiveBlur <= 0.dp) tintFill else fallbackFill)
     }
 
+    val effectiveShadow = if (transparentMode) 0.dp else shadowElevation
     return this
         .then(
-            if (shadowElevation > 0.dp) {
+            if (effectiveShadow > 0.dp) {
                 Modifier.shadow(
-                    elevation = shadowElevation,
+                    elevation = effectiveShadow,
                     shape = shape,
                     ambientColor = Color.Black.copy(alpha = 0.34f),
                     spotColor = Color.Black.copy(alpha = 0.48f)
@@ -157,4 +158,175 @@ fun Modifier.auraGlassSurface(
                     }
             } else Modifier
         )
+}
+
+internal enum class ExhaleDockGlassTone { AUTO, LIGHT, DARK }
+
+@Composable
+internal fun rememberExhaleDockGlassStyle(
+    config: AuraGlassConfig = LocalAuraGlassConfig.current,
+    transparentMode: Boolean = false,
+    refractEnabled: Boolean = true,
+    lensHeightDp: Float = 18f,
+    lensAmountDp: Float = 14f,
+    enabled: Boolean = true
+): AuraGlassStyle {
+    val base = LocalAuraGlassStyle.current
+    val tokens = AuraTheme.tokens
+    val glassAllowed = tokens.isGlassEnabled && enabled && config.isTranslucent
+    val blurDp = when {
+        !glassAllowed || transparentMode -> 0f
+        else -> config.blurRadius.value.coerceIn(0f, 32f)
+    }
+    val vibrancy = when {
+        !glassAllowed -> 1f
+        else -> ((config.saturation - 0.5f) / 0.5f).coerceIn(0.5f, 2.4f)
+    }
+    val refract = glassAllowed && !transparentMode && refractEnabled
+    return remember(base, glassAllowed, blurDp, vibrancy, refract, lensHeightDp, lensAmountDp, config.borderAlpha) {
+        base.copy(
+            blurDp = blurDp,
+            vibrancy = vibrancy,
+            refraction = refract,
+            lensHeightDp = if (refract) lensHeightDp else 0f,
+            lensAmountDp = if (refract) lensAmountDp else 0f,
+            rimOpacity = if (glassAllowed) config.borderAlpha.coerceIn(0f, 1f) else 0f,
+            backdropResolution = 0.6f
+        )
+    }
+}
+
+@Composable
+internal fun Modifier.exhaleDockGlass(
+    shape: Shape,
+    backdrop: GlassBackdropState?,
+    isDark: Boolean,
+    tone: ExhaleDockGlassTone = ExhaleDockGlassTone.AUTO,
+    config: AuraGlassConfig = LocalAuraGlassConfig.current,
+    shadowElevation: Dp = 10.dp,
+    transparentMode: Boolean = false,
+    enabled: Boolean = true
+): Modifier {
+    val tokens = AuraTheme.tokens
+    val glassAllowed = tokens.isGlassEnabled && enabled && config.isTranslucent
+    if (!glassAllowed) {
+        val opaqueFill = if (tokens.isGlassEnabled && config.preset == GlassStylePreset.OPAQUE_FALLBACK) {
+            config.customTint.copy(alpha = 1f)
+        } else {
+            tokens.elevatedSurface.copy(alpha = 1f)
+        }
+        return this
+            .clip(shape)
+            .background(opaqueFill)
+    }
+
+    val effectiveDark = when (tone) {
+        ExhaleDockGlassTone.DARK -> true
+        ExhaleDockGlassTone.LIGHT -> false
+        ExhaleDockGlassTone.AUTO -> isDark
+    }
+    val blurDp = if (transparentMode) 0.dp else config.blurRadius.coerceIn(0.dp, 32.dp)
+    val isChromaticTint = (maxOf(config.customTint.red, config.customTint.green, config.customTint.blue) -
+        minOf(config.customTint.red, config.customTint.green, config.customTint.blue)) > 0.08f
+    val baseTint = when (tone) {
+        ExhaleDockGlassTone.DARK -> Color(0xFF121212)
+        ExhaleDockGlassTone.LIGHT -> Color(0xFFFAFAFA)
+        ExhaleDockGlassTone.AUTO -> when {
+            isChromaticTint -> config.customTint
+            effectiveDark -> Color(0xFF121212)
+            else -> Color(0xFFFAFAFA)
+        }
+    }
+    val topAlpha = if (transparentMode) {
+        config.opacity.coerceIn(0.05f, 0.25f)
+    } else {
+        config.opacity.coerceIn(0f, 0.94f)
+    }
+    val bottomAlpha = if (transparentMode) {
+        (topAlpha * 0.65f).coerceAtLeast(0.03f)
+    } else {
+        (topAlpha - 0.04f).coerceIn(0f, 0.90f)
+    }
+    val filmBrush = Brush.verticalGradient(
+        0f to baseTint.copy(alpha = topAlpha),
+        1f to baseTint.copy(alpha = bottomAlpha)
+    )
+    val fallbackFill = if (transparentMode) filmBrush else Brush.verticalGradient(
+        0f to baseTint.copy(alpha = (topAlpha + 0.16f).coerceAtMost(0.92f)),
+        1f to baseTint.copy(alpha = (bottomAlpha + 0.14f).coerceAtMost(0.88f))
+    )
+    val rimStrength = config.borderAlpha.coerceIn(0f, 0.85f)
+
+    val frostLayer = if (backdrop != null && blurDp > 0.dp) {
+        Modifier.glassFrost(
+            state = backdrop,
+            blurRadius = blurDp,
+            refractionShape = shape,
+            followsLook = false,
+            allowOutsideThemePreset = true,
+            onDrawFrosted = {
+                drawRect(filmBrush)
+            },
+            onDrawFallback = {
+                drawRect(fallbackFill)
+            }
+        )
+    } else {
+        Modifier.background(if (blurDp <= 0.dp) filmBrush else fallbackFill)
+    }
+
+    val effectiveShadow = if (transparentMode) 0.dp else shadowElevation.coerceAtMost(10.dp)
+    return this
+        .then(
+            if (effectiveShadow > 0.dp) {
+                Modifier.shadow(
+                    elevation = effectiveShadow,
+                    shape = shape,
+                    ambientColor = Color.Black.copy(alpha = if (effectiveDark) 0.20f else 0.08f),
+                    spotColor = Color.Black.copy(alpha = if (effectiveDark) 0.26f else 0.11f)
+                )
+            } else Modifier
+        )
+        .clip(shape)
+        .then(frostLayer)
+        .then(
+            if (rimStrength > 0.01f) {
+                Modifier.exhaleSpecularRim(shape = shape, strength = rimStrength, width = 0.8.dp)
+            } else Modifier
+        )
+}
+
+@Composable
+internal fun ExhaleDockGlassBox(
+    shape: Shape,
+    backdrop: GlassBackdropState?,
+    isDark: Boolean,
+    modifier: Modifier = Modifier,
+    tone: ExhaleDockGlassTone = ExhaleDockGlassTone.AUTO,
+    config: AuraGlassConfig = LocalAuraGlassConfig.current,
+    shadowElevation: Dp = 14.dp,
+    transparentMode: Boolean = false,
+    refractEnabled: Boolean = true,
+    enabled: Boolean = true
+) {
+    val dockStyle = rememberExhaleDockGlassStyle(
+        config = config,
+        transparentMode = transparentMode,
+        refractEnabled = refractEnabled,
+        enabled = enabled
+    )
+    androidx.compose.runtime.CompositionLocalProvider(LocalAuraGlassStyle provides dockStyle) {
+        Box(
+            modifier = modifier.exhaleDockGlass(
+                shape = shape,
+                backdrop = backdrop,
+                isDark = isDark,
+                tone = tone,
+                config = config,
+                shadowElevation = shadowElevation,
+                transparentMode = transparentMode,
+                enabled = enabled
+            )
+        )
+    }
 }

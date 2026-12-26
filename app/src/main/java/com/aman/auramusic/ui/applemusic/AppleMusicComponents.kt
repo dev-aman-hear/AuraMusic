@@ -201,6 +201,27 @@ object AppleMusicLibraryStore {
         prefs(context).edit().putStringSet("allowed_local_folders", folders).apply()
     }
 
+    fun saveRecentTimestamps(context: Context, timestamps: Map<String, Long>) {
+        val obj = JSONObject()
+        timestamps.forEach { (id, ts) -> if (ts > 0L) obj.put(id, ts) }
+        prefs(context).edit().putString("recent_songs_timestamps", obj.toString()).apply()
+    }
+
+    fun loadRecentTimestamps(context: Context): Map<String, Long> {
+        val raw = prefs(context).getString("recent_songs_timestamps", null) ?: return emptyMap()
+        return runCatching {
+            val obj = JSONObject(raw)
+            buildMap {
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    val ts = obj.optLong(key, 0L)
+                    if (ts > 0L) put(key, ts)
+                }
+            }
+        }.getOrDefault(emptyMap())
+    }
+
     fun loadLyricSize(context: Context): String =
         prefs(context).getString("lyric_size", "Medium") ?: "Medium"
 
@@ -627,6 +648,8 @@ fun AppleMusicTrackOptionsSheet(
     showAddToSongs: Boolean = true,
     showGoToArtist: Boolean = true,
     sourceDetail: String = "YouTube Music",
+    sleepTimerLabel: String? = null,
+    onSleepTimerClick: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onPlayNext: () -> Unit,
     onAddToQueue: () -> Unit,
@@ -748,6 +771,10 @@ fun AppleMusicTrackOptionsSheet(
                     if (showAddToSongs) add((if (isInSongs) "Remove from Songs" else "Add to Songs") to onToggleInSongs)
                     add((if (isLiked) "Remove from Liked Songs" else "Add to Liked Songs") to onToggleLiked)
                     add(downloadLabel to onToggleDownload)
+                    if (onSleepTimerClick != null) {
+                        val timerTitle = if (sleepTimerLabel.isNullOrBlank()) "Sleep Timer" else "Sleep Timer · $sleepTimerLabel"
+                        add(timerTitle to onSleepTimerClick)
+                    }
                     if (showGoToArtist) add("Go to Artist" to onGoToArtist)
                 }
                 options.forEach { (label, action) ->

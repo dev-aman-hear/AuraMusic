@@ -91,14 +91,19 @@ private fun Modifier.exhaleOverlayGlass(
             .clip(shape)
             .background(tokens.elevatedSurface.copy(alpha = 1f))
     }
-    val effectiveBlur = maxOf(config.blurRadius, blurDp).coerceAtMost(32.dp)
-    val tintAlpha = (if (isDialog) maxOf(config.opacity, 0.44f) else maxOf(config.opacity, 0.36f)).coerceIn(0.18f, 0.88f)
+    val transparentMode = LocalPlayerStudio.current.get("g.style") == 2
+    val effectiveBlur = if (transparentMode) 0.dp else maxOf(config.blurRadius, blurDp).coerceAtMost(32.dp)
+    val tintAlpha = if (transparentMode) {
+        0.06f
+    } else {
+        (if (isDialog) maxOf(config.opacity, 0.44f) else maxOf(config.opacity, 0.36f)).coerceIn(0.18f, 0.88f)
+    }
     val frostedFilm = if (isDark) {
         config.customTint.let { if (it.luminance() > 0.72f) Color(0xFF141418) else it }.copy(alpha = tintAlpha)
     } else {
-        Color(0xFFFCFCFE).copy(alpha = maxOf(config.opacity, 0.46f))
+        Color(0xFFFCFCFE).copy(alpha = if (transparentMode) 0.06f else maxOf(config.opacity, 0.46f))
     }
-    val fallbackFilm = if (isDark) {
+    val fallbackFilm = if (transparentMode) frostedFilm else if (isDark) {
         Color(0xFF18181D).copy(alpha = if (isDialog) 0.84f else 0.78f)
     } else {
         Color(0xFFF7F7FB).copy(alpha = 0.86f)
@@ -183,7 +188,7 @@ internal fun ExhaleGlassPopup(
     val scope = rememberCoroutineScope()
     val enabled = studio.flag("g.popup", true)
     val blur = if (enabled && studio.get("g.style") != 2) studio.get("g.blur", 18) else 0
-    val blurDp = blur.coerceIn(6, 26).dp
+    val blurDp = if (enabled && studio.get("g.style") != 2) blur.coerceIn(6, 26).dp else 0.dp
     val rimStrength = ((studio.get("g.highlight", 42) / 100f) * 0.95f).coerceIn(0.32f, 0.56f)
     val glassStyle = rememberExhaleOverlayGlassStyle(
         studio = studio,

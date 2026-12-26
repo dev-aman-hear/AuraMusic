@@ -491,7 +491,7 @@ fun NavigationStudioOverlay(
             titleContentColor = tokens.primaryText,
             textContentColor = tokens.secondaryText,
             title = { Text("Restore default navigation?") },
-            text = { Text("This resets the selected bar style and all custom tuning back to Liquid Capsule defaults.") },
+            text = { Text("This resets the selected bar style and all custom tuning back to Glass Dock defaults.") },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -711,43 +711,6 @@ private fun LazyListScope.navStudioOptionGroups(
             }
         }
     }
-
-    item(key = "group-lyric-strip") {
-        val studio = LocalPlayerStudio.current
-        val stripEnabled = studio.flag("lyricStrip.enabled", true)
-        NavStudioGroupCard("Live Lyric Strip", tokens) {
-            NavStudioToggleRow(
-                title = "Live lyric strip",
-                subtitle = "Show the current synced line above the mini-player",
-                checked = stripEnabled,
-                tokens = tokens,
-                onCheckedChange = { studio.setFlag("lyricStrip.enabled", it) }
-            )
-            if (stripEnabled) {
-                NavStudioToggleRow(
-                    title = "Auto-hide without lyrics",
-                    subtitle = "Hide the strip when a song has no synced lyrics",
-                    checked = studio.flag("lyricStrip.hideWhenEmpty", true),
-                    tokens = tokens,
-                    onCheckedChange = { studio.setFlag("lyricStrip.hideWhenEmpty", it) }
-                )
-                NavStudioToggleRow(
-                    title = "Show next line preview",
-                    subtitle = "Display the upcoming lyric faintly underneath",
-                    checked = studio.flag("lyricStrip.showNextLine", false),
-                    tokens = tokens,
-                    onCheckedChange = { studio.setFlag("lyricStrip.showNextLine", it) }
-                )
-                NavStudioToggleRow(
-                    title = "Glass pill background",
-                    subtitle = "Use a translucent rounded pill surface",
-                    checked = studio.flag("lyricStrip.glass", true),
-                    tokens = tokens,
-                    onCheckedChange = { studio.setFlag("lyricStrip.glass", it) }
-                )
-            }
-        }
-    }
 }
 
 @Composable
@@ -806,24 +769,23 @@ private fun NavStudioStage(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(horizontal = 16.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             listOf(activeArtwork.primary, tokens.accent, activeArtwork.secondary).forEachIndexed { idx, tint ->
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(62.dp)
+                        .height(48.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .background(
                             Brush.linearGradient(
                                 listOf(
-                                    tint.copy(alpha = 0.42f - idx * 0.06f),
-                                    tokens.cardBackground.copy(alpha = 0.65f)
+                                    tint.copy(alpha = 0.34f - idx * 0.05f),
+                                    tokens.cardBackground.copy(alpha = 0.55f)
                                 )
                             )
                         )
-                        .border(0.6.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(14.dp))
                 )
             }
         }
@@ -867,7 +829,9 @@ private fun NavStudioStage(
                 LiveLyricStrip(
                     lyrics = demoLyrics,
                     positionMs = 1500L,
-                    onClick = {}
+                    onClick = {},
+                    sampleBackdrop = false,
+                    isDockCollapsed = settings.style.floating && settings.activeTuning().scrollCollapse && previewCompact
                 )
                 if (settings.style.floating) {
                     LiquidCapsuleDockMorphContainer(

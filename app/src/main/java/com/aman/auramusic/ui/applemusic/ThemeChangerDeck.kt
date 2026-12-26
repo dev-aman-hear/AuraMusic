@@ -1075,7 +1075,7 @@ private fun LiquidGlassTuningCard(
         ) {
             Text("Clear Glass", color = activeTokens.tertiaryText, fontSize = 11.sp)
             Text(
-                text = if (navBarStyle == NavBarStyle.DOCKED_CLASSIC) "Switch to Liquid Capsule to preview" else "Live on dock & mini-player",
+                text = if (navBarStyle == NavBarStyle.DOCKED_CLASSIC) "Switch to Glass Dock to preview" else "Live on dock & mini-player",
                 color = activeTokens.tertiaryText,
                 fontSize = 11.sp
             )

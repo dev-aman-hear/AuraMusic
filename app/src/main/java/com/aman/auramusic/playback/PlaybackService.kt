@@ -77,8 +77,13 @@ class PlaybackService : Service() {
     }
 
     private var isTaskRemoved = false
+    private var isInForeground = false
     private var sleepTimerJob: Job? = null
     @Volatile private var sleepAtTrackEnd = false
+    private val _sleepTimerEndTimeMs = MutableStateFlow<Long?>(null)
+    val sleepTimerEndTimeMsFlow = _sleepTimerEndTimeMs.asStateFlow()
+    private val _sleepAtTrackEndFlow = MutableStateFlow(false)
+    val sleepAtTrackEndFlow = _sleepAtTrackEndFlow.asStateFlow()
 
     var isOnlinePlaybackActive: Boolean = false
         private set
@@ -175,10 +180,8 @@ class PlaybackService : Service() {
         override fun onSongChanged(song: OnlineSong) {
             Log.d("AuraPlaybackDebug", "PlaybackService onlinePlayerListener.onSongChanged: ${song.title}")
             isOnlinePlaybackActive = true
-            currentOnlineSong = song
             currentSong = null
             PlaybackQueueCoordinator.setCurrentOnlineSong(song)
-            isOnlinePlaying = true
             currentOnlinePosition = 0L
             currentOnlineDuration = (song.durationSeconds * 1000L).coerceAtLeast(0L)
             cachedOnlineLyrics = emptyList()
@@ -190,8 +193,6 @@ class PlaybackService : Service() {
         override fun onPlaybackStateChanged(song: OnlineSong, isPlaying: Boolean, positionMs: Long) {
             Log.d("AuraPlaybackDebug", "PlaybackService onlinePlayerListener.onPlaybackStateChanged: ${song.title}, isPlaying=$isPlaying, pos=$positionMs")
             isOnlinePlaybackActive = true
-            currentOnlineSong = song
-            isOnlinePlaying = isPlaying
             currentOnlinePosition = positionMs
             setupOnlineActions()
             updateOnlinePlaybackState(song, isPlaying = isPlaying, positionMs = positionMs, durationMs = currentOnlineDuration)
@@ -513,7 +514,7 @@ class PlaybackService : Service() {
                     updateOnlineLyrics(song, lyrics)
                 }
             }
-        } else if (playStateChanged || durationChanged) {
+        } else if (playStateChanged || durationChanged || (isPlaying && !isInForeground)) {
             updateOnlineNotification(song, isPlaying)
         }
     }
@@ -544,16 +545,20 @@ class PlaybackService : Service() {
         sleepTimerJob?.cancel()
         sleepTimerJob = null
         sleepAtTrackEnd = false
+        _sleepAtTrackEndFlow.value = false
+        _sleepTimerEndTimeMs.value = null
 
         if (minutes == -1) {
-            // Consume natural completion before the queue can advance to another track.
             sleepAtTrackEnd = true
+            _sleepAtTrackEndFlow.value = true
             return
         }
         if (minutes <= 0) return
 
+        val delayMs = minutes * 60_000L
+        _sleepTimerEndTimeMs.value = System.currentTimeMillis() + delayMs
         sleepTimerJob = serviceScope.launch {
-            kotlinx.coroutines.delay(minutes * 60_000L)
+            kotlinx.coroutines.delay(delayMs)
             pausePlaybackForSleepTimer()
             sleepTimerJob = null
         }
@@ -563,6 +568,8 @@ class PlaybackService : Service() {
         sleepTimerJob?.cancel()
         sleepTimerJob = null
         sleepAtTrackEnd = false
+        _sleepAtTrackEndFlow.value = false
+        _sleepTimerEndTimeMs.value = null
     }
 
     fun pausePlaybackForSleepTimer() {
@@ -591,6 +598,7 @@ class PlaybackService : Service() {
         currentOnlinePosition = 0L
         setupActions()
         stopForeground(STOP_FOREGROUND_REMOVE)
+        isInForeground = false
         notificationManager.clear()
     }
 
@@ -634,7 +642,7 @@ class PlaybackService : Service() {
         try {
             if (isPlaying || isOnlinePlaying) {
                 acquireWakeLock()
-                startForeground(PlaybackNotificationManager.NOTIFICATION_ID, initialNotification)
+                promoteToForeground(initialNotification)
             } else {
                 if (!playerManager.isPlaying()) releaseWakeLock()
                 notificationManager.show(displaySong, false, playerManager.getSessionToken(), customArtwork = fastArtwork)
@@ -664,7 +672,7 @@ class PlaybackService : Service() {
             )
             try {
                 if (isPlaying || isOnlinePlaying) {
-                    startForeground(PlaybackNotificationManager.NOTIFICATION_ID, updatedNotification)
+                    promoteToForeground(updatedNotification)
                 } else {
                     notificationManager.show(displaySong, false, playerManager.getSessionToken(), customArtwork = artwork ?: fastArtwork)
                 }
@@ -729,17 +737,30 @@ class PlaybackService : Service() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
-        if (!getSharedPreferences("aura_playback_options", MODE_PRIVATE).getBoolean("stop", true) && (isOnlinePlaying || playerManager.isPlaying())) return
+        val stopOnDismiss = getSharedPreferences("aura_playback_options", MODE_PRIVATE).getBoolean("stop", true)
+        if (!stopOnDismiss) {
+            isTaskRemoved = false
+            if (isOnlinePlaybackActive && currentOnlineSong != null) {
+                val active = isOnlinePlaying ||
+                    (::onlinePlaybackManager.isInitialized &&
+                        (onlinePlaybackManager.playbackState.value.isPlaying ||
+                            onlinePlaybackManager.playbackState.value.isBuffering ||
+                            onlinePlaybackManager.isTransitioning))
+                updateOnlineNotification(currentOnlineSong!!, active)
+            } else if (currentSong != null) {
+                startAsForeground(currentSong!!, playerManager.isPlaying() || playerManager.isTransitioning)
+            }
+            return
+        }
         isTaskRemoved = true
 
-        // Explicitly stop playback when the user dismisses AuraMusic from Recents.
-        // Normal lock-screen/background playback remains supported while the task is alive.
         Log.d("AuraPlaybackDebug", "Task removed; stopping online and local playback")
         if (::onlinePlaybackManager.isInitialized && isOnlinePlaybackActive) {
             onlinePlaybackManager.pause()
         }
         playerManager.pause()
         stopForeground(STOP_FOREGROUND_REMOVE)
+        isInForeground = false
         notificationManager.clear()
         stopSelf()
     }
@@ -782,7 +803,7 @@ class PlaybackService : Service() {
         try {
             if (isPlaying) {
                 acquireWakeLock()
-                startForeground(PlaybackNotificationManager.NOTIFICATION_ID, initialNotification)
+                promoteToForeground(initialNotification)
             } else {
                 if (!isOnlinePlaying) releaseWakeLock()
                 notificationManager.show(song, false, playerManager.getSessionToken(), customArtwork = fastArtwork)
@@ -817,7 +838,7 @@ class PlaybackService : Service() {
             )
             try {
                 if (isPlaying) {
-                    startForeground(PlaybackNotificationManager.NOTIFICATION_ID, finalNotification)
+                    promoteToForeground(finalNotification)
                 } else {
                     notificationManager.show(song, false, playerManager.getSessionToken(), customArtwork = artwork ?: fastArtwork)
                 }
@@ -836,15 +857,28 @@ class PlaybackService : Service() {
         }
     }
 
+    private fun promoteToForeground(notification: android.app.Notification) {
+        val type = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+        } else 0
+        androidx.core.app.ServiceCompat.startForeground(
+            this,
+            PlaybackNotificationManager.NOTIFICATION_ID,
+            notification,
+            type
+        )
+        isInForeground = true
+    }
+
     fun stopAsForeground(removeNotification: Boolean) {
         Log.d("AuraPlaybackDebug", "stopAsForeground called: removeNotification=$removeNotification")
         releaseWakeLock()
         stopForeground(if (removeNotification) STOP_FOREGROUND_REMOVE else STOP_FOREGROUND_DETACH)
+        isInForeground = false
     }
 
     override fun onDestroy() {
-        sleepTimerJob?.cancel()
-        sleepTimerJob = null
+        cancelSleepTimer()
         Log.d("AuraPlaybackDebug", "PlaybackService onDestroy called")
         if (isScreenReceiverRegistered) {
             runCatching { unregisterReceiver(screenReceiver) }

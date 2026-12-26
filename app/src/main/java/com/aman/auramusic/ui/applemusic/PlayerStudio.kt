@@ -164,36 +164,91 @@ internal fun StudioPage(glass: Boolean, padding: PaddingValues, art: String,
     val auraTokens = com.aman.auramusic.ui.theme.auratokens.AuraTheme.tokens
     val s = LocalPlayerStudio.current
     val palette = rememberArtworkPalette(art, true, true)
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-        .padding(16.dp, 6.dp, 16.dp, padding.calculateBottomPadding() + 28.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    Column(Modifier.fillMaxSize()) {
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(if (glass) 220.dp else 326.dp)
-                .clip(RoundedCornerShape(24.dp))
+                .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 10.dp)
+                .height(if (glass) 190.dp else 258.dp)
+                .clip(RoundedCornerShape(22.dp))
                 .background(palette.midBg)
+                .border(0.6.dp, t.cardBorder, RoundedCornerShape(22.dp))
         ) {
             if (!glass) StudioBackdrop(art, palette, true)
             if (glass) {
                 val enabled = auraTokens.isGlassEnabled && glassConfig.isTranslucent
                 val source = rememberGlassBackdropState(enabled, allowOutsideThemePreset = true)
-                val shape = RoundedCornerShape(32.dp)
+                val shape = RoundedCornerShape(28.dp)
                 Box(Modifier.fillMaxSize().glassBackdropSource(source)) {
                     EmptyArtworkPlaceholder(Modifier.fillMaxSize(), art, 0.dp)
+                    Box(
+                        Modifier.fillMaxSize().background(
+                            Brush.verticalGradient(
+                                0f to Color.Black.copy(alpha = 0.14f),
+                                1f to Color.Black.copy(alpha = 0.34f)
+                            )
+                        )
+                    )
                 }
+                Text(
+                    text = "LIVE PREVIEW",
+                    color = Color.White.copy(alpha = 0.72f),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.8.sp,
+                    modifier = Modifier.align(Alignment.TopStart).padding(14.dp)
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(12.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.35f))
+                        .padding(horizontal = 9.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        text = if (auraTokens.isGlassEnabled) glassConfig.preset.label else t.preset.title,
+                        color = Color.White,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                val transparentPreview = s.get("g.style") == 2
+                val lightGlassInk = auraTokens.isGlassEnabled && !transparentPreview &&
+                    glassConfig.customTint.luminance() > 0.72f && glassConfig.opacity >= 0.34f
                 com.aman.auramusic.ui.theme.AuraGlassSurface(
                     shape = shape,
                     config = glassConfig,
                     backdrop = source,
-                    modifier = Modifier.align(Alignment.Center).padding(24.dp).fillMaxWidth().height(66.dp)
+                    modifier = Modifier.align(Alignment.Center).padding(horizontal = 24.dp).fillMaxWidth().height(56.dp)
                 ) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(
-                            text = if (auraTokens.isGlassEnabled) "Liquid Glass · ${glassConfig.preset.label}" else "Opaque Fallback (${t.preset.title})",
-                            color = if (auraTokens.isGlassEnabled) Color.White else auraTokens.primaryText,
-                            fontWeight = FontWeight.Bold
-                        )
+                    Row(
+                        Modifier.fillMaxSize().padding(horizontal = 18.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Box(Modifier.size(10.dp).clip(CircleShape).background(if (auraTokens.isGlassEnabled) t.accent else auraTokens.secondaryText))
+                            Text(
+                                text = when {
+                                    !auraTokens.isGlassEnabled -> "Opaque Fallback"
+                                    glassConfig.preset == com.aman.auramusic.ui.theme.GlassStylePreset.OPAQUE_FALLBACK -> "Solid Surface"
+                                    transparentPreview -> "Transparent Glass"
+                                    else -> "Glass Surface"
+                                },
+                                color = if (auraTokens.isGlassEnabled && !lightGlassInk) Color.White else if (auraTokens.isGlassEnabled) Color(0xFF111114) else auraTokens.primaryText,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        if (auraTokens.isGlassEnabled && glassConfig.isTranslucent) {
+                            Text(
+                                text = if (transparentPreview) "0dp · Clear" else "${glassConfig.blurRadius.value.roundToInt()}dp · ${(glassConfig.opacity * 100f).roundToInt()}%",
+                                color = if (lightGlassInk) Color(0xFF45454E) else Color.White.copy(alpha = 0.72f),
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
                     }
                 }
             } else {
@@ -214,14 +269,14 @@ internal fun StudioPage(glass: Boolean, padding: PaddingValues, art: String,
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
                     Box(
                         modifier = Modifier
-                            .width(34.dp)
-                            .height(4.dp)
+                            .width(32.dp)
+                            .height(3.5.dp)
                             .clip(CircleShape)
                             .background(Color.White.copy(alpha = 0.35f))
                     )
@@ -230,8 +285,8 @@ internal fun StudioPage(glass: Boolean, padding: PaddingValues, art: String,
                     Box(
                         Modifier
                             .then(
-                                if (square) Modifier.size((134f * s.get("scale", 100) / 100f).dp)
-                                else Modifier.fillMaxWidth(0.72f).height(126.dp)
+                                if (square) Modifier.size((98f * s.get("scale", 100) / 100f).dp)
+                                else Modifier.fillMaxWidth(0.58f).height(88.dp)
                             )
                             .shadow(
                                 if (square && s.flag("shadow", true)) s.get("elevation", 14).dp else 0.dp,
@@ -260,7 +315,7 @@ internal fun StudioPage(glass: Boolean, padding: PaddingValues, art: String,
                     }
                     Column(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -270,14 +325,14 @@ internal fun StudioPage(glass: Boolean, padding: PaddingValues, art: String,
                                 Text(
                                     text = "Midnight Echoes",
                                     color = Color.White,
-                                    fontSize = 15.sp,
+                                    fontSize = 14.sp,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1
                                 )
                                 Text(
                                     text = "Luna",
-                                    color = Color.White.copy(alpha = 0.72f),
-                                    fontSize = 12.sp,
+                                    color = Color.White.copy(alpha = 0.7f),
+                                    fontSize = 11.5.sp,
                                     maxLines = 1
                                 )
                             }
@@ -291,39 +346,39 @@ internal fun StudioPage(glass: Boolean, padding: PaddingValues, art: String,
                                     Text(
                                         text = "LOSSLESS",
                                         color = Color.White,
-                                        fontSize = 9.sp,
+                                        fontSize = 8.5.sp,
                                         fontWeight = FontWeight.Bold
                                     )
                                 }
                             }
                         }
                         if (s.flag("player.lyricStrip", true)) {
-                            Column(modifier = Modifier.fillMaxWidth()) {
+                            val pAlign = s.get("player.lyricAlign", 1).coerceIn(0, 2)
+                            val colAlign = when (pAlign) { 0 -> Alignment.Start; 2 -> Alignment.End; else -> Alignment.CenterHorizontally }
+                            val tAlign = when (pAlign) { 0 -> androidx.compose.ui.text.style.TextAlign.Start; 2 -> androidx.compose.ui.text.style.TextAlign.End; else -> androidx.compose.ui.text.style.TextAlign.Center }
+                            Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = colAlign) {
                                 Text(
                                     text = "We drift beneath the neon glow",
-                                    color = Color.White.copy(alpha = 0.92f),
-                                    fontSize = 11.5.sp,
+                                    color = Color.White.copy(alpha = 0.9f),
+                                    fontSize = 10.5.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1
+                                    textAlign = tAlign,
+                                    maxLines = 1,
+                                    modifier = Modifier.fillMaxWidth()
                                 )
                                 if (s.flag("player.lyricNext", false)) {
                                     Text(
                                         text = "Chasing rhythms soft and slow",
-                                        color = Color.White.copy(alpha = 0.48f),
-                                        fontSize = 10.5.sp,
-                                        maxLines = 1
+                                        color = Color.White.copy(alpha = 0.45f),
+                                        fontSize = 9.5.sp,
+                                        textAlign = tAlign,
+                                        maxLines = 1,
+                                        modifier = Modifier.fillMaxWidth()
                                     )
                                 }
                             }
                         }
                         StudioTrack(s.get("slider"), .42f, Color.White)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("1:24", color = Color.White.copy(alpha = 0.65f), fontSize = 10.sp)
-                            Text("3:20", color = Color.White.copy(alpha = 0.65f), fontSize = 10.sp)
-                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.Center,
@@ -332,13 +387,13 @@ internal fun StudioPage(glass: Boolean, padding: PaddingValues, art: String,
                             Icon(
                                 imageVector = Icons.Rounded.SkipPrevious,
                                 contentDescription = null,
-                                tint = Color.White.copy(alpha = 0.9f),
-                                modifier = Modifier.size(22.dp)
+                                tint = Color.White.copy(alpha = 0.88f),
+                                modifier = Modifier.size(19.dp)
                             )
-                            Spacer(Modifier.width(18.dp))
+                            Spacer(Modifier.width(16.dp))
                             Box(
                                 modifier = Modifier
-                                    .size(34.dp)
+                                    .size(28.dp)
                                     .clip(CircleShape)
                                     .background(Color.White.copy(alpha = 0.22f)),
                                 contentAlignment = Alignment.Center
@@ -347,15 +402,15 @@ internal fun StudioPage(glass: Boolean, padding: PaddingValues, art: String,
                                     imageVector = Icons.Rounded.Pause,
                                     contentDescription = null,
                                     tint = Color.White,
-                                    modifier = Modifier.size(20.dp)
+                                    modifier = Modifier.size(16.dp)
                                 )
                             }
-                            Spacer(Modifier.width(18.dp))
+                            Spacer(Modifier.width(16.dp))
                             Icon(
                                 imageVector = Icons.Rounded.SkipNext,
                                 contentDescription = null,
-                                tint = Color.White.copy(alpha = 0.9f),
-                                modifier = Modifier.size(22.dp)
+                                tint = Color.White.copy(alpha = 0.88f),
+                                modifier = Modifier.size(19.dp)
                             )
                         }
                         if (s.flag("volume", true)) {
@@ -367,15 +422,15 @@ internal fun StudioPage(glass: Boolean, padding: PaddingValues, art: String,
                                 Icon(
                                     imageVector = Icons.Rounded.VolumeUp,
                                     contentDescription = null,
-                                    tint = Color.White.copy(alpha = 0.65f),
-                                    modifier = Modifier.size(13.dp)
+                                    tint = Color.White.copy(alpha = 0.6f),
+                                    modifier = Modifier.size(11.dp)
                                 )
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(3.dp)
+                                        .height(2.5.dp)
                                         .clip(CircleShape)
-                                        .background(Color.White.copy(alpha = 0.25f))
+                                        .background(Color.White.copy(alpha = 0.24f))
                                 ) {
                                     Box(
                                         modifier = Modifier
@@ -390,6 +445,14 @@ internal fun StudioPage(glass: Boolean, padding: PaddingValues, art: String,
                 }
             }
         }
+        Column(
+            Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp, 4.dp, 16.dp, padding.calculateBottomPadding() + 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
         if (!glass) {
             val activeShape = s.get("shape")
             val cardStyle = s.get("cardStyle")
@@ -557,13 +620,6 @@ internal fun StudioPage(glass: Boolean, padding: PaddingValues, art: String,
                     }
                 }
             }
-            StudioBlock("Fullscreen lyric") {
-                Toggle("player.lyricStrip", "Show live lyric above scrubber", true)
-                if (s.flag("player.lyricStrip", true)) {
-                    Toggle("player.lyricNext", "Show next line preview", false)
-                    Toggle("player.lyricFade", "Smooth line transition", true)
-                }
-            }
             StudioBlock("Background") {
                 Choices("background", backdrops)
                 when (s.get("background")) {
@@ -581,15 +637,13 @@ internal fun StudioPage(glass: Boolean, padding: PaddingValues, art: String,
                 Dial("dim", "Backdrop shade", 32, 85, "%")
                 StudioSwitch("Dynamic artwork colours", dynamic, setDynamic)
             }
-            StudioBlock("Controls & mini player") {
+            StudioBlock("Controls") {
                 Text("Progress slider", color = t.secondaryText, fontSize = 13.sp)
                 Choices("slider", sliders)
                 Toggle("badge", "Audio quality badge", true)
                 Toggle("volume", "Volume slider", true)
                 Toggle("device", "Output device name", true)
                 Toggle("next", "Show Up Next")
-                Toggle("hideThumb", "Hide mini player artwork")
-                Dial("thumbRadius", "Mini player corner radius", 8, 24)
             }
         } else {
             StudioBlock("Liquid Glass Engine") {
@@ -620,38 +674,59 @@ internal fun StudioPage(glass: Boolean, padding: PaddingValues, art: String,
                 if (glassConfig.preset != com.aman.auramusic.ui.theme.GlassStylePreset.OPAQUE_FALLBACK) {
                     GlassFloatDial(
                         label = "Blur radius",
-                        value = glassConfig.blurRadius.value,
-                        range = 0f..40f,
-                        display = "${glassConfig.blurRadius.value.roundToInt()}dp"
+                        value = glassConfig.blurRadius.value.coerceAtLeast(1f),
+                        range = 1f..40f,
+                        display = "${glassConfig.blurRadius.value.roundToInt().coerceAtLeast(1)}dp"
                     ) { next ->
-                        onGlassConfigChange(glassConfig.copy(blurRadius = next.dp))
+                        onGlassConfigChange(glassConfig.copy(blurRadius = next.coerceAtLeast(1f).dp))
+                    }
+                    GlassFloatDial(
+                        label = "Opacity",
+                        value = glassConfig.opacity,
+                        range = 0.05f..1f,
+                        display = "%.2f".format(glassConfig.opacity)
+                    ) { next ->
+                        onGlassConfigChange(glassConfig.copy(opacity = next))
+                    }
+                    GlassFloatDial(
+                        label = "Backdrop saturation",
+                        value = glassConfig.saturation,
+                        range = 1f..2.4f,
+                        display = "${(glassConfig.saturation * 100f).roundToInt()}%"
+                    ) { next ->
+                        onGlassConfigChange(glassConfig.copy(saturation = next))
+                    }
+                    GlassFloatDial(
+                        label = "Specular border alpha",
+                        value = glassConfig.borderAlpha,
+                        range = 0f..0.6f,
+                        display = "%.2f".format(glassConfig.borderAlpha)
+                    ) { next ->
+                        onGlassConfigChange(glassConfig.copy(borderAlpha = next))
                     }
                 }
-                GlassFloatDial(
-                    label = "Opacity",
-                    value = glassConfig.opacity,
-                    range = 0.05f..1f,
-                    display = "%.2f".format(glassConfig.opacity)
-                ) { next ->
-                    onGlassConfigChange(glassConfig.copy(opacity = next))
+                val activeTintName = com.aman.auramusic.ui.theme.AuraGlassConfig.TintSwatches
+                    .firstOrNull { (_, sw) ->
+                        com.aman.auramusic.ui.theme.AuraGlassConfig.encodeTintArgb(glassConfig.customTint) ==
+                            com.aman.auramusic.ui.theme.AuraGlassConfig.encodeTintArgb(sw)
+                    }?.first ?: "Custom"
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        if (glassConfig.preset == com.aman.auramusic.ui.theme.GlassStylePreset.OPAQUE_FALLBACK) "Surface color" else "Glass tint color",
+                        color = t.primaryText,
+                        fontSize = 14.sp
+                    )
+                    Text(
+                        activeTintName,
+                        color = t.accent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
-                GlassFloatDial(
-                    label = "Backdrop saturation",
-                    value = glassConfig.saturation,
-                    range = 1f..2.4f,
-                    display = "${(glassConfig.saturation * 100f).roundToInt()}%"
-                ) { next ->
-                    onGlassConfigChange(glassConfig.copy(saturation = next))
-                }
-                GlassFloatDial(
-                    label = "Specular border alpha",
-                    value = glassConfig.borderAlpha,
-                    range = 0f..0.6f,
-                    display = "%.2f".format(glassConfig.borderAlpha)
-                ) { next ->
-                    onGlassConfigChange(glassConfig.copy(borderAlpha = next))
-                }
-                Text("Glass tint color", color = t.primaryText, fontSize = 14.sp)
                 Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -674,39 +749,41 @@ internal fun StudioPage(glass: Boolean, padding: PaddingValues, art: String,
                     }
                 }
             }
-            StudioBlock("Refraction & Lens") {
-                Choices("g.style",listOf("Liquid","Blur","Transparent"))
-                Dial("g.vibrancy","Vibrancy",100,200,"%")
-                if (s.get("g.style") != 2) Dial("g.blur","Blur radius",18,32)
-                if (s.get("g.style") != 2) Dial("g.resolution","Backdrop resolution",100,100,"%",30)
-                if (s.get("g.style") == 0) {
-                    StudioSwitch("Refraction",refraction,setRefraction)
-                    if (refraction) {
-                        Dial("g.height","Lens height",22,32)
-                        Dial("g.lens","Lens amount",14,24)
-                        Toggle("g.depth","Depth effect")
-                        Toggle("g.prism","Chromatic aberration")
-                        Text("Lens effects require Android 13 or newer.", color = t.secondaryText, fontSize = 13.sp)
+            if (glassConfig.preset != com.aman.auramusic.ui.theme.GlassStylePreset.OPAQUE_FALLBACK) {
+                StudioBlock("Refraction & Lens") {
+                    Choices("g.style",listOf("Liquid","Blur","Transparent"))
+                    if (s.get("g.style") != 2) Dial("g.resolution","Backdrop resolution",100,100,"%",30)
+                    if (s.get("g.style") == 0) {
+                        StudioSwitch("Refraction",refraction,setRefraction)
+                        if (refraction) {
+                            Dial("g.height","Lens height",22,32)
+                            Dial("g.lens","Lens amount",14,24)
+                            Toggle("g.depth","Depth effect")
+                            Toggle("g.prism","Chromatic aberration")
+                            Text("Lens effects require Android 13 or newer.", color = t.secondaryText, fontSize = 13.sp)
+                        }
                     }
                 }
             }
             StudioBlock("Glass surfaces") {
-                Toggle("g.nav","Liquid navigation bar",true)
-                Toggle("g.mini","Liquid mini player",true)
+                Toggle("g.nav","Glass Dock / Navigation bar",true)
+                Toggle("g.mini","Mini player bar",true)
+                Toggle("lyricStrip.glass","Live lyric strip",true)
                 Toggle("g.player","Player buttons",true)
                 Toggle("g.popup","Player pop-ups",true)
-                Dial("g.round","Pop-up corner radius",27,44)
+                Dial("g.round","Pop-up corner radius",30,36, min = 22)
             }
         }
         TextButton(onClick = {
             s.reset(glass)
             if (glass) {
                 setRefraction(true)
-                onGlassConfigChange(com.aman.auramusic.ui.theme.AuraGlassConfig.Frosted)
+                onGlassConfigChange(com.aman.auramusic.ui.theme.AuraGlassConfig.Clear)
             } else {
                 setSquare(true); setMotion(true); setDynamic(false)
             }
         }) { Text("Reset " + if (glass) "glass settings" else "player design", color = t.accent) }
+        }
     }
 }
 

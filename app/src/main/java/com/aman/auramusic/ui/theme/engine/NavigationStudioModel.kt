@@ -15,7 +15,7 @@ enum class AuraNavStyle(
     ),
     LiquidCapsule(
         storageId = "liquid_capsule",
-        title = "Liquid Capsule",
+        title = "Glass Dock",
         description = "Refractive frosted glass capsule paired with a detached circular Search orb."
     ),
     LiquidGlass(
@@ -52,11 +52,16 @@ enum class NavLabelMode(val storageId: String, val label: String) {
     Always("always", "Always"),
     ActiveOnly("active", "Active Only"),
     Expanding("expanding", "Expanding"),
-    Compact("compact", "Compact"),
     Never("never", "Never");
 
     companion object {
-        fun from(value: String?): NavLabelMode? = entries.firstOrNull { it.storageId == value }
+        fun from(value: String?): NavLabelMode? = when (value) {
+            "always", "compact" -> Always
+            "active" -> ActiveOnly
+            "expanding" -> Expanding
+            "never" -> Never
+            else -> null
+        }
     }
 }
 

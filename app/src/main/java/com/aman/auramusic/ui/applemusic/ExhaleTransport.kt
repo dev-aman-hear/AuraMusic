@@ -35,12 +35,13 @@ internal fun rememberIsForeground(): Boolean {
 
 @Composable
 internal fun ExhaleTransport(isPlaying: Boolean, isLoading: Boolean, compact: Boolean,
-    onPrevious: () -> Unit, onPlayPause: () -> Unit, onNext: () -> Unit) {
+    onPrevious: () -> Unit, onPlayPause: () -> Unit, onNext: () -> Unit,
+    playTouchOverride: androidx.compose.ui.unit.Dp? = null) {
     val animationsActive = true
     val previousEnabled = true
     val nextEnabled = true
     val playSize = if (compact) 58.dp else 74.dp
-    val playTouch = if (compact) 76.dp else 92.dp
+    val playTouch = playTouchOverride ?: if (compact) 76.dp else 92.dp
     val skipSize = if (compact) 44.dp else 53.dp
     val reduceAnimation by rememberUpdatedState(!android.animation.ValueAnimator.areAnimatorsEnabled())
     val previousMotion = rememberPlayerSkipMotion(active = animationsActive, reduceMotion = reduceAnimation)

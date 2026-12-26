@@ -68,7 +68,7 @@ class OnlinePlaybackManager(
     private var crossfadeEnabled: Boolean = false
     @Volatile
     private var gaplessEnabled: Boolean = true
-    private val lyricsManager: LyricsManager = LyricsManager(httpClient = repository.httpClient)
+    private val lyricsManager: LyricsManager = LyricsManager(httpClient = repository.httpClient, context = context)
 
     private val _playbackState = MutableStateFlow(PlaybackState())
     val playbackState: StateFlow<PlaybackState> = _playbackState.asStateFlow()
@@ -737,7 +737,15 @@ class OnlinePlaybackManager(
         lyricsJob?.cancel()
         lyricsJob = scope.launch {
                 if (localOnly) {
-                    _playbackState.update { it.copy(currentLyrics = song.syncedLyrics, isLoadingLyrics = false) }
+                    val localLyrics = lyricsManager.getLocalLyrics(song)
+                    _playbackState.update {
+                        if (it.currentSong?.id == song.id) {
+                            it.copy(currentLyrics = localLyrics, isLoadingLyrics = false)
+                        } else it
+                    }
+                    if (localLyrics != null && _playbackState.value.currentSong?.id == song.id) {
+                        dispatchLyricsLoaded(song, localLyrics)
+                    }
                     return@launch
                 }
             val lyrics = lyricsManager.getOrFetchLyrics(song)
@@ -814,7 +822,15 @@ class OnlinePlaybackManager(
                     return@launch
                 }
                 if (localOnly) {
-                    _playbackState.update { it.copy(currentLyrics = song.syncedLyrics, isLoadingLyrics = false) }
+                    val localLyrics = lyricsManager.getLocalLyrics(song)
+                    _playbackState.update {
+                        if (it.currentSong?.id == song.id) {
+                            it.copy(currentLyrics = localLyrics, isLoadingLyrics = false)
+                        } else it
+                    }
+                    if (localLyrics != null && _playbackState.value.currentSong?.id == song.id) {
+                        dispatchLyricsLoaded(song, localLyrics)
+                    }
                     return@launch
                 }
                 val lyrics = lyricsManager.getOrFetchLyrics(song)

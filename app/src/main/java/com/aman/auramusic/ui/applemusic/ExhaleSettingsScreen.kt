@@ -1,11 +1,14 @@
 package com.aman.auramusic.ui.applemusic
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.blur
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material3.IconButton
@@ -48,12 +51,20 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.AccountCircle
 import com.aman.auramusic.online.player.playbackOptions
 import coil.imageLoader
 import com.aman.auramusic.online.player.CacheManager
 import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.BluetoothAudio
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.HighQuality
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Groups
@@ -62,7 +73,15 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Smartphone
+import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
@@ -115,8 +134,14 @@ internal enum class ExhaleSettingsRoute(val title: String) {
     PARTY("Listen Together"),
     SPOTIFY("Spotify"),
     PLAYER_LYRICS("Playback & Audio"),
+    EQUALIZER("Equalizer"),
+    AUDIO_QUALITY("Quality & Sound"),
+    AUDIO_TRANSITIONS("Song Transitions"),
+    AUDIO_QUEUE("Queue & Autoplay"),
+    AUDIO_BEHAVIOUR("Playback & Output"),
     APPEARANCE("Theme"),
     NAV_BAR("Navigation Bar"),
+    MINI_PLAYER("Media player bar"),
     LIBRARY_CONTENT("Library & Content"),
     LYRICS("Lyrics"),
     HISTORY("History"),
@@ -185,12 +210,18 @@ fun ExhaleSettingsScreen(
     onSpotifyImport: () -> Unit,
     onImportSpotifyPlaylist: (com.aman.auramusic.spotify.SpotifyPlaylist) -> Unit = {},
     onOpenPartyMode: () -> Unit,
+    partyState: com.aman.auramusic.party.PartyUiState = com.aman.auramusic.party.PartyUiState(),
     // History & Stats
     recentlyPlayedSongs: List<OnlineSong>,
     likedCount: Int,
     libraryCount: Int,
     downloadedCount: Int,
+    downloadedBytes: Long = 0L,
     onPlaySong: (OnlineSong, List<OnlineSong>) -> Unit,
+    onRemoveHistoryItem: (OnlineSong) -> Unit = {},
+    onClearHistory: () -> Unit = {},
+    historyTimestamps: Map<String, Long> = emptyMap(),
+    currentTrackId: String? = null,
     modifier: Modifier = Modifier
 ) {
     val tokens = ThemeProvider.tokens
@@ -366,52 +397,28 @@ fun ExhaleSettingsScreen(
                         onDynamicColorsChange, glassRefractionEnabled, onGlassRefractionChange,
                         glassConfig, onGlassConfigChange)
                     ExhaleSettingsRoute.COLLECTION_DESIGN -> CollectionDesignPage(contentPadding, previewArtwork)
+                    ExhaleSettingsRoute.MINI_PLAYER -> MiniPlayerBarSettingsPage(tokens, contentPadding, previewArtwork)
                     ExhaleSettingsRoute.FOLDERS -> FolderPicker(audioFolders, contentPadding, scanAudio)
-                    ExhaleSettingsRoute.PROFILE -> LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, contentPadding.calculateBottomPadding() + 28.dp),
-                        verticalArrangement = Arrangement.spacedBy(18.dp)
-                    ) {
-                    item("google") {
-                        ExhaleSettingsCard(tokens) {
-                            val signedIn = authState.displayName.isNotBlank() || authState.email.isNotBlank()
-                            if (signedIn) {
-                                ExhaleValueRow("Google", authState.email.ifBlank { authState.displayName }, tokens) {}
-                                HorizontalDivider(color = tokens.divider)
-                                ExhaleValueRow("Switch Account", "Change", tokens, onSwitchAccount)
-                                HorizontalDivider(color = tokens.divider)
-                                ExhaleValueRow("Sign Out", "Disconnect", tokens, onSignOut)
-                            } else {
-                                ExhaleValueRow("Google", "Sign in", tokens, onContinueWithGoogle)
-                            }
-                        }
-                    }
-                    item("youtube") {
-                        ExhaleSettingsCard(tokens) {
-                            val ytConnected = authState.youtubeAccessToken.isNotBlank()
-                            if (ytConnected) {
-                                ExhaleValueRow("YouTube Music", "Connected", tokens) {}
-                                HorizontalDivider(color = tokens.divider)
-                                ExhaleValueRow("Disconnect YouTube", "Remove", tokens, onDisconnectYouTube)
-                            } else {
-                                ExhaleValueRow("YouTube Music", "Sign in", tokens, onConnectYouTube)
-                            }
-                        }
-                    }
-                    if (!localOnlyMode) item("spotify") {
-                        val feed by com.aman.auramusic.spotify.SpotifyAccount.feed.collectAsState()
-                        ExhaleSettingsCard(tokens) {
-                            ExhaleValueRow("Spotify", if (feed.connected) "Connected  >" else "Sign in  >", tokens) {
-                                navigate(ExhaleSettingsRoute.SPOTIFY, from = current)
-                            }
-                        }
-                    }
-                    if (!localOnlyMode) item("apple") {
-                        ExhaleSettingsCard(tokens) {
-                            ExhaleValueRow("Apple Music", "Import playlist", tokens, onAppleImport)
-                        }
-                    }
-                    }
+                    ExhaleSettingsRoute.PROFILE -> AccountSettingsPage(
+                        tokens = tokens,
+                        contentPadding = contentPadding,
+                        authState = authState,
+                        localOnlyMode = localOnlyMode,
+                        likedCount = likedCount,
+                        libraryCount = libraryCount,
+                        downloadedCount = downloadedCount,
+                        historyCount = recentlyPlayedSongs.size,
+                        onContinueWithGoogle = onContinueWithGoogle,
+                        onSwitchAccount = onSwitchAccount,
+                        onSignOut = onSignOut,
+                        onConnectYouTube = onConnectYouTube,
+                        onDisconnectYouTube = onDisconnectYouTube,
+                        onOpenSpotify = { navigate(ExhaleSettingsRoute.SPOTIFY, from = current) },
+                        onAppleImport = onAppleImport,
+                        onOpenStats = { navigate(ExhaleSettingsRoute.STATS, from = current) },
+                        onOpenHistory = { navigate(ExhaleSettingsRoute.HISTORY, from = current) },
+                        onOpenDownloads = onDownloadFolder
+                    )
                     ExhaleSettingsRoute.PLAYER -> LazyColumn(
                         contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, contentPadding.calculateBottomPadding() + 28.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -428,56 +435,53 @@ fun ExhaleSettingsScreen(
                 ExhaleSettingsRoute.SPOTIFY -> if (!localOnlyMode) {
                     SpotifyPage(tokens, contentPadding, onSpotifyImport, onImportSpotifyPlaylist)
                 } else Text("Turn off Local Only Mode to use Spotify.", color = tokens.secondaryText)
-                ExhaleSettingsRoute.PLAYER_LYRICS -> LazyColumn(state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, contentPadding.calculateBottomPadding() + 28.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    item("playback_header") {
-                        ExhaleSectionLabel("PLAYBACK & QUALITY", tokens)
-                    }
-                    item("audio_playback") {
-                        ExhaleSettingsCard(tokens) {
-                            ExhaleValueRow(
-                                title = "Audio Quality",
-                                value = audioQualityBitrate,
-                                tokens = tokens,
-                                onClick = {
-                                    val next = when {
-                                        audioQualityBitrate.contains("96") -> "160 kbps"
-                                        audioQualityBitrate.contains("160") -> "320 kbps"
-                                        else -> "96 kbps"
-                                    }
-                                    onAudioQualityBitrateChange(next)
-                                }
-                            )
-                            HorizontalDivider(color = tokens.divider)
-                            ExhaleSwitchRow("Track fades", "Fade out and in on supported Media3 tracks", crossfadeEnabled, tokens, onCrossfadeChange)
-                            HorizontalDivider(color = tokens.divider)
-                            ExhaleSwitchRow("Gapless Playback", "Preload the next supported stream", gaplessEnabled, tokens, onGaplessChange)
-                            HorizontalDivider(color = tokens.divider)
-                            ExhaleSwitchRow("Skip Silence", "Skip quiet sections on Media3 tracks", skipSilenceEnabled, tokens, onSkipSilenceChange)
-                        }
-                    }
-                    item("audio_options") { PlaybackOptionsPanel(tokens, crossfadeEnabled, localOnlyMode, scanAudio, onDownloadFolder, animatedArt, onAnimatedArtChange) }
-                }
-                ExhaleSettingsRoute.LYRICS -> LazyColumn(state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, contentPadding.calculateBottomPadding() + 28.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    item { LyricSettingsPreview(lyricSize, lyricBlurEnabled, tokens) }
-                    item { ExhaleSectionLabel("LYRIC SIZE", tokens) }
-                    item { ExhaleSettingsCard(tokens) {
-                        listOf("Small", "Medium", "Large").forEachIndexed { i, size ->
-                            if (i > 0) HorizontalDivider(color = tokens.divider)
-                            ExhaleValueRow(size, if (lyricSize.equals(size, true)) "✓" else "", tokens) { onLyricSizeChange(size) }
-                        }
-                    } }
-                    item { ExhaleSettingsCard(tokens) {
-                        ExhaleSwitchRow("Focus blur", "Soften lines around the current lyric", lyricBlurEnabled, tokens, onLyricBlurChange)
-                    } }
-                }
+                ExhaleSettingsRoute.PLAYER_LYRICS -> PlaybackAudioHubPage(
+                    tokens = tokens,
+                    contentPadding = contentPadding,
+                    audioQualityBitrate = audioQualityBitrate,
+                    crossfadeEnabled = crossfadeEnabled,
+                    gaplessEnabled = gaplessEnabled,
+                    skipSilenceEnabled = skipSilenceEnabled,
+                    localOnlyMode = localOnlyMode,
+                    scanAudio = scanAudio,
+                    onDownloadFolder = onDownloadFolder,
+                    onOpen = { target -> navigate(target, from = ExhaleSettingsRoute.PLAYER_LYRICS) }
+                )
+                ExhaleSettingsRoute.EQUALIZER -> EqualizerSettingsPage(tokens, contentPadding)
+                ExhaleSettingsRoute.AUDIO_QUALITY -> AudioQualitySettingsPage(
+                    tokens = tokens,
+                    contentPadding = contentPadding,
+                    audioQualityBitrate = audioQualityBitrate,
+                    onAudioQualityBitrateChange = onAudioQualityBitrateChange,
+                    skipSilenceEnabled = skipSilenceEnabled,
+                    onSkipSilenceChange = onSkipSilenceChange
+                )
+                ExhaleSettingsRoute.AUDIO_TRANSITIONS -> AudioTransitionsSettingsPage(
+                    tokens = tokens,
+                    contentPadding = contentPadding,
+                    crossfadeEnabled = crossfadeEnabled,
+                    onCrossfadeChange = onCrossfadeChange,
+                    gaplessEnabled = gaplessEnabled,
+                    onGaplessChange = onGaplessChange
+                )
+                ExhaleSettingsRoute.AUDIO_QUEUE -> AudioQueueSettingsPage(
+                    tokens = tokens,
+                    contentPadding = contentPadding,
+                    localOnlyMode = localOnlyMode
+                )
+                ExhaleSettingsRoute.AUDIO_BEHAVIOUR -> AudioBehaviourSettingsPage(
+                    tokens = tokens,
+                    contentPadding = contentPadding
+                )
+                ExhaleSettingsRoute.LYRICS -> LyricsSettingsPage(
+                    tokens = tokens,
+                    contentPadding = contentPadding,
+                    previewArtwork = previewArtwork,
+                    lyricSize = lyricSize,
+                    onLyricSizeChange = onLyricSizeChange,
+                    lyricBlurEnabled = lyricBlurEnabled,
+                    onLyricBlurChange = onLyricBlurChange
+                )
 
                 ExhaleSettingsRoute.APPEARANCE -> LazyColumn(state = listState,
                     modifier = Modifier.fillMaxSize(),
@@ -507,137 +511,50 @@ fun ExhaleSettingsScreen(
                     }
                 }
 
-                ExhaleSettingsRoute.LIBRARY_CONTENT -> LazyColumn(state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, contentPadding.calculateBottomPadding() + 28.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    item("device_music") {
-                        val studio = LocalPlayerStudio.current
-                        val visible = audioFolders.filterKeys { it !in studio.hidden }
-                        ExhaleSectionLabel("DEVICE LIBRARY", tokens)
-                        Spacer(Modifier.height(10.dp))
-                        ExhaleSettingsCard(tokens) {
-                            ExhaleValueRow("Audio folders", "${visible.size} of ${audioFolders.size} visible  ›", tokens) {
-                                navigate(ExhaleSettingsRoute.FOLDERS, from = current)
-                            }
-                            HorizontalDivider(color = tokens.divider)
-                            ExhaleValueRow("Scan device", "${visible.values.sum()} tracks", tokens, scanAudio)
-                            HorizontalDivider(color = tokens.divider)
-                            ExhaleSwitchRow("Grid layout", "Show cover tiles in Local Only Mode",
-                                studio.flag("grid",true), tokens) { studio.setFlag("grid",it) }
-                            HorizontalDivider(color = tokens.divider)
-                            ExhaleSwitchRow("Local Only Mode", "Browse music on this device",
-                                localOnlyMode, tokens, onLocalOnlyModeChange)
-                        }
-                    }
-                    item("content_header") {
-                        ExhaleSectionLabel("STORAGE", tokens)
-                    }
-                    item("content_card") {
-                        ExhaleSettingsCard(tokens) {
-                            StoragePanel(tokens, downloadedCount, onDownloadFolder, onClearAllDownloads)
-                        }
-                    }
-                }
+                ExhaleSettingsRoute.LIBRARY_CONTENT -> LibraryContentSettingsPage(
+                    tokens = tokens,
+                    contentPadding = contentPadding,
+                    audioFolders = audioFolders,
+                    scanAudio = scanAudio,
+                    localOnlyMode = localOnlyMode,
+                    onLocalOnlyModeChange = onLocalOnlyModeChange,
+                    downloadedCount = downloadedCount,
+                    onDownloadFolder = onDownloadFolder,
+                    onClearAllDownloads = onClearAllDownloads,
+                    onOpenFolders = { navigate(ExhaleSettingsRoute.FOLDERS, from = current) }
+                )
 
+                ExhaleSettingsRoute.HISTORY -> HistorySettingsPage(
+                    tokens = tokens,
+                    contentPadding = contentPadding,
+                    history = recentlyPlayedSongs,
+                    historyTimestamps = historyTimestamps,
+                    currentTrackId = currentTrackId,
+                    onPlaySong = onPlaySong,
+                    onRemoveItem = onRemoveHistoryItem,
+                    onClearAll = onClearHistory
+                )
 
+                ExhaleSettingsRoute.STATS -> StatsSettingsPage(
+                    tokens = tokens,
+                    contentPadding = contentPadding,
+                    recentlyPlayedSongs = recentlyPlayedSongs,
+                    likedCount = likedCount,
+                    libraryCount = libraryCount,
+                    downloadedCount = downloadedCount,
+                    onOpenDownloads = onDownloadFolder
+                )
 
-                ExhaleSettingsRoute.HISTORY -> LazyColumn(state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, contentPadding.calculateBottomPadding() + 28.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    if (recentlyPlayedSongs.isEmpty()) {
-                        item("empty") {
-                            ExhaleSettingsCard(tokens) {
-                                Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                                    Text("No listening history yet.", color = tokens.secondaryText, fontSize = 14.5.sp)
-                                }
-                            }
-                        }
-                    } else {
-                        items(recentlyPlayedSongs, key = { "hist_${it.id}" }) { song ->
-                            ExhaleSettingsCard(tokens) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { onPlaySong(song, recentlyPlayedSongs) }
-                                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    EmptyArtworkPlaceholder(
-                                        modifier = Modifier.size(44.dp),
-                                        artworkUrl = song.artworkUrl,
-                                        cornerRadius = 8.dp,
-                                        iconSize = 18.dp
-                                    )
-                                    Spacer(Modifier.width(12.dp))
-                                    Column(Modifier.weight(1f)) {
-                                        Text(song.title, color = tokens.primaryText, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(song.artist, color = tokens.secondaryText, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                ExhaleSettingsRoute.STATS -> {
-                    val topArtists = remember(recentlyPlayedSongs) {
-                        recentlyPlayedSongs
-                            .map { it.artist.substringBefore(",").trim() }
-                            .filter { it.isNotBlank() }
-                            .groupingBy { it }
-                            .eachCount()
-                            .entries
-                            .sortedByDescending { it.value }
-                            .take(5)
-                    }
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, contentPadding.calculateBottomPadding() + 28.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp)
-                    ) {
-                        item("counts") {
-                            ExhaleSettingsCard(tokens) {
-                                ExhaleValueRow("Recently Played", recentlyPlayedSongs.size.toString(), tokens) {}
-                                HorizontalDivider(color = tokens.divider)
-                                ExhaleValueRow("Liked Songs", likedCount.toString(), tokens) {}
-                                HorizontalDivider(color = tokens.divider)
-                                ExhaleValueRow("Library Songs", libraryCount.toString(), tokens) {}
-                                HorizontalDivider(color = tokens.divider)
-                                ExhaleValueRow("Offline Downloads", downloadedCount.toString(), tokens,onDownloadFolder)
-                            }
-                        }
-                        if (topArtists.isNotEmpty()) {
-                            item("top_artists") {
-                                ExhaleSettingsCard(tokens) {
-                                    topArtists.forEachIndexed { index, (artist, count) ->
-                                        if (index > 0) HorizontalDivider(color = tokens.divider)
-                                        ExhaleValueRow(artist, "$count plays", tokens) {}
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                ExhaleSettingsRoute.ABOUT -> LazyColumn(state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, contentPadding.calculateBottomPadding() + 28.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    item("about_info") {
-                        ExhaleSettingsCard(tokens) {
-                            ExhaleValueRow("App", "Aura Music", tokens) {}
-                            HorizontalDivider(color = tokens.divider)
-                            ExhaleValueRow("Version", "1.1.0", tokens) {}
-                            HorizontalDivider(color = tokens.divider)
-                            ExhaleValueRow("Engine", "ExoPlayer + LibVLC", tokens) {}
-                        }
-                    }
-                }
+                ExhaleSettingsRoute.ABOUT -> AboutSettingsPage(
+                    tokens = tokens,
+                    contentPadding = contentPadding,
+                    localOnlyMode = localOnlyMode,
+                    partyState = partyState,
+                    downloadedBytes = downloadedBytes,
+                    onOpenAudio = { navigate(ExhaleSettingsRoute.PLAYER_LYRICS, from = current) },
+                    onOpenStorage = { navigate(ExhaleSettingsRoute.LIBRARY_CONTENT, from = current) },
+                    onOpenPartyMode = onOpenPartyMode
+                )
                 }
             }
         }
@@ -695,6 +612,12 @@ internal fun settingsLinks(local: Boolean): List<List<SettingsEntry>> {
                 Color(0xff007aff),
                 keywords = "navigation bar dock liquid capsule glass collapse studio"
             ),
+            SettingsEntry(
+                ExhaleSettingsRoute.MINI_PLAYER,
+                R.drawable.aura_settings_glyph_main_display,
+                Color(0xffff2d55),
+                keywords = "mini player bar media progress line previous next play pause buttons artwork radius"
+            ),
             playerLinks[0], // Player design (Card / Vinyl / Clover)
             playerLinks[2], // Glass & Navigation
             playerLinks[3], // Playlist & Album design
@@ -715,17 +638,16 @@ internal fun settingsLinks(local: Boolean): List<List<SettingsEntry>> {
         ),
         // 5. About
         listOf(SettingsEntry(ExhaleSettingsRoute.ABOUT, R.drawable.aura_settings_glyph_info,
-            Color(0xff8e8e93), keywords = "version aura music engine vlc exoplayer")),
+            Color(0xff8e8e93), keywords = "version aura music engine vlc exoplayer license developer github source connect party storage build device android package installed")),
         listOf(profile, SettingsEntry(ExhaleSettingsRoute.LOCAL, 0, Color.Gray, keywords = "device offline storage", searchOnly = true),
             SettingsEntry(ExhaleSettingsRoute.PLAYER, R.drawable.aura_settings_glyph_main_display, Color(0xffff2d55), searchOnly = true),
-            audio.option("Audio Quality", "bitrate kbps streaming"),
-            audio.option("Crossfade", "transition fade"),
-            audio.option("Gapless Playback", "gapless album"),
-            audio.option("Audio effects", "normalization 8d spatial headphones fades equalizer bass treble", 2),
-            audio.option("Queue & playback", "shuffle repeat queue bluetooth download skip error persistent muted duration screen search", 2),
-            audio.option("Skip Silence", "trim silent"),
-            playerLinks[1].option("Lyric size", "font text small medium large", 1),
-            playerLinks[1].option("Focus blur", "lyrics soften inactive lines", 3),
+            audio.copy(route = ExhaleSettingsRoute.EQUALIZER, title = "Equalizer", keywords = "eq bass treble midrange circular bands presets flat", searchOnly = true),
+            audio.copy(route = ExhaleSettingsRoute.AUDIO_QUALITY, title = "Quality & Sound", keywords = "audio quality bitrate kbps streaming skip silence normalization 8d spatial headphones", searchOnly = true),
+            audio.copy(route = ExhaleSettingsRoute.AUDIO_TRANSITIONS, title = "Song Transitions", keywords = "crossfade fade duration gapless transition album", searchOnly = true),
+            audio.copy(route = ExhaleSettingsRoute.AUDIO_QUEUE, title = "Queue & Autoplay", keywords = "shuffle repeat queue persistent skip error autoplay similar search", searchOnly = true),
+            audio.copy(route = ExhaleSettingsRoute.AUDIO_BEHAVIOUR, title = "Playback & Output", keywords = "bluetooth resume mute pause screen duration recents stop", searchOnly = true),
+            playerLinks[1].option("Lyrics & Alignment", "font text small medium large left center right align focus blur live strip above scrubber next line", 0),
+            playerLinks[1].option("Live Lyric Strip", "mini player strip pill glass next line auto hide", 0),
             look.option("Animated Cover Art", "motion live artwork player"),
             look.option("Square Artwork", "cover full bleed player"),
             look.option("Theme", "colors light dark system skin apple music spotify youtube", 2),
@@ -765,7 +687,765 @@ private fun SettingsLinkRow(link: SettingsEntry, tokens: ThemeTokens, selected: 
 }
 
 @Composable
-private fun ExhaleSectionLabel(text: String, tokens: ThemeTokens) {
+private fun MiniPlayerBarSettingsPage(
+    tokens: ThemeTokens,
+    contentPadding: PaddingValues,
+    previewArtwork: String
+) {
+    val studio = LocalPlayerStudio.current
+    val showArtwork = !studio.flag("hideThumb")
+    val thumbRadius = studio.get("thumbRadius", 11).coerceIn(8, 24)
+    val showProgress = studio.flag("mini.progress", false)
+    val showPrev = studio.flag("mini.prev", false)
+    val showPlayPause = studio.flag("mini.playPause", true)
+    val showNext = studio.flag("mini.next", true)
+    val compactArtist = studio.flag("mini.compact.artist", false)
+    val compactPrev = studio.flag("mini.compact.prev", false)
+    val compactPlayPause = studio.flag("mini.compact.playPause", true)
+    val compactNext = studio.flag("mini.compact.next", false)
+    val supportsCollapsed = com.aman.auramusic.ui.theme.engine.ThemeProvider.usesLiquidCapsule
+    var previewCollapsed by remember { mutableStateOf(false) }
+    val demoTrack = remember(previewArtwork) {
+        AppleMusicTrackUi(
+            title = "Midnight Echoes",
+            artist = "Luna",
+            artworkUrl = previewArtwork,
+            progress = 0.44f,
+            isPlaying = true
+        )
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ExhaleSectionLabel("LIVE PREVIEW", tokens)
+                if (supportsCollapsed) {
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(tokens.inputBackground)
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        listOf(false to "Expanded", true to "Collapsed").forEach { (collapsed, label) ->
+                            val active = previewCollapsed == collapsed
+                            Text(
+                                text = label,
+                                color = if (active) tokens.onAccent else tokens.secondaryText,
+                                fontSize = 11.5.sp,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(if (active) tokens.accent else Color.Transparent)
+                                    .clickable { previewCollapsed = collapsed }
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(
+                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                            listOf(tokens.elevatedSurface, tokens.cardBackground)
+                        )
+                    )
+                    .border(0.6.dp, tokens.cardBorder, RoundedCornerShape(22.dp))
+                    .padding(horizontal = if (previewCollapsed && supportsCollapsed) 14.dp else 0.dp, vertical = 20.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                androidx.compose.runtime.CompositionLocalProvider(
+                    com.aman.auramusic.ui.theme.engine.LocalGlassBackdrop provides null
+                ) {
+                    if (previewCollapsed && supportsCollapsed) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(54.dp)
+                                    .clip(CircleShape)
+                                    .background(tokens.inputBackground),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.Home, null, tint = tokens.accent, modifier = Modifier.size(21.dp))
+                            }
+                            AppleMusicMiniPlayer(
+                                track = demoTrack,
+                                isCompact = true,
+                                modifier = Modifier.weight(1f),
+                                onExpand = {},
+                                onTogglePlayPause = {},
+                                onNext = {},
+                                onPrevious = {}
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(54.dp)
+                                    .clip(CircleShape)
+                                    .background(tokens.inputBackground),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.Search, null, tint = tokens.secondaryText, modifier = Modifier.size(21.dp))
+                            }
+                        }
+                    } else {
+                        AppleMusicMiniPlayer(
+                            track = demoTrack,
+                            onExpand = {},
+                            onTogglePlayPause = {},
+                            onNext = {},
+                            onPrevious = {}
+                        )
+                    }
+                }
+            }
+        }
+        LazyColumn(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, contentPadding.calculateBottomPadding() + 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+        item("mini_layout") {
+            ExhaleSectionLabel("APPEARANCE", tokens)
+            Spacer(Modifier.height(8.dp))
+            ExhaleSettingsCard(tokens) {
+                ExhaleSwitchRow(
+                    "Show artwork",
+                    "Applies to expanded and collapsed mini-player",
+                    showArtwork,
+                    tokens
+                ) { studio.setFlag("hideThumb", !it) }
+                if (showArtwork) {
+                    HorizontalDivider(color = tokens.divider)
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Artwork corner radius", color = tokens.primaryText, fontSize = 15.sp)
+                            Text("${thumbRadius} dp", color = tokens.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        androidx.compose.material3.Slider(
+                            value = thumbRadius.toFloat(),
+                            onValueChange = { studio.set("thumbRadius", it.toInt().coerceIn(8, 24)) },
+                            valueRange = 8f..24f,
+                            colors = androidx.compose.material3.SliderDefaults.colors(
+                                thumbColor = tokens.accent,
+                                activeTrackColor = tokens.accent
+                            )
+                        )
+                    }
+                }
+                HorizontalDivider(color = tokens.divider)
+                ExhaleSwitchRow(
+                    "Show progress bar",
+                    "Applies to expanded and collapsed mini-player",
+                    showProgress,
+                    tokens
+                ) { studio.setFlag("mini.progress", it) }
+            }
+        }
+        item("mini_buttons") {
+            ExhaleSectionLabel("EXPANDED BUTTONS", tokens)
+            Spacer(Modifier.height(8.dp))
+            ExhaleSettingsCard(tokens) {
+                ExhaleSwitchRow(
+                    "Previous button",
+                    "Show skip-back control on the bar",
+                    showPrev,
+                    tokens
+                ) { studio.setFlag("mini.prev", it) }
+                HorizontalDivider(color = tokens.divider)
+                ExhaleSwitchRow(
+                    "Play / Pause button",
+                    "Show main playback toggle",
+                    showPlayPause,
+                    tokens
+                ) { studio.setFlag("mini.playPause", it) }
+                HorizontalDivider(color = tokens.divider)
+                ExhaleSwitchRow(
+                    "Next button",
+                    "Show skip-forward control on the bar",
+                    showNext,
+                    tokens
+                ) { studio.setFlag("mini.next", it) }
+            }
+        }
+        if (supportsCollapsed) {
+            item("mini_collapsed") {
+                ExhaleSectionLabel("COLLAPSED MINI BAR", tokens)
+                Spacer(Modifier.height(8.dp))
+                ExhaleSettingsCard(tokens) {
+                    ExhaleSwitchRow(
+                        "Show artist subtitle",
+                        "Keep artist name visible under the title",
+                        compactArtist,
+                        tokens
+                    ) { studio.setFlag("mini.compact.artist", it) }
+                    HorizontalDivider(color = tokens.divider)
+                    ExhaleSwitchRow(
+                        "Previous button",
+                        "Show skip-back control in the collapsed bar",
+                        compactPrev,
+                        tokens
+                    ) { studio.setFlag("mini.compact.prev", it) }
+                    HorizontalDivider(color = tokens.divider)
+                    ExhaleSwitchRow(
+                        "Play / Pause button",
+                        "Show main playback toggle when collapsed",
+                        compactPlayPause,
+                        tokens
+                    ) { studio.setFlag("mini.compact.playPause", it) }
+                    HorizontalDivider(color = tokens.divider)
+                    ExhaleSwitchRow(
+                        "Next button",
+                        "Show skip-forward control when collapsed",
+                        compactNext,
+                        tokens
+                    ) { studio.setFlag("mini.compact.next", it) }
+                }
+            }
+        }
+        item("mini_reset") {
+            TextButton(
+                onClick = {
+                    studio.setFlag("hideThumb", false)
+                    studio.set("thumbRadius", 11)
+                    studio.setFlag("mini.progress", false)
+                    studio.setFlag("mini.prev", false)
+                    studio.setFlag("mini.playPause", true)
+                    studio.setFlag("mini.next", true)
+                    studio.setFlag("mini.compact.artist", false)
+                    studio.setFlag("mini.compact.prev", false)
+                    studio.setFlag("mini.compact.playPause", true)
+                    studio.setFlag("mini.compact.next", false)
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Reset media player bar", color = tokens.accent, fontWeight = FontWeight.SemiBold)
+            }
+        }
+        }
+    }
+}
+
+@Composable
+private fun ExhaleSegmentedRow(
+    options: List<String>,
+    selectedIndex: Int,
+    tokens: ThemeTokens,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    darkSurface: Boolean = false
+) {
+    val trackColor = if (darkSurface) Color.Black.copy(alpha = 0.28f) else tokens.divider.copy(alpha = 0.42f)
+    val selectedColor = if (darkSurface) Color.White.copy(alpha = 0.24f) else tokens.accent
+    val selectedInk = if (darkSurface) Color.White else tokens.onAccent
+    val idleInk = if (darkSurface) Color.White.copy(alpha = 0.72f) else tokens.secondaryText
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(36.dp)
+            .clip(CircleShape)
+            .background(trackColor)
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        options.forEachIndexed { idx, label ->
+            val selected = idx == selectedIndex
+            val bg by androidx.compose.animation.animateColorAsState(
+                targetValue = if (selected) selectedColor else Color.Transparent,
+                animationSpec = androidx.compose.animation.core.tween(180),
+                label = "seg-bg"
+            )
+            val fg by androidx.compose.animation.animateColorAsState(
+                targetValue = if (selected) selectedInk else idleInk,
+                animationSpec = androidx.compose.animation.core.tween(180),
+                label = "seg-fg"
+            )
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .clip(CircleShape)
+                    .background(bg)
+                    .clickable { onSelect(idx) },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = label,
+                    color = fg,
+                    fontSize = 12.5.sp,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LyricsSettingsPage(
+    tokens: ThemeTokens,
+    contentPadding: PaddingValues,
+    previewArtwork: String,
+    lyricSize: String,
+    onLyricSizeChange: (String) -> Unit,
+    lyricBlurEnabled: Boolean,
+    onLyricBlurChange: (Boolean) -> Unit
+) {
+    val studio = LocalPlayerStudio.current
+    val align = studio.get("player.lyricAlign", 1).coerceIn(0, 2)
+    val fullscreenStrip = studio.flag("player.lyricStrip", true)
+    val fullscreenNext = studio.flag("player.lyricNext", false)
+    val fullscreenFade = studio.flag("player.lyricFade", true)
+    val liveStripEnabled = studio.flag("lyricStrip.enabled", true)
+    val liveStripHideEmpty = studio.flag("lyricStrip.hideWhenEmpty", true)
+    val liveStripNext = studio.flag("lyricStrip.showNextLine", false)
+    val liveStripGlass = studio.flag("lyricStrip.glass", true)
+    val liveStripShowCollapsed = studio.flag("lyricStrip.showWhenCollapsed", false)
+
+    var previewTab by rememberSaveable { mutableStateOf(0) }
+    val sizeIndex = when (lyricSize.lowercase()) {
+        "small" -> 0
+        "large" -> 2
+        else -> 1
+    }
+    val previewFont = when (lyricSize.lowercase()) {
+        "small" -> 19.sp
+        "large" -> 27.sp
+        else -> 23.sp
+    }
+    val colAlign = when (align) {
+        0 -> Alignment.Start
+        2 -> Alignment.End
+        else -> Alignment.CenterHorizontally
+    }
+    val tAlign = when (align) {
+        0 -> androidx.compose.ui.text.style.TextAlign.Start
+        2 -> androidx.compose.ui.text.style.TextAlign.End
+        else -> androidx.compose.ui.text.style.TextAlign.Center
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp)
+                .height(216.dp)
+                .clip(RoundedCornerShape(24.dp))
+                .background(
+                    androidx.compose.ui.graphics.Brush.radialGradient(
+                        0f to tokens.accent.copy(alpha = 0.55f),
+                        1f to Color(0xFF15131E)
+                    )
+                )
+                .border(0.6.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(24.dp))
+        ) {
+            if (previewArtwork.isNotBlank()) {
+                EmptyArtworkPlaceholder(
+                    modifier = Modifier.fillMaxSize().blur(28.dp),
+                    artworkUrl = previewArtwork,
+                    cornerRadius = 0.dp
+                )
+            }
+            Box(
+                Modifier.fillMaxSize().background(
+                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                        0f to Color.Black.copy(alpha = 0.36f),
+                        0.5f to Color.Black.copy(alpha = 0.48f),
+                        1f to Color.Black.copy(alpha = 0.72f)
+                    )
+                )
+            )
+            Column(
+                modifier = Modifier.fillMaxSize().padding(16.dp),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                ExhaleSegmentedRow(
+                    options = listOf("Fullscreen", "Scrubber", "Strip"),
+                    selectedIndex = previewTab,
+                    tokens = tokens,
+                    darkSurface = true,
+                    onSelect = { previewTab = it }
+                )
+
+                androidx.compose.animation.AnimatedContent(
+                    targetState = previewTab,
+                    transitionSpec = { fadeIn() togetherWith fadeOut() },
+                    label = "lyric-preview-tab",
+                    modifier = Modifier.weight(1f).fillMaxWidth()
+                ) { tab ->
+                    when (tab) {
+                        0 -> Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.Start
+                        ) {
+                            listOf(
+                                "Lights fade across the floor",
+                                "We sing beneath the glow",
+                                "Into the quiet night"
+                            ).forEachIndexed { idx, line ->
+                                val active = idx == 1
+                                Text(
+                                    text = line,
+                                    color = Color.White.copy(alpha = if (active) 1f else 0.48f),
+                                    fontSize = if (active) previewFont else previewFont * 0.80f,
+                                    lineHeight = (if (active) previewFont else previewFont * 0.80f) * 1.15f,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 2.dp)
+                                        .then(if (!active && lyricBlurEnabled) Modifier.blur(1.6.dp) else Modifier)
+                                )
+                            }
+                        }
+                        1 -> Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.Bottom,
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                EmptyArtworkPlaceholder(
+                                    modifier = Modifier.size(38.dp),
+                                    artworkUrl = previewArtwork,
+                                    cornerRadius = 9.dp,
+                                    iconSize = 18.dp
+                                )
+                                Column(Modifier.weight(1f)) {
+                                    Text("Midnight Echoes", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                    Text("Aura Preview", color = Color.White.copy(alpha = 0.62f), fontSize = 11.sp, maxLines = 1)
+                                }
+                                Text(
+                                    text = if (fullscreenStrip) listOf("LEFT", "CENTER", "RIGHT")[align] else "HIDDEN",
+                                    color = Color.White.copy(alpha = 0.9f),
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.6.sp,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.16f))
+                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                            if (fullscreenStrip) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                                    horizontalAlignment = colAlign,
+                                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                                ) {
+                                    Text(
+                                        text = "We sing beneath the glow",
+                                        color = Color.White.copy(alpha = 0.95f),
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        textAlign = tAlign,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    if (fullscreenNext) {
+                                        Text(
+                                            text = "Into the quiet night",
+                                            color = Color.White.copy(alpha = 0.48f),
+                                            fontSize = 11.5.sp,
+                                            textAlign = tAlign,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(3.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.24f))
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(0.46f)
+                                        .height(3.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White)
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterHorizontally),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Rounded.SkipPrevious, null, tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(20.dp))
+                                Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(26.dp))
+                                Icon(Icons.Rounded.SkipNext, null, tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(20.dp))
+                            }
+                        }
+                        else -> Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.Bottom,
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            if (liveStripEnabled) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(bottom = 10.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(
+                                            if (liveStripGlass) Color.White.copy(alpha = 0.16f)
+                                            else Color(0xFF1A1A22).copy(alpha = 0.90f)
+                                        )
+                                        .border(
+                                            0.7.dp,
+                                            Color.White.copy(alpha = if (liveStripGlass) 0.30f else 0.10f),
+                                            RoundedCornerShape(999.dp)
+                                        )
+                                        .padding(horizontal = 16.dp, vertical = 9.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Text(
+                                            text = "♪  We sing beneath the glow",
+                                            color = Color.White,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (liveStripNext) {
+                                            Text(
+                                                text = "Into the quiet night",
+                                                color = Color.White.copy(alpha = 0.56f),
+                                                fontSize = 10.5.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
+                                Text(
+                                    text = "Live lyric strip is turned off",
+                                    color = Color.White.copy(alpha = 0.58f),
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.padding(bottom = 16.dp)
+                                )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(Color.White.copy(alpha = 0.14f))
+                                    .border(0.6.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(999.dp))
+                                    .padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                EmptyArtworkPlaceholder(
+                                    modifier = Modifier.size(34.dp),
+                                    artworkUrl = previewArtwork,
+                                    cornerRadius = 8.dp,
+                                    iconSize = 16.dp
+                                )
+                                Column(Modifier.weight(1f)) {
+                                    Text("Midnight Echoes", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                    Text("Mini Player", color = Color.White.copy(alpha = 0.6f), fontSize = 10.5.sp, maxLines = 1)
+                                }
+                                Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(22.dp))
+                                Icon(Icons.Rounded.SkipNext, null, tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(20.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        LazyColumn(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(16.dp, 12.dp, 16.dp, contentPadding.calculateBottomPadding() + 28.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            item("lyrics_style_label") { ExhaleSectionLabel("FULLSCREEN LYRICS", tokens) }
+            item("lyrics_style_card") {
+                ExhaleSettingsCard(tokens) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("Text size", color = tokens.primaryText, fontSize = 15.5.sp, fontWeight = FontWeight.Medium)
+                            Text(lyricSize, color = tokens.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        ExhaleSegmentedRow(
+                            options = listOf("Small", "Medium", "Large"),
+                            selectedIndex = sizeIndex,
+                            tokens = tokens,
+                            onSelect = { idx ->
+                                previewTab = 0
+                                onLyricSizeChange(listOf("Small", "Medium", "Large")[idx])
+                            }
+                        )
+                    }
+                    HorizontalDivider(color = tokens.divider)
+                    ExhaleSwitchRow(
+                        title = "Focus blur",
+                        subtitle = "Soften inactive lines around the current lyric",
+                        checked = lyricBlurEnabled,
+                        tokens = tokens,
+                        onCheckedChange = {
+                            previewTab = 0
+                            onLyricBlurChange(it)
+                        }
+                    )
+                }
+            }
+            item("fullscreen_lyric_label") { ExhaleSectionLabel("PLAYER ABOVE SCRUBBER", tokens) }
+            item("fullscreen_lyric_card") {
+                ExhaleSettingsCard(tokens) {
+                    ExhaleSwitchRow(
+                        title = "Show live lyric above scrubber",
+                        subtitle = "Display the active synced line on the player screen",
+                        checked = fullscreenStrip,
+                        tokens = tokens,
+                        onCheckedChange = {
+                            previewTab = 1
+                            studio.setFlag("player.lyricStrip", it)
+                        }
+                    )
+                    if (fullscreenStrip) {
+                        HorizontalDivider(color = tokens.divider)
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text("Alignment", color = tokens.primaryText, fontSize = 15.5.sp, fontWeight = FontWeight.Medium)
+                                Text(listOf("Left", "Center", "Right")[align], color = tokens.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                            ExhaleSegmentedRow(
+                                options = listOf("Left", "Center", "Right"),
+                                selectedIndex = align,
+                                tokens = tokens,
+                                onSelect = { idx ->
+                                    previewTab = 1
+                                    studio.set("player.lyricAlign", idx)
+                                }
+                            )
+                        }
+                        HorizontalDivider(color = tokens.divider)
+                        ExhaleSwitchRow(
+                            title = "Show next line preview",
+                            subtitle = "Show the upcoming lyric faintly underneath",
+                            checked = fullscreenNext,
+                            tokens = tokens,
+                            onCheckedChange = {
+                                previewTab = 1
+                                studio.setFlag("player.lyricNext", it)
+                            }
+                        )
+                        HorizontalDivider(color = tokens.divider)
+                        ExhaleSwitchRow(
+                            title = "Smooth line transition",
+                            subtitle = "Slide and fade gently as each line changes",
+                            checked = fullscreenFade,
+                            tokens = tokens,
+                            onCheckedChange = {
+                                previewTab = 1
+                                studio.setFlag("player.lyricFade", it)
+                            }
+                        )
+                    }
+                }
+            }
+            item("live_strip_label") { ExhaleSectionLabel("LIVE LYRIC STRIP", tokens) }
+            item("live_strip_card") {
+                ExhaleSettingsCard(tokens) {
+                    ExhaleSwitchRow(
+                        title = "Live lyric strip",
+                        subtitle = "Show the current synced line above the mini-player",
+                        checked = liveStripEnabled,
+                        tokens = tokens,
+                        onCheckedChange = {
+                            previewTab = 2
+                            studio.setFlag("lyricStrip.enabled", it)
+                        }
+                    )
+                    if (liveStripEnabled) {
+                        HorizontalDivider(color = tokens.divider)
+                        ExhaleSwitchRow(
+                            title = "Auto-hide without lyrics",
+                            subtitle = "Hide the strip when a song has no synced lyrics",
+                            checked = liveStripHideEmpty,
+                            tokens = tokens,
+                            onCheckedChange = {
+                                previewTab = 2
+                                studio.setFlag("lyricStrip.hideWhenEmpty", it)
+                            }
+                        )
+                        HorizontalDivider(color = tokens.divider)
+                        ExhaleSwitchRow(
+                            title = "Show next line preview",
+                            subtitle = "Display the upcoming lyric faintly underneath",
+                            checked = liveStripNext,
+                            tokens = tokens,
+                            onCheckedChange = {
+                                previewTab = 2
+                                studio.setFlag("lyricStrip.showNextLine", it)
+                            }
+                        )
+                        HorizontalDivider(color = tokens.divider)
+                        ExhaleSwitchRow(
+                            title = "Glass pill background",
+                            subtitle = "Use a translucent rounded pill surface",
+                            checked = liveStripGlass,
+                            tokens = tokens,
+                            onCheckedChange = {
+                                previewTab = 2
+                                studio.setFlag("lyricStrip.glass", it)
+                            }
+                        )
+                        HorizontalDivider(color = tokens.divider)
+                        ExhaleSwitchRow(
+                            title = "Show when nav bar collapsed",
+                            subtitle = "Keep the live lyric strip visible when the dock is minimized",
+                            checked = liveStripShowCollapsed,
+                            tokens = tokens,
+                            onCheckedChange = {
+                                previewTab = 2
+                                studio.setFlag("lyricStrip.showWhenCollapsed", it)
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ExhaleSectionLabel(text: String, tokens: ThemeTokens) {
     Text(
         text = text,
         color = tokens.secondaryText,
@@ -777,7 +1457,7 @@ private fun ExhaleSectionLabel(text: String, tokens: ThemeTokens) {
 }
 
 @Composable
-private fun ExhaleSettingsCard(
+internal fun ExhaleSettingsCard(
     tokens: ThemeTokens,
     content: @Composable ColumnScope.() -> Unit
 ) {
@@ -791,7 +1471,7 @@ private fun ExhaleSettingsCard(
 }
 
 @Composable
-private fun ExhaleSettingsGlyph(icon: ImageVector, color: Color) {
+internal fun ExhaleSettingsGlyph(icon: ImageVector, color: Color) {
     Box(
         modifier = Modifier
             .size(30.dp)
@@ -855,70 +1535,390 @@ internal fun ExhaleValueRow(
 
 
 @Composable
-private fun PlaybackOptionsPanel(tokens: ThemeTokens, fades: Boolean, local: Boolean, scan: () -> Unit, downloads: () -> Unit, motion: Boolean, changeMotion: (Boolean) -> Unit) {
+private fun PlaybackHubRow(
+    icon: ImageVector,
+    tint: Color,
+    title: String,
+    subtitle: String,
+    tokens: ThemeTokens,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        ExhaleSettingsGlyph(icon, tint)
+        Column(modifier = Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            Text(title, color = tokens.primaryText, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            Text(subtitle, color = tokens.secondaryText, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Icon(Icons.Rounded.ChevronRight, null, tint = tokens.tertiaryText)
+    }
+}
+
+@Composable
+private fun PrefOptionSwitch(
+    prefs: android.content.SharedPreferences,
+    key: String,
+    title: String,
+    subtitle: String,
+    tokens: ThemeTokens,
+    default: Boolean = false
+): Boolean {
+    var value by remember(key) { mutableStateOf(prefs.getBoolean(key, default)) }
+    ExhaleSwitchRow(title, subtitle, value, tokens) {
+        value = it
+        prefs.edit().putBoolean(key, it).apply()
+    }
+    return value
+}
+
+@Composable
+private fun PrefOptionSlider(
+    prefs: android.content.SharedPreferences,
+    key: String,
+    title: String,
+    default: Int,
+    range: IntRange,
+    unit: String,
+    tokens: ThemeTokens
+) {
+    var value by remember(key) { mutableStateOf(prefs.getInt(key, default)) }
+    val display = if (key == "frequency") "${value / 100f}$unit" else "$value$unit"
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(title, color = tokens.primaryText, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Text(display, color = tokens.accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        }
+        androidx.compose.material3.Slider(
+            value = value.toFloat(),
+            onValueChange = { value = it.toInt() },
+            valueRange = range.first.toFloat()..range.last.toFloat(),
+            onValueChangeFinished = { prefs.edit().putInt(key, value).apply() },
+            colors = androidx.compose.material3.SliderDefaults.colors(
+                thumbColor = tokens.accent,
+                activeTrackColor = tokens.accent
+            )
+        )
+    }
+}
+
+@Composable
+private fun PlaybackAudioHubPage(
+    tokens: ThemeTokens,
+    contentPadding: PaddingValues,
+    audioQualityBitrate: String,
+    crossfadeEnabled: Boolean,
+    gaplessEnabled: Boolean,
+    skipSilenceEnabled: Boolean,
+    localOnlyMode: Boolean,
+    scanAudio: () -> Unit,
+    onDownloadFolder: () -> Unit,
+    onOpen: (ExhaleSettingsRoute) -> Unit
+) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val prefs = remember(context) { context.playbackOptions() }
-    @Composable fun option(key: String, title: String, subtitle: String, default: Boolean = false): Boolean {
-        var value by remember(key) { mutableStateOf(prefs.getBoolean(key,default)) }
-        ExhaleSwitchRow(title, subtitle, value, tokens) {
-            value = it
-            prefs.edit().putBoolean(key,it).apply()
-        }
-        return value
+    val eqEnabled = remember(prefs) { prefs.getBoolean("equalizer", false) }
+    val eqPoints = remember(prefs) { prefs.getInt("eq_circle_points", 7).takeIf { it in CircularEqPointCounts } ?: 7 }
+    val fadeSec = remember(prefs) { prefs.getInt("fade", 2).coerceIn(1, 12) }
+    val transitionSubtitle = buildString {
+        append(if (crossfadeEnabled) "Crossfade ${fadeSec}s" else "Crossfade off")
+        append(" · ")
+        append(if (gaplessEnabled) "Gapless on" else "Gapless off")
     }
-    @Composable fun dial(key: String, title: String, default: Int, range: IntRange, unit: String) {
-        var value by remember(key) { mutableStateOf(prefs.getInt(key,default)) }
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-            Text(title + "   " + (if (key == "frequency") (value / 100f).toString() else value.toString()) + unit, color=tokens.primaryText)
-            androidx.compose.material3.Slider(value.toFloat(), { value = it.toInt() },
-                valueRange = range.first.toFloat()..range.last.toFloat(),
-                onValueChangeFinished = { prefs.edit().putInt(key,value).apply() })
+    val qualitySubtitle = buildString {
+        append(audioQualityBitrate)
+        if (skipSilenceEnabled) append(" · Skip silence")
+        else append(" · Normalization & 8D")
+    }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, contentPadding.calculateBottomPadding() + 28.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item("sound_label") { ExhaleSectionLabel("SOUND", tokens) }
+        item("sound_card") {
+            ExhaleSettingsCard(tokens) {
+                PlaybackHubRow(
+                    icon = Icons.Rounded.GraphicEq,
+                    tint = Color(0xFF34C759),
+                    title = "Equalizer",
+                    subtitle = if (eqEnabled) "On · $eqPoints-point circular EQ" else "Shape the sound",
+                    tokens = tokens
+                ) { onOpen(ExhaleSettingsRoute.EQUALIZER) }
+                HorizontalDivider(Modifier.padding(start = 58.dp), color = tokens.divider)
+                PlaybackHubRow(
+                    icon = Icons.Rounded.HighQuality,
+                    tint = Color(0xFF007AFF),
+                    title = "Quality & Sound",
+                    subtitle = qualitySubtitle,
+                    tokens = tokens
+                ) { onOpen(ExhaleSettingsRoute.AUDIO_QUALITY) }
+                HorizontalDivider(Modifier.padding(start = 58.dp), color = tokens.divider)
+                PlaybackHubRow(
+                    icon = Icons.Rounded.SwapHoriz,
+                    tint = Color(0xFFAF52DE),
+                    title = "Song Transitions",
+                    subtitle = transitionSubtitle,
+                    tokens = tokens
+                ) { onOpen(ExhaleSettingsRoute.AUDIO_TRANSITIONS) }
+            }
+        }
+        item("behaviour_label") { ExhaleSectionLabel("QUEUE & BEHAVIOUR", tokens) }
+        item("behaviour_card") {
+            ExhaleSettingsCard(tokens) {
+                PlaybackHubRow(
+                    icon = Icons.AutoMirrored.Rounded.QueueMusic,
+                    tint = Color(0xFFFF9500),
+                    title = "Queue & Autoplay",
+                    subtitle = "Persistent queue, shuffle & similar songs",
+                    tokens = tokens
+                ) { onOpen(ExhaleSettingsRoute.AUDIO_QUEUE) }
+                HorizontalDivider(Modifier.padding(start = 58.dp), color = tokens.divider)
+                PlaybackHubRow(
+                    icon = Icons.Rounded.BluetoothAudio,
+                    tint = Color(0xFF5856D6),
+                    title = "Playback & Output",
+                    subtitle = "Bluetooth, mute, screen & app dismissal",
+                    tokens = tokens
+                ) { onOpen(ExhaleSettingsRoute.AUDIO_BEHAVIOUR) }
+            }
+        }
+        item("local_label") { ExhaleSectionLabel("LOCAL & OFFLINE", tokens) }
+        item("local_card") {
+            ExhaleSettingsCard(tokens) {
+                ExhaleValueRow("Scan local files", "Scan", tokens, scanAudio)
+                if (!localOnlyMode) {
+                    HorizontalDivider(color = tokens.divider)
+                    ExhaleValueRow("Download folder", "Manage", tokens, onDownloadFolder)
+                    HorizontalDivider(color = tokens.divider)
+                    PrefOptionSwitch(prefs, "download", "Download on like", "Queue newly liked online songs for download", tokens)
+                }
+            }
         }
     }
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        ExhaleSectionLabel("MEDIA3 AUDIO EFFECTS",tokens)
-        ExhaleSettingsCard(tokens) {
-            if (fades) dial("fade","Fade duration",2,1..12," s")
-            if (option("equalizer","Equalizer","Adjust bass, midrange and treble")) {
-                ExhaleEqualizerPanel(prefs = prefs, tokens = tokens)
-            }
-            option("normalize","Audio normalization","Reduce loud peaks without boosting quiet audio")
-            HorizontalDivider(color=tokens.divider)
-            val rotate = option("rotate","8D audio","Rotate stereo sound between left and right")
-            val auto = option("auto8","Automatic 8D","Also enable with headphones connected")
-            if (rotate || auto) {
-                dial("depth","Rotation depth",65,5..100,"%")
-                dial("frequency","Rotation speed",10,1..50," Hz")
-            }
-            Text("Applies to decoded Media3 audio. VLC and embedded video playback use their own audio paths.",
-                Modifier.padding(16.dp),color=tokens.secondaryText,fontSize=13.sp)
-        }
-        ExhaleSectionLabel("QUEUE",tokens)
-        ExhaleSettingsCard(tokens) {
-            option("persistent","Persistent queue","Restore the last queue when reopening Aura",true)
-            option("remember","Remember shuffle and repeat","Keep playback modes across restarts")
-            option("keepShuffle","Keep shuffle across queues","Continue shuffling when choosing another playlist",true)
-            if (!local) option("searchSingle","Play only the selected search result","Start a single-song queue from Search")
-            option("ask","Confirm queue replacement","Ask before replacing a multi-song queue")
-            option("skip","Skip on error","Try the next song if playback fails")
-            if (!local) {
-                val more = option("more","Autoplay similar songs","Add more songs by the artist near the end of a queue")
-                if (more) option("noRepeatMore","Respect repeat all","Keep the original queue when repeating",true)
+}
+
+@Composable
+private fun EqualizerSettingsPage(tokens: ThemeTokens, contentPadding: PaddingValues) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val prefs = remember(context) { context.playbackOptions() }
+    var eqEnabled by remember { mutableStateOf(prefs.getBoolean("equalizer", false)) }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, contentPadding.calculateBottomPadding() + 28.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item("eq_toggle") {
+            ExhaleSettingsCard(tokens) {
+                ExhaleSwitchRow("Equalizer", "Shape frequencies on decoded Media3 audio", eqEnabled, tokens) {
+                    eqEnabled = it
+                    prefs.edit().putBoolean("equalizer", it).apply()
+                }
             }
         }
-        ExhaleSectionLabel("PLAYBACK BEHAVIOUR",tokens)
-        ExhaleSettingsCard(tokens) {
-            option("mute","Pause when muted","Pause when media volume reaches zero")
-            option("screen","Keep screen on","While the full player is open")
-            option("total","Show total duration","Use total time in the Apple Music player instead of remaining time")
-            option("bluetooth","Resume on Bluetooth","Resume a paused track when Bluetooth audio connects")
-            option("stop","Stop on app dismissal","Stop music when removing Aura from Recents",true)
+        item("eq_panel") {
+            ExhaleSettingsCard(tokens) {
+                ExhaleEqualizerPanel(prefs = prefs, tokens = tokens, enabled = eqEnabled)
+            }
         }
-        ExhaleSectionLabel("DOWNLOADS & LOCAL MUSIC", tokens)
-        ExhaleSettingsCard(tokens) {
-            ExhaleValueRow("Scan local files","Scan",tokens,scan)
-            if (!local) ExhaleValueRow("Download folder","Manage",tokens,downloads)
-            if (!local) option("download","Download on like","Queue newly liked online songs for download")
+        item("eq_note") {
+            Text(
+                "Applies to decoded Media3 audio. VLC and embedded video playback use their own audio paths.",
+                color = tokens.secondaryText,
+                fontSize = 12.5.sp,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun AudioQualitySettingsPage(
+    tokens: ThemeTokens,
+    contentPadding: PaddingValues,
+    audioQualityBitrate: String,
+    onAudioQualityBitrateChange: (String) -> Unit,
+    skipSilenceEnabled: Boolean,
+    onSkipSilenceChange: (Boolean) -> Unit
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val prefs = remember(context) { context.playbackOptions() }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, contentPadding.calculateBottomPadding() + 28.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item("quality_label") { ExhaleSectionLabel("STREAMING QUALITY", tokens) }
+        item("quality_card") {
+            ExhaleSettingsCard(tokens) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf("96 kbps", "160 kbps", "320 kbps").forEach { option ->
+                        val selected = audioQualityBitrate.contains(option.substringBefore(" "))
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onAudioQualityBitrateChange(option) },
+                            label = {
+                                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                    Text(option, maxLines = 1, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = CircleShape,
+                            colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = tokens.accent,
+                                selectedLabelColor = tokens.onAccent
+                            )
+                        )
+                    }
+                }
+            }
+        }
+        item("processing_label") { ExhaleSectionLabel("SOUND PROCESSING", tokens) }
+        item("processing_card") {
+            ExhaleSettingsCard(tokens) {
+                ExhaleSwitchRow("Skip Silence", "Skip quiet sections on Media3 tracks", skipSilenceEnabled, tokens, onSkipSilenceChange)
+                HorizontalDivider(color = tokens.divider)
+                PrefOptionSwitch(prefs, "normalize", "Audio normalization", "Reduce loud peaks without boosting quiet audio", tokens)
+            }
+        }
+        item("spatial_label") { ExhaleSectionLabel("8D SPATIAL AUDIO", tokens) }
+        item("spatial_card") {
+            ExhaleSettingsCard(tokens) {
+                val rotate = PrefOptionSwitch(prefs, "rotate", "8D audio", "Rotate stereo sound between left and right", tokens)
+                HorizontalDivider(color = tokens.divider)
+                val auto = PrefOptionSwitch(prefs, "auto8", "Automatic 8D", "Also enable with headphones connected", tokens)
+                if (rotate || auto) {
+                    HorizontalDivider(color = tokens.divider)
+                    PrefOptionSlider(prefs, "depth", "Rotation depth", 65, 5..100, "%", tokens)
+                    PrefOptionSlider(prefs, "frequency", "Rotation speed", 10, 1..50, " Hz", tokens)
+                }
+            }
+        }
+        item("engine_note") {
+            Text(
+                "Applies to decoded Media3 audio. VLC and embedded video playback use their own audio paths.",
+                color = tokens.secondaryText,
+                fontSize = 12.5.sp,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun AudioTransitionsSettingsPage(
+    tokens: ThemeTokens,
+    contentPadding: PaddingValues,
+    crossfadeEnabled: Boolean,
+    onCrossfadeChange: (Boolean) -> Unit,
+    gaplessEnabled: Boolean,
+    onGaplessChange: (Boolean) -> Unit
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val prefs = remember(context) { context.playbackOptions() }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, contentPadding.calculateBottomPadding() + 28.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item("fade_label") { ExhaleSectionLabel("CROSSFADE", tokens) }
+        item("fade_card") {
+            ExhaleSettingsCard(tokens) {
+                ExhaleSwitchRow("Track fades", "Fade out and in on supported Media3 tracks", crossfadeEnabled, tokens, onCrossfadeChange)
+                if (crossfadeEnabled) {
+                    HorizontalDivider(color = tokens.divider)
+                    PrefOptionSlider(prefs, "fade", "Fade duration", 2, 1..12, " s", tokens)
+                }
+            }
+        }
+        item("gapless_label") { ExhaleSectionLabel("GAPLESS", tokens) }
+        item("gapless_card") {
+            ExhaleSettingsCard(tokens) {
+                ExhaleSwitchRow("Gapless Playback", "Preload the next supported stream", gaplessEnabled, tokens, onGaplessChange)
+            }
+        }
+    }
+}
+
+@Composable
+private fun AudioQueueSettingsPage(
+    tokens: ThemeTokens,
+    contentPadding: PaddingValues,
+    localOnlyMode: Boolean
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val prefs = remember(context) { context.playbackOptions() }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, contentPadding.calculateBottomPadding() + 28.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item("queue_label") { ExhaleSectionLabel("QUEUE", tokens) }
+        item("queue_card") {
+            ExhaleSettingsCard(tokens) {
+                PrefOptionSwitch(prefs, "persistent", "Persistent queue", "Restore the last queue when reopening Aura", tokens, true)
+                HorizontalDivider(color = tokens.divider)
+                PrefOptionSwitch(prefs, "remember", "Remember shuffle and repeat", "Keep playback modes across restarts", tokens)
+                HorizontalDivider(color = tokens.divider)
+                PrefOptionSwitch(prefs, "keepShuffle", "Keep shuffle across queues", "Continue shuffling when choosing another playlist", tokens, true)
+                if (!localOnlyMode) {
+                    HorizontalDivider(color = tokens.divider)
+                    PrefOptionSwitch(prefs, "searchSingle", "Play only the selected search result", "Start a single-song queue from Search", tokens)
+                }
+                HorizontalDivider(color = tokens.divider)
+                PrefOptionSwitch(prefs, "ask", "Confirm queue replacement", "Ask before replacing a multi-song queue", tokens)
+                HorizontalDivider(color = tokens.divider)
+                PrefOptionSwitch(prefs, "skip", "Skip on error", "Try the next song if playback fails", tokens)
+            }
+        }
+        if (!localOnlyMode) {
+            item("autoplay_label") { ExhaleSectionLabel("AUTOPLAY", tokens) }
+            item("autoplay_card") {
+                ExhaleSettingsCard(tokens) {
+                    val more = PrefOptionSwitch(prefs, "more", "Autoplay similar songs", "Add more songs by the artist near the end of a queue", tokens)
+                    if (more) {
+                        HorizontalDivider(color = tokens.divider)
+                        PrefOptionSwitch(prefs, "noRepeatMore", "Respect repeat all", "Keep the original queue when repeating", tokens, true)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AudioBehaviourSettingsPage(tokens: ThemeTokens, contentPadding: PaddingValues) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val prefs = remember(context) { context.playbackOptions() }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, contentPadding.calculateBottomPadding() + 28.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item("output_label") { ExhaleSectionLabel("OUTPUT & BLUETOOTH", tokens) }
+        item("output_card") {
+            ExhaleSettingsCard(tokens) {
+                PrefOptionSwitch(prefs, "bluetooth", "Resume on Bluetooth", "Resume a paused track when Bluetooth audio connects", tokens)
+                HorizontalDivider(color = tokens.divider)
+                PrefOptionSwitch(prefs, "mute", "Pause when muted", "Pause when media volume reaches zero", tokens)
+            }
+        }
+        item("display_label") { ExhaleSectionLabel("PLAYER BEHAVIOUR", tokens) }
+        item("display_card") {
+            ExhaleSettingsCard(tokens) {
+                PrefOptionSwitch(prefs, "screen", "Keep screen on", "While the full player is open", tokens)
+                HorizontalDivider(color = tokens.divider)
+                PrefOptionSwitch(prefs, "total", "Show total duration", "Use total time in the Apple Music player instead of remaining time", tokens)
+                HorizontalDivider(color = tokens.divider)
+                PrefOptionSwitch(prefs, "stop", "Stop on app dismissal", "Stop music when removing Aura from Recents", tokens, true)
+            }
         }
     }
 }
@@ -942,54 +1942,110 @@ private fun CollectionDesignPage(padding: PaddingValues, previewArtwork: String)
         dynamicBackground = dynamicBg
     )
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, padding.calculateBottomPadding() + 28.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        item("preview") {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(210.dp)
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(previewPalette.background)
-            ) {
-                if (fullBleed) {
-                    EmptyArtworkPlaceholder(Modifier.fillMaxSize(), previewArtwork.ifBlank { null }, 0.dp)
-                    Box(
-                        Modifier.fillMaxSize().background(
-                            androidx.compose.ui.graphics.Brush.verticalGradient(
-                                0f to Color.Black.copy(alpha = 0.2f),
-                                0.5f to previewPalette.background.copy(alpha = 0.4f),
-                                1f to previewPalette.background
-                            )
+    Column(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 10.dp)
+                .height(if (fullBleed) 232.dp else 218.dp)
+                .clip(RoundedCornerShape(22.dp))
+                .background(previewPalette.background)
+                .border(0.6.dp, tokens.cardBorder, RoundedCornerShape(22.dp))
+        ) {
+            if (fullBleed) {
+                EmptyArtworkPlaceholder(Modifier.fillMaxSize(), previewArtwork.ifBlank { null }, 0.dp)
+                Box(
+                    Modifier.fillMaxSize().background(
+                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                            0f to Color.Black.copy(alpha = 0.22f),
+                            0.45f to previewPalette.background.copy(alpha = 0.45f),
+                            0.72f to previewPalette.background.copy(alpha = 0.94f),
+                            1f to previewPalette.background
                         )
                     )
-                } else {
-                    EmptyArtworkPlaceholder(
-                        Modifier.align(Alignment.TopCenter).padding(top = 18.dp).size(92.dp),
-                        previewArtwork.ifBlank { null },
-                        12.dp
-                    )
-                }
-                Column(
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 20.dp, vertical = 14.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                )
+            }
+            if (showMore) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(12.dp)
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Text("Album Title", color = previewPalette.onBackground, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                    if (showSubtitle) Text("Artist Name", color = previewPalette.accent, fontSize = 13.5.sp)
-                    if (showMetadata) Text("Album · 12 tracks · 42 min", color = previewPalette.onBackgroundVariant, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                    Text("•••", color = previewPalette.onBackground, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Bottom
+            ) {
+                if (!fullBleed) {
+                    EmptyArtworkPlaceholder(
+                        Modifier.size(62.dp),
+                        previewArtwork.ifBlank { null },
+                        10.dp
+                    )
                     Spacer(Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (showShuffle) Box(Modifier.size(28.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.2f)))
-                        Box(Modifier.width(92.dp).height(28.dp).clip(CircleShape).background(previewPalette.onBackground))
-                        if (showSave) Box(Modifier.size(28.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.2f)))
+                }
+                Text("Album Title", color = previewPalette.onBackground, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                if (showSubtitle) Text("Artist Name", color = previewPalette.accent, fontSize = 12.sp)
+                if (showMetadata) Text("Album · 12 tracks · 42 min", color = previewPalette.onBackgroundVariant, fontSize = 10.5.sp, fontWeight = FontWeight.Medium)
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (showShuffle) Box(Modifier.size(24.dp).clip(CircleShape).background(previewPalette.onBackground.copy(alpha = 0.14f)))
+                    Box(Modifier.width(74.dp).height(24.dp).clip(CircleShape).background(previewPalette.onBackground))
+                    if (showSave) Box(Modifier.size(24.dp).clip(CircleShape).background(previewPalette.onBackground.copy(alpha = 0.14f)))
+                }
+                if (showSearch) {
+                    Spacer(Modifier.height(7.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(22.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(previewPalette.onBackground.copy(alpha = 0.08f))
+                            .padding(horizontal = 8.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        Text("Filter tracks", color = previewPalette.onBackgroundVariant.copy(alpha = 0.7f), fontSize = 9.5.sp)
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                listOf("Midnight Echoes", "Velvet Horizon").forEachIndexed { idx, trackTitle ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (showTrackNumbers) {
+                            Text("${idx + 1}", color = previewPalette.onBackgroundVariant, fontSize = 10.sp, modifier = Modifier.width(12.dp))
+                        }
+                        if (showTrackArt) {
+                            EmptyArtworkPlaceholder(Modifier.size(20.dp), previewArtwork.ifBlank { null }, 4.dp, iconSize = 10.dp)
+                        }
+                        Text(
+                            trackTitle,
+                            color = previewPalette.onBackground,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
             }
         }
+        LazyColumn(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, padding.calculateBottomPadding() + 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
         item("hdr_style") { ExhaleSectionLabel("HEADER & BACKGROUND", tokens) }
         item("card_style") {
             ExhaleSettingsCard(tokens) {
@@ -1048,6 +2104,7 @@ private fun CollectionDesignPage(padding: PaddingValues, previewArtwork: String)
                 Text("Reset playlist & album layout", color = tokens.accent)
             }
         }
+        }
     }
 }
 
@@ -1099,12 +2156,17 @@ private fun saveCustomEqPresets(prefs: android.content.SharedPreferences, list: 
 @Composable
 private fun ExhaleEqualizerPanel(
     prefs: android.content.SharedPreferences,
-    tokens: com.aman.auramusic.ui.theme.engine.ThemeTokens
+    tokens: com.aman.auramusic.ui.theme.engine.ThemeTokens,
+    enabled: Boolean = true
 ) {
     var bands by remember { mutableStateOf(loadEqBands(prefs)) }
     var customPresets by remember { mutableStateOf(loadCustomEqPresets(prefs)) }
     var showSaveDialog by remember { mutableStateOf(false) }
     var presetName by remember { mutableStateOf("") }
+    var useCircular by remember { mutableStateOf(prefs.getBoolean("eq_circular_view", true)) }
+    var pointCount by remember {
+        mutableStateOf(prefs.getInt("eq_circle_points", 7).takeIf { it in CircularEqPointCounts } ?: 7)
+    }
 
     fun saveBands(next: List<Int>) {
         val clamped = next.map { it.coerceIn(-12, 12) }
@@ -1153,63 +2215,229 @@ private fun ExhaleEqualizerPanel(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        androidx.compose.foundation.Canvas(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(98.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(tokens.divider.copy(alpha = 0.25f))
-                .padding(horizontal = 12.dp, vertical = 12.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            val midY = size.height / 2f
-            drawLine(
-                color = tokens.secondaryText.copy(alpha = 0.28f),
-                start = androidx.compose.ui.geometry.Offset(0f, midY),
-                end = androidx.compose.ui.geometry.Offset(size.width, midY),
-                strokeWidth = 1.5f
-            )
-            fun yFor(db: Int): Float = (midY - (db / 12f) * (size.height * 0.44f)).coerceIn(4f, size.height - 4f)
-            val pts = bands.mapIndexed { i, db ->
-                val x = if (bands.size > 1) i.toFloat() / (bands.size - 1) * size.width else size.width / 2f
-                androidx.compose.ui.geometry.Offset(x, yFor(db))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterChip(
+                    selected = useCircular,
+                    onClick = {
+                        useCircular = true
+                        prefs.edit().putBoolean("eq_circular_view", true).apply()
+                    },
+                    label = { Text("Circular") },
+                    shape = CircleShape,
+                    colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = tokens.accent,
+                        selectedLabelColor = tokens.onAccent
+                    )
+                )
+                FilterChip(
+                    selected = !useCircular,
+                    onClick = {
+                        useCircular = false
+                        prefs.edit().putBoolean("eq_circular_view", false).apply()
+                    },
+                    label = { Text("Sliders") },
+                    shape = CircleShape,
+                    colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = tokens.accent,
+                        selectedLabelColor = tokens.onAccent
+                    )
+                )
             }
-            val path = androidx.compose.ui.graphics.Path().apply {
-                if (pts.isNotEmpty()) {
-                    moveTo(pts.first().x, pts.first().y)
-                    for (i in 1 until pts.size) {
-                        val prev = pts[i - 1]
-                        val curr = pts[i]
-                        val cx = (prev.x + curr.x) / 2f
-                        cubicTo(cx, prev.y, cx, curr.y, curr.x, curr.y)
-                    }
+            if (bands.any { it != 0 }) {
+                androidx.compose.material3.TextButton(
+                    onClick = { saveBands(List(EqBandLabels.size) { 0 }) },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text("Flat", color = tokens.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
-            val fill = androidx.compose.ui.graphics.Path().apply {
-                addPath(path)
-                lineTo(size.width, size.height)
-                lineTo(0f, size.height)
-                close()
+        }
+        if (useCircular) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Points", color = tokens.secondaryText, fontSize = 12.5.sp, modifier = Modifier.padding(end = 2.dp))
+                CircularEqPointCounts.forEach { count ->
+                    val selected = pointCount == count
+                    FilterChip(
+                        selected = selected,
+                        onClick = {
+                            pointCount = count
+                            prefs.edit().putInt("eq_circle_points", count).apply()
+                        },
+                        label = { Text("$count") },
+                        shape = CircleShape,
+                        colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = tokens.accent.copy(alpha = 0.2f),
+                            selectedLabelColor = tokens.accent
+                        )
+                    )
+                }
             }
-            drawPath(
-                path = fill,
-                brush = androidx.compose.ui.graphics.Brush.verticalGradient(
-                    listOf(tokens.accent.copy(alpha = 0.30f), Color.Transparent)
+            val bandIndices = remember(pointCount) { circularEqBandIndices(pointCount) }
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                CircularEqControl(
+                    bands = bands,
+                    labels = EqBandLabels,
+                    pointCount = pointCount,
+                    enabled = enabled,
+                    tokens = tokens,
+                    onPointChange = { pointIdx, db ->
+                        val next = applyCircularEqPoint(bands, bandIndices, pointIdx, db)
+                        saveBands(next)
+                    },
+                    onCommit = { saveBands(bands) }
                 )
-            )
-            drawPath(
-                path = path,
-                color = tokens.accent,
-                style = androidx.compose.ui.graphics.drawscope.Stroke(
-                    width = 3.5f,
-                    cap = androidx.compose.ui.graphics.StrokeCap.Round
+            }
+        } else {
+            androidx.compose.foundation.Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(98.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(tokens.divider.copy(alpha = 0.25f))
+                    .padding(horizontal = 12.dp, vertical = 12.dp)
+            ) {
+                val midY = size.height / 2f
+                drawLine(
+                    color = tokens.secondaryText.copy(alpha = 0.28f),
+                    start = androidx.compose.ui.geometry.Offset(0f, midY),
+                    end = androidx.compose.ui.geometry.Offset(size.width, midY),
+                    strokeWidth = 1.5f
                 )
-            )
-            pts.forEach { pt ->
-                drawCircle(color = tokens.accent, radius = 5f, center = pt)
-                drawCircle(color = Color.White, radius = 2.2f, center = pt)
+                fun yFor(db: Int): Float = (midY - (db / 12f) * (size.height * 0.44f)).coerceIn(4f, size.height - 4f)
+                val pts = bands.mapIndexed { i, db ->
+                    val x = if (bands.size > 1) i.toFloat() / (bands.size - 1) * size.width else size.width / 2f
+                    androidx.compose.ui.geometry.Offset(x, yFor(db))
+                }
+                val path = androidx.compose.ui.graphics.Path().apply {
+                    if (pts.isNotEmpty()) {
+                        moveTo(pts.first().x, pts.first().y)
+                        for (i in 1 until pts.size) {
+                            val prev = pts[i - 1]
+                            val curr = pts[i]
+                            val cx = (prev.x + curr.x) / 2f
+                            cubicTo(cx, prev.y, cx, curr.y, curr.x, curr.y)
+                        }
+                    }
+                }
+                val fill = androidx.compose.ui.graphics.Path().apply {
+                    addPath(path)
+                    lineTo(size.width, size.height)
+                    lineTo(0f, size.height)
+                    close()
+                }
+                drawPath(
+                    path = fill,
+                    brush = androidx.compose.ui.graphics.Brush.verticalGradient(
+                        listOf(tokens.accent.copy(alpha = 0.30f), Color.Transparent)
+                    )
+                )
+                drawPath(
+                    path = path,
+                    color = tokens.accent.copy(alpha = if (enabled) 1f else 0.45f),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(
+                        width = 3.5f,
+                        cap = androidx.compose.ui.graphics.StrokeCap.Round
+                    )
+                )
+                pts.forEach { pt ->
+                    drawCircle(color = tokens.accent, radius = 5f, center = pt)
+                    drawCircle(color = Color.White, radius = 2.2f, center = pt)
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                bands.forEachIndexed { idx, value ->
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.width(38.dp)
+                    ) {
+                        Text(
+                            text = if (value > 0) "+$value" else "$value",
+                            color = tokens.accent,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                        var faderHeight by remember { mutableStateOf(1f) }
+                        fun updateFromY(y: Float) {
+                            val norm = (1f - (y / faderHeight.coerceAtLeast(1f))).coerceIn(0f, 1f)
+                            val db = (norm * 24f - 12f).toInt().coerceIn(-12, 12)
+                            val updated = bands.toMutableList()
+                            updated[idx] = db
+                            bands = updated
+                        }
+                        androidx.compose.foundation.Canvas(
+                            modifier = Modifier
+                                .width(28.dp)
+                                .height(118.dp)
+                                .pointerInput(idx, enabled) {
+                                    if (!enabled) return@pointerInput
+                                    faderHeight = size.height.toFloat()
+                                    awaitPointerEventScope {
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            val change = event.changes.firstOrNull() ?: continue
+                                            if (change.pressed) {
+                                                updateFromY(change.position.y)
+                                                change.consume()
+                                            } else {
+                                                saveBands(bands)
+                                            }
+                                        }
+                                    }
+                                }
+                        ) {
+                            val cx = size.width / 2f
+                            val pad = 8.dp.toPx()
+                            val usable = (size.height - pad * 2f).coerceAtLeast(1f)
+                            val midY = pad + usable / 2f
+                            val norm = ((value + 12f) / 24f).coerceIn(0f, 1f)
+                            val thumbY = pad + (1f - norm) * usable
+                            drawLine(
+                                color = tokens.secondaryText.copy(alpha = 0.25f),
+                                start = androidx.compose.ui.geometry.Offset(cx, pad),
+                                end = androidx.compose.ui.geometry.Offset(cx, size.height - pad),
+                                strokeWidth = 4.dp.toPx(),
+                                cap = androidx.compose.ui.graphics.StrokeCap.Round
+                            )
+                            drawLine(
+                                color = tokens.accent.copy(alpha = if (enabled) 1f else 0.45f),
+                                start = androidx.compose.ui.geometry.Offset(cx, midY),
+                                end = androidx.compose.ui.geometry.Offset(cx, thumbY),
+                                strokeWidth = 4.dp.toPx(),
+                                cap = androidx.compose.ui.graphics.StrokeCap.Round
+                            )
+                            drawCircle(color = tokens.accent.copy(alpha = 0.24f), radius = 10.dp.toPx(), center = androidx.compose.ui.geometry.Offset(cx, thumbY))
+                            drawCircle(color = Color.White, radius = 6.5.dp.toPx(), center = androidx.compose.ui.geometry.Offset(cx, thumbY))
+                            drawCircle(color = tokens.accent, radius = 3.dp.toPx(), center = androidx.compose.ui.geometry.Offset(cx, thumbY))
+                        }
+                        Text(
+                            text = EqBandLabels[idx],
+                            color = tokens.secondaryText,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1
+                        )
+                    }
+                }
             }
         }
         Row(
@@ -1223,96 +2451,20 @@ private fun ExhaleEqualizerPanel(
                 FilterChip(
                     selected = active,
                     onClick = { saveBands(preset.bands) },
-                    label = { Text(preset.name, maxLines = 1) }
+                    label = { Text(preset.name, maxLines = 1) },
+                    shape = CircleShape,
+                    colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = tokens.accent,
+                        selectedLabelColor = tokens.onAccent
+                    )
                 )
             }
             FilterChip(
                 selected = false,
                 onClick = { showSaveDialog = true },
-                label = { Text("+ Save") }
+                label = { Text("+ Save") },
+                shape = CircleShape
             )
-        }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            bands.forEachIndexed { idx, value ->
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.width(38.dp)
-                ) {
-                    Text(
-                        text = if (value > 0) "+$value" else "$value",
-                        color = tokens.accent,
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1
-                    )
-                    var faderHeight by remember { mutableStateOf(1f) }
-                    fun updateFromY(y: Float) {
-                        val norm = (1f - (y / faderHeight.coerceAtLeast(1f))).coerceIn(0f, 1f)
-                        val db = (norm * 24f - 12f).toInt().coerceIn(-12, 12)
-                        val updated = bands.toMutableList()
-                        updated[idx] = db
-                        bands = updated
-                    }
-                    androidx.compose.foundation.Canvas(
-                        modifier = Modifier
-                            .width(28.dp)
-                            .height(118.dp)
-                            .pointerInput(idx) {
-                                faderHeight = size.height.toFloat()
-                                awaitPointerEventScope {
-                                    while (true) {
-                                        val event = awaitPointerEvent()
-                                        val change = event.changes.firstOrNull() ?: continue
-                                        if (change.pressed) {
-                                            updateFromY(change.position.y)
-                                            change.consume()
-                                        } else {
-                                            saveBands(bands)
-                                        }
-                                    }
-                                }
-                            }
-                    ) {
-                        val cx = size.width / 2f
-                        val pad = 8.dp.toPx()
-                        val usable = (size.height - pad * 2f).coerceAtLeast(1f)
-                        val midY = pad + usable / 2f
-                        val norm = ((value + 12f) / 24f).coerceIn(0f, 1f)
-                        val thumbY = pad + (1f - norm) * usable
-                        drawLine(
-                            color = tokens.secondaryText.copy(alpha = 0.25f),
-                            start = androidx.compose.ui.geometry.Offset(cx, pad),
-                            end = androidx.compose.ui.geometry.Offset(cx, size.height - pad),
-                            strokeWidth = 4.dp.toPx(),
-                            cap = androidx.compose.ui.graphics.StrokeCap.Round
-                        )
-                        drawLine(
-                            color = tokens.accent,
-                            start = androidx.compose.ui.geometry.Offset(cx, midY),
-                            end = androidx.compose.ui.geometry.Offset(cx, thumbY),
-                            strokeWidth = 4.dp.toPx(),
-                            cap = androidx.compose.ui.graphics.StrokeCap.Round
-                        )
-                        drawCircle(color = tokens.accent.copy(alpha = 0.24f), radius = 10.dp.toPx(), center = androidx.compose.ui.geometry.Offset(cx, thumbY))
-                        drawCircle(color = Color.White, radius = 6.5.dp.toPx(), center = androidx.compose.ui.geometry.Offset(cx, thumbY))
-                        drawCircle(color = tokens.accent, radius = 3.dp.toPx(), center = androidx.compose.ui.geometry.Offset(cx, thumbY))
-                    }
-                    Text(
-                        text = EqBandLabels[idx],
-                        color = tokens.secondaryText,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1
-                    )
-                }
-            }
         }
         if (customPresets.isNotEmpty()) {
             Row(
@@ -1332,10 +2484,282 @@ private fun ExhaleEqualizerPanel(
     }
 }
 
+@Composable
+private fun AccountSettingsPage(
+    tokens: ThemeTokens,
+    contentPadding: PaddingValues,
+    authState: AuraAuthState,
+    localOnlyMode: Boolean,
+    likedCount: Int,
+    libraryCount: Int,
+    downloadedCount: Int,
+    historyCount: Int,
+    onContinueWithGoogle: () -> Unit,
+    onSwitchAccount: () -> Unit,
+    onSignOut: () -> Unit,
+    onConnectYouTube: () -> Unit,
+    onDisconnectYouTube: () -> Unit,
+    onOpenSpotify: () -> Unit,
+    onAppleImport: () -> Unit,
+    onOpenStats: () -> Unit,
+    onOpenHistory: () -> Unit,
+    onOpenDownloads: () -> Unit
+) {
+    val signedIn = authState.displayName.isNotBlank() || authState.email.isNotBlank()
+    val ytConnected = authState.youtubeAccessToken.isNotBlank()
+    val spotifyFeed by com.aman.auramusic.spotify.SpotifyAccount.feed.collectAsState()
+    var confirmSignOut by remember { mutableStateOf(false) }
+    var confirmYtDisconnect by remember { mutableStateOf(false) }
+
+    if (confirmSignOut) {
+        AlertDialog(
+            onDismissRequest = { confirmSignOut = false },
+            containerColor = tokens.cardBackground,
+            titleContentColor = tokens.primaryText,
+            textContentColor = tokens.secondaryText,
+            title = { Text("Sign out?") },
+            text = { Text("You can sign back in anytime. Local songs and downloads stay on your device.") },
+            confirmButton = {
+                TextButton(onClick = { confirmSignOut = false; onSignOut() }) {
+                    Text("Sign out", color = Color(0xFFFF3B30), fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmSignOut = false }) { Text("Cancel", color = tokens.secondaryText) }
+            }
+        )
+    }
+    if (confirmYtDisconnect) {
+        AlertDialog(
+            onDismissRequest = { confirmYtDisconnect = false },
+            containerColor = tokens.cardBackground,
+            titleContentColor = tokens.primaryText,
+            textContentColor = tokens.secondaryText,
+            title = { Text("Disconnect YouTube Music?") },
+            text = { Text("Account sync will stop until you reconnect YouTube Music.") },
+            confirmButton = {
+                TextButton(onClick = { confirmYtDisconnect = false; onDisconnectYouTube() }) {
+                    Text("Disconnect", color = Color(0xFFFF3B30), fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmYtDisconnect = false }) { Text("Cancel", color = tokens.secondaryText) }
+            }
+        )
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, contentPadding.calculateBottomPadding() + 28.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        item("account_hero") {
+            ExhaleSettingsCard(tokens) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        val avatarMod = Modifier.size(58.dp).clip(CircleShape)
+                        if (authState.photoUrl.isNotBlank()) {
+                            coil.compose.AsyncImage(authState.photoUrl, null, avatarMod, contentScale = ContentScale.Crop)
+                        } else {
+                            Box(avatarMod.background(tokens.accent.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Rounded.Person, null, Modifier.size(30.dp), tint = tokens.accent)
+                            }
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = if (signedIn) authState.displayName.ifBlank { "Google Account" } else "Aura Account",
+                                color = tokens.primaryText,
+                                fontSize = 19.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (signedIn) authState.email.ifBlank { "Signed in with Google" } else "Sign in to sync your profile",
+                                color = tokens.secondaryText,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(
+                                    if (signedIn) Color(0xFF34C759).copy(alpha = 0.15f)
+                                    else tokens.accent.copy(alpha = 0.14f)
+                                )
+                                .clickable { if (!signedIn) onContinueWithGoogle() }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = if (signedIn) "Active" else "Sign in",
+                                color = if (signedIn) Color(0xFF34C759) else tokens.accent,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                    if (signedIn) {
+                        HorizontalDivider(color = tokens.divider)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(tokens.divider.copy(alpha = 0.45f))
+                                    .clickable(onClick = onSwitchAccount),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("Switch Account", color = tokens.primaryText, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color(0xFFFF3B30).copy(alpha = 0.14f))
+                                    .clickable { confirmSignOut = true },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("Sign Out", color = Color(0xFFFF3B30), fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        item("services_label") { ExhaleSectionLabel("STREAMING & SERVICES", tokens) }
+        item("services_card") {
+            ExhaleSettingsCard(tokens) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { if (ytConnected) confirmYtDisconnect = true else onConnectYouTube() }
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ExhaleSettingsGlyph(Icons.Rounded.PlayCircle, Color(0xFFFF3B30))
+                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                        Text("YouTube Music", color = tokens.primaryText, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                        Text(
+                            if (ytConnected) "Connected · Syncing enabled" else "Connect to sync likes & library",
+                            color = tokens.secondaryText,
+                            fontSize = 12.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(
+                                if (ytConnected) Color(0xFFFF3B30).copy(alpha = 0.14f)
+                                else tokens.accent.copy(alpha = 0.14f)
+                            )
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = if (ytConnected) "Remove" else "Connect",
+                            color = if (ytConnected) Color(0xFFFF3B30) else tokens.accent,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+                if (!localOnlyMode) {
+                    HorizontalDivider(Modifier.padding(start = 58.dp), color = tokens.divider)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onOpenSpotify)
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF1DB954)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(painterResource(R.drawable.aura_settings_glyph_spotify), null, Modifier.size(19.dp), tint = Color.White)
+                        }
+                        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                            Text("Spotify", color = tokens.primaryText, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                            Text(
+                                if (spotifyFeed.connected) "Connected · Browse & import" else "Sign in to import playlists",
+                                color = tokens.secondaryText,
+                                fontSize = 12.5.sp
+                            )
+                        }
+                        Icon(Icons.Rounded.ChevronRight, null, tint = tokens.tertiaryText)
+                    }
+                    HorizontalDivider(Modifier.padding(start = 58.dp), color = tokens.divider)
+                    PlaybackHubRow(
+                        icon = Icons.Rounded.LibraryMusic,
+                        tint = Color(0xFFFA2D55),
+                        title = "Apple Music Import",
+                        subtitle = "Import playlists from a shared link",
+                        tokens = tokens,
+                        onClick = onAppleImport
+                    )
+                }
+            }
+        }
+        if (localOnlyMode) {
+            item("local_note") {
+                Text(
+                    "Spotify and Apple Music import are hidden while Local Only Mode is active.",
+                    color = tokens.secondaryText,
+                    fontSize = 12.5.sp,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+            }
+        }
+        item("activity_label") { ExhaleSectionLabel("YOUR ACTIVITY", tokens) }
+        item("activity_card") {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                listOf(
+                    Triple("$likedCount", "Liked", onOpenStats),
+                    Triple("$libraryCount", "Library", onOpenStats),
+                    Triple("$downloadedCount", "Offline", onOpenDownloads),
+                    Triple("$historyCount", "History", onOpenHistory)
+                ).forEach { (value, label, action) ->
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(tokens.cardBackground)
+                            .clickable(onClick = action)
+                            .padding(vertical = 12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(value, color = tokens.primaryText, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        Text(label, color = tokens.secondaryText, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+            }
+        }
+    }
+}
+
 @OptIn(coil.annotation.ExperimentalCoilApi::class)
 @Composable
-private fun StoragePanel(tokens: ThemeTokens, count: Int, manage: () -> Unit, clearAllDownloads: () -> Unit) {
+private fun LibraryContentSettingsPage(
+    tokens: ThemeTokens,
+    contentPadding: PaddingValues,
+    audioFolders: Map<String, Int>,
+    scanAudio: () -> Unit,
+    localOnlyMode: Boolean,
+    onLocalOnlyModeChange: (Boolean) -> Unit,
+    downloadedCount: Int,
+    onDownloadFolder: () -> Unit,
+    onClearAllDownloads: () -> Unit,
+    onOpenFolders: () -> Unit
+) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val studio = LocalPlayerStudio.current
+    val visible = remember(audioFolders, studio.hidden) { audioFolders.filterKeys { it !in studio.hidden } }
     val prefs = remember(context) { context.getSharedPreferences("aura_download_storage", android.content.Context.MODE_PRIVATE) }
     val playbackPrefs = remember(context) { context.playbackOptions() }
     var quality by remember { mutableStateOf(prefs.getInt("bitrate", 320)) }
@@ -1348,6 +2772,8 @@ private fun StoragePanel(tokens: ThemeTokens, count: Int, manage: () -> Unit, cl
     var confirm by remember { mutableStateOf("") }
     var clear by remember { mutableStateOf("") }
     var confirmClearDownloads by remember { mutableStateOf(false) }
+    var pendingCap by remember { mutableStateOf<Int?>(null) }
+    val capChoices = remember { listOf(0, 64, 128, 256, 384) }
 
     fun formatSize(bytes: Long): String {
         val mb = bytes / 1048576.0
@@ -1386,7 +2812,6 @@ private fun StoragePanel(tokens: ThemeTokens, count: Int, manage: () -> Unit, cl
             TextButton({ confirm = "" }) { Text("Cancel", color = tokens.secondaryText) }
         }
     )
-
     if (confirmClearDownloads) AlertDialog(
         onDismissRequest = { confirmClearDownloads = false },
         containerColor = tokens.cardBackground,
@@ -1395,38 +2820,12 @@ private fun StoragePanel(tokens: ThemeTokens, count: Int, manage: () -> Unit, cl
         title = { Text("Clear all downloads?") },
         text = { Text("All downloaded offline songs and queued downloads will be removed. Local device audio files stay untouched.") },
         confirmButton = {
-            TextButton({ confirmClearDownloads = false; clearAllDownloads() }) { Text("Clear all", color = tokens.accent) }
+            TextButton({ confirmClearDownloads = false; onClearAllDownloads() }) { Text("Clear all", color = Color(0xFFFF3B30)) }
         },
         dismissButton = {
             TextButton({ confirmClearDownloads = false }) { Text("Cancel", color = tokens.secondaryText) }
         }
     )
-
-    ExhaleValueRow("Offline Downloads", "$count tracks  ›", tokens, manage)
-    HorizontalDivider(color = tokens.divider)
-    ExhaleValueRow("Download quality", "$quality kbps", tokens) {
-        quality = when (quality) { 320 -> 96; 96 -> 160; else -> 320 }
-        prefs.edit().putInt("bitrate", quality).apply()
-    }
-    HorizontalDivider(color = tokens.divider)
-    ExhaleSwitchRow("Unmetered only", "Wait for Wi-Fi / unmetered network for new downloads", wifi, tokens) {
-        wifi = it
-        prefs.edit().putBoolean("unmetered", it).apply()
-    }
-    HorizontalDivider(color = tokens.divider)
-    ExhaleSwitchRow("Download on like", "Queue newly liked online songs for offline playback", downloadOnLike, tokens) {
-        downloadOnLike = it
-        playbackPrefs.edit().putBoolean("download", it).apply()
-    }
-    HorizontalDivider(color = tokens.divider)
-    ExhaleValueRow("Download location", "Manage  ›", tokens, manage)
-    if (count > 0) {
-        HorizontalDivider(color = tokens.divider)
-        ExhaleValueRow("Clear all downloads", "Remove", tokens) { confirmClearDownloads = true }
-    }
-    HorizontalDivider(color = tokens.divider)
-    var pendingCap by remember { mutableStateOf<Int?>(null) }
-    val capChoices = remember { listOf(0, 64, 128, 256, 384) }
     pendingCap?.let { nextCap ->
         AlertDialog(
             onDismissRequest = { pendingCap = null },
@@ -1447,53 +2846,483 @@ private fun StoragePanel(tokens: ThemeTokens, count: Int, manage: () -> Unit, cl
             }
         )
     }
-    Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Audio cache limit", color = tokens.primaryText, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-            Text(
-                if (cap == 0) "Automatic" else "$cap MB",
-                color = tokens.secondaryText,
-                fontSize = 14.sp
-            )
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, contentPadding.calculateBottomPadding() + 28.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        item("local_lib_label") { ExhaleSectionLabel("LOCAL LIBRARY", tokens) }
+        item("local_lib_card") {
+            ExhaleSettingsCard(tokens) {
+                PlaybackHubRow(
+                    icon = Icons.Rounded.Folder,
+                    tint = Color(0xFFFF9500),
+                    title = "Audio folders",
+                    subtitle = "${visible.size} of ${audioFolders.size} folders visible",
+                    tokens = tokens,
+                    onClick = onOpenFolders
+                )
+                HorizontalDivider(Modifier.padding(start = 58.dp), color = tokens.divider)
+                PlaybackHubRow(
+                    icon = Icons.Rounded.Refresh,
+                    tint = Color(0xFF34C759),
+                    title = "Scan device",
+                    subtitle = "${visible.values.sum()} indexed local tracks",
+                    tokens = tokens,
+                    onClick = scanAudio
+                )
+                HorizontalDivider(color = tokens.divider)
+                ExhaleSwitchRow("Grid layout", "Show cover tiles inside local collections",
+                    studio.flag("grid", true), tokens) { studio.setFlag("grid", it) }
+                HorizontalDivider(color = tokens.divider)
+                ExhaleSwitchRow("Local Only Mode", "Browse only offline & device music",
+                    localOnlyMode, tokens, onLocalOnlyModeChange)
+            }
         }
-        val selectedIdx = capChoices.indexOf(cap).coerceAtLeast(0)
-        androidx.compose.material3.Slider(
-            value = selectedIdx.toFloat(),
-            onValueChange = { raw ->
-                val next = capChoices[raw.toInt().coerceIn(0, capChoices.lastIndex)]
-                if (next != cap) {
-                    val nextBytes = next * 1048576L
-                    if (next > 0 && audioBytes > nextBytes) {
-                        pendingCap = next
-                    } else {
-                        cap = next
-                        prefs.edit().putInt("cacheMb", next).apply()
+        item("downloads_label") { ExhaleSectionLabel("DOWNLOADS", tokens) }
+        item("downloads_card") {
+            ExhaleSettingsCard(tokens) {
+                PlaybackHubRow(
+                    icon = Icons.Rounded.DownloadDone,
+                    tint = Color(0xFF007AFF),
+                    title = "Offline Downloads",
+                    subtitle = "$downloadedCount tracks saved",
+                    tokens = tokens,
+                    onClick = onDownloadFolder
+                )
+                HorizontalDivider(color = tokens.divider)
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Download quality", color = tokens.primaryText, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(96, 160, 320).forEach { br ->
+                            val selected = quality == br
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    quality = br
+                                    prefs.edit().putInt("bitrate", br).apply()
+                                },
+                                label = {
+                                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                        Text("$br kbps", maxLines = 1, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                                shape = CircleShape,
+                                colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = tokens.accent,
+                                    selectedLabelColor = tokens.onAccent
+                                )
+                            )
+                        }
                     }
                 }
+                HorizontalDivider(color = tokens.divider)
+                ExhaleSwitchRow("Unmetered only", "Wait for Wi-Fi for new downloads", wifi, tokens) {
+                    wifi = it
+                    prefs.edit().putBoolean("unmetered", it).apply()
+                }
+                HorizontalDivider(color = tokens.divider)
+                ExhaleSwitchRow("Download on like", "Auto-save newly liked online songs offline", downloadOnLike, tokens) {
+                    downloadOnLike = it
+                    playbackPrefs.edit().putBoolean("download", it).apply()
+                }
+                if (downloadedCount > 0) {
+                    HorizontalDivider(color = tokens.divider)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { confirmClearDownloads = true }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Clear all downloads", color = Color(0xFFFF3B30), fontSize = 15.5.sp, fontWeight = FontWeight.Medium)
+                        Text("Remove", color = Color(0xFFFF3B30).copy(alpha = 0.8f), fontSize = 13.5.sp)
+                    }
+                }
+            }
+        }
+        item("storage_label") { ExhaleSectionLabel("STORAGE & CACHES", tokens) }
+        item("storage_card") {
+            ExhaleSettingsCard(tokens) {
+                val capBytes = if (cap == 0) 384L * 1048576L else cap * 1048576L
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Audio cache limit", color = tokens.primaryText, fontSize = 15.5.sp, fontWeight = FontWeight.Medium)
+                        Text(if (cap == 0) "Automatic" else "$cap MB", color = tokens.accent, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    val selectedIdx = capChoices.indexOf(cap).coerceAtLeast(0)
+                    androidx.compose.material3.Slider(
+                        value = selectedIdx.toFloat(),
+                        onValueChange = { raw ->
+                            val next = capChoices[raw.toInt().coerceIn(0, capChoices.lastIndex)]
+                            if (next != cap) {
+                                val nextBytes = next * 1048576L
+                                if (next > 0 && audioBytes > nextBytes) pendingCap = next
+                                else {
+                                    cap = next
+                                    prefs.edit().putInt("cacheMb", next).apply()
+                                }
+                            }
+                        },
+                        valueRange = 0f..capChoices.lastIndex.toFloat(),
+                        steps = capChoices.size - 2,
+                        colors = androidx.compose.material3.SliderDefaults.colors(
+                            thumbColor = tokens.accent,
+                            activeTrackColor = tokens.accent
+                        )
+                    )
+                    androidx.compose.material3.LinearProgressIndicator(
+                        progress = { (audioBytes.toFloat() / capBytes.toFloat()).coerceIn(0f, 1f) },
+                        color = tokens.accent,
+                        trackColor = tokens.divider,
+                        strokeCap = androidx.compose.ui.graphics.StrokeCap.Round,
+                        modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp))
+                    )
+                    Text("${sizes.first} audio · ${sizes.second} artwork · Limit applies after restart", fontSize = 12.sp, color = tokens.secondaryText)
+                }
+                HorizontalDivider(color = tokens.divider)
+                PlaybackHubRow(Icons.Rounded.Storage, Color(0xFF5856D6), "Clear audio cache", sizes.first, tokens) { confirm = "audio" }
+                HorizontalDivider(Modifier.padding(start = 58.dp), color = tokens.divider)
+                PlaybackHubRow(Icons.Rounded.Image, Color(0xFFFF2D55), "Clear artwork cache", sizes.second, tokens) { confirm = "artwork" }
+            }
+        }
+    }
+}
+
+private fun historyDateLabel(timestampMs: Long?, nowMs: Long): String {
+    if (timestampMs == null || timestampMs <= 0L) return "Earlier"
+    val calNow = java.util.Calendar.getInstance().apply {
+        timeInMillis = nowMs
+        set(java.util.Calendar.HOUR_OF_DAY, 0)
+        set(java.util.Calendar.MINUTE, 0)
+        set(java.util.Calendar.SECOND, 0)
+        set(java.util.Calendar.MILLISECOND, 0)
+    }
+    val calThen = java.util.Calendar.getInstance().apply {
+        timeInMillis = timestampMs
+        set(java.util.Calendar.HOUR_OF_DAY, 0)
+        set(java.util.Calendar.MINUTE, 0)
+        set(java.util.Calendar.SECOND, 0)
+        set(java.util.Calendar.MILLISECOND, 0)
+    }
+    val sameYear = calNow.get(java.util.Calendar.YEAR) == calThen.get(java.util.Calendar.YEAR)
+    val dayDiff = kotlin.math.round((calNow.timeInMillis - calThen.timeInMillis) / 86_400_000.0).toLong()
+    return when {
+        dayDiff <= 0L -> "Today"
+        dayDiff == 1L -> "Yesterday"
+        dayDiff in 2L..6L -> "This Week"
+        sameYear -> java.text.SimpleDateFormat("EEE, d MMM", java.util.Locale.getDefault()).format(java.util.Date(timestampMs))
+        else -> java.text.SimpleDateFormat("d MMM yyyy", java.util.Locale.getDefault()).format(java.util.Date(timestampMs))
+    }
+}
+
+private fun historyTimeLabel(timestampMs: Long?): String? {
+    if (timestampMs == null || timestampMs <= 0L) return null
+    return java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault()).format(java.util.Date(timestampMs))
+}
+
+@Composable
+private fun HistorySettingsPage(
+    tokens: ThemeTokens,
+    contentPadding: PaddingValues,
+    history: List<OnlineSong>,
+    historyTimestamps: Map<String, Long>,
+    currentTrackId: String?,
+    onPlaySong: (OnlineSong, List<OnlineSong>) -> Unit,
+    onRemoveItem: (OnlineSong) -> Unit,
+    onClearAll: () -> Unit
+) {
+    var searchText by rememberSaveable { mutableStateOf("") }
+    var filter by rememberSaveable { mutableStateOf("All") }
+    var confirmClear by remember { mutableStateOf(false) }
+
+    val filtered = remember(history, searchText, filter) {
+        history.filter { s ->
+            val matchFilter = when (filter) {
+                "Local" -> s.source == com.aman.auramusic.online.model.AudioSource.LOCAL || s.extractorTier == "Offline Download"
+                "Online" -> s.source != com.aman.auramusic.online.model.AudioSource.LOCAL && s.extractorTier != "Offline Download"
+                "Lossless" -> {
+                    val f = s.format.uppercase()
+                    f.contains("FLAC") || f.contains("ALAC") || f.contains("WAV")
+                }
+                else -> true
+            }
+            val matchQuery = searchText.isBlank() ||
+                s.title.contains(searchText, ignoreCase = true) ||
+                s.artist.contains(searchText, ignoreCase = true) ||
+                s.album.contains(searchText, ignoreCase = true)
+            matchFilter && matchQuery
+        }
+    }
+
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            containerColor = tokens.cardBackground,
+            titleContentColor = tokens.primaryText,
+            textContentColor = tokens.secondaryText,
+            title = { Text("Clear listening history?") },
+            text = { Text("All ${history.size} items in Recently Played will be removed. Your saved songs and downloads stay untouched.") },
+            confirmButton = {
+                TextButton(onClick = { confirmClear = false; onClearAll() }) {
+                    Text("Clear", color = Color(0xFFFF3B30), fontWeight = FontWeight.SemiBold)
+                }
             },
-            valueRange = 0f..capChoices.lastIndex.toFloat(),
-            steps = capChoices.size - 2,
-            colors = androidx.compose.material3.SliderDefaults.colors(
-                thumbColor = tokens.accent,
-                activeTrackColor = tokens.accent
-            )
-        )
-        val capBytes = if (cap == 0) 384L * 1048576L else cap * 1048576L
-        androidx.compose.material3.LinearProgressIndicator(
-            progress = { (audioBytes.toFloat() / capBytes.toFloat()).coerceIn(0f, 1f) },
-            color = tokens.accent,
-            trackColor = tokens.divider,
-            strokeCap = androidx.compose.ui.graphics.StrokeCap.Round,
-            modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp))
-        )
-        Text(
-            "${sizes.first} used · Applies after restart.",
-            fontSize = 12.sp,
-            color = tokens.secondaryText
+            dismissButton = {
+                TextButton(onClick = { confirmClear = false }) { Text("Cancel", color = tokens.secondaryText) }
+            }
         )
     }
-    HorizontalDivider(color = tokens.divider)
-    ExhaleValueRow("Clear audio cache", sizes.first, tokens) { confirm = "audio" }
-    HorizontalDivider(color = tokens.divider)
-    ExhaleValueRow("Clear artwork cache", sizes.second, tokens) { confirm = "artwork" }
+
+    val nowMs = remember(filtered.size, historyTimestamps) { System.currentTimeMillis() }
+    val grouped = remember(filtered, historyTimestamps, nowMs) {
+        val map = linkedMapOf<String, MutableList<OnlineSong>>()
+        filtered.forEach { song ->
+            val label = historyDateLabel(historyTimestamps[song.id], nowMs)
+            map.getOrPut(label) { mutableListOf() }.add(song)
+        }
+        map
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().imePadding(),
+        contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, contentPadding.calculateBottomPadding() + 28.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        if (history.isNotEmpty()) {
+            item("hist_search") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(tokens.cardBackground)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Rounded.Search, null, tint = tokens.secondaryText, modifier = Modifier.size(18.dp))
+                    BasicTextField(
+                        value = searchText,
+                        onValueChange = { searchText = it },
+                        singleLine = true,
+                        textStyle = TextStyle(color = tokens.primaryText, fontSize = 15.sp),
+                        cursorBrush = SolidColor(tokens.accent),
+                        modifier = Modifier.weight(1f),
+                        decorationBox = { inner ->
+                            if (searchText.isEmpty()) Text("Search listening history", color = tokens.tertiaryText, fontSize = 15.sp)
+                            inner()
+                        }
+                    )
+                    if (searchText.isNotEmpty()) {
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = "Clear search",
+                            tint = tokens.secondaryText,
+                            modifier = Modifier.size(18.dp).clickable { searchText = "" }
+                        )
+                    }
+                }
+            }
+            item("hist_filters") {
+                val hasLocal = history.any { it.source == com.aman.auramusic.online.model.AudioSource.LOCAL || it.extractorTier == "Offline Download" }
+                val hasOnline = history.any { it.source != com.aman.auramusic.online.model.AudioSource.LOCAL && it.extractorTier != "Offline Download" }
+                val hasLossless = history.any {
+                    val f = it.format.uppercase()
+                    f.contains("FLAC") || f.contains("ALAC") || f.contains("WAV")
+                }
+                val chips = buildList {
+                    add("All")
+                    if (hasLocal) add("Local")
+                    if (hasOnline) add("Online")
+                    if (hasLossless) add("Lossless")
+                }
+                if (chips.size > 1) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        chips.forEach { chip ->
+                            val selected = filter == chip
+                            FilterChip(
+                                selected = selected,
+                                onClick = { filter = chip },
+                                label = { Text(chip, maxLines = 1) },
+                                shape = CircleShape,
+                                colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = tokens.accent,
+                                    selectedLabelColor = tokens.onAccent
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+            item("hist_actions") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (filtered.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                                .clip(RoundedCornerShape(13.dp))
+                                .background(tokens.accent.copy(alpha = 0.14f))
+                                .clickable { onPlaySong(filtered.first(), filtered) },
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.PlayArrow, null, tint = tokens.accent, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("Play", color = tokens.accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                                .clip(RoundedCornerShape(13.dp))
+                                .background(tokens.cardBackground)
+                                .clickable {
+                                    val shuffled = filtered.shuffled()
+                                    onPlaySong(shuffled.first(), shuffled)
+                                },
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.Shuffle, null, tint = tokens.accent, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("Shuffle", color = tokens.accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .height(42.dp)
+                            .clip(RoundedCornerShape(13.dp))
+                            .background(Color(0xFFFF3B30).copy(alpha = 0.12f))
+                            .clickable { confirmClear = true }
+                            .padding(horizontal = 14.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Rounded.DeleteOutline, "Clear history", tint = Color(0xFFFF3B30), modifier = Modifier.size(19.dp))
+                    }
+                }
+            }
+            item("hist_count") {
+                ExhaleSectionLabel("${filtered.size} ${if (filtered.size == 1) "TRACK" else "TRACKS"}", tokens)
+            }
+        }
+
+        if (filtered.isEmpty()) {
+            item("hist_empty") {
+                ExhaleSettingsCard(tokens) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Rounded.History, null, tint = tokens.tertiaryText, modifier = Modifier.size(34.dp))
+                        Text(
+                            text = if (history.isEmpty()) "No listening history yet" else "No matching tracks",
+                            color = tokens.primaryText,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = if (history.isEmpty()) "Songs you play will appear here for quick replay." else "Try another search or filter.",
+                            color = tokens.secondaryText,
+                            fontSize = 13.sp
+                        )
+                    }
+                }
+            }
+        } else {
+            grouped.forEach { (dateLabel, dateSongs) ->
+                item("hist_label_$dateLabel") {
+                    ExhaleSectionLabel(dateLabel.uppercase(java.util.Locale.getDefault()), tokens)
+                }
+                item("hist_group_$dateLabel") {
+                    ExhaleSettingsCard(tokens) {
+                        dateSongs.forEachIndexed { index, song ->
+                            val active = song.id == currentTrackId
+                            val fmt = song.format.trim().uppercase().takeIf { it.isNotBlank() && it.length <= 5 }
+                            val playedTime = if (dateLabel == "Today" || dateLabel == "Yesterday") {
+                                historyTimeLabel(historyTimestamps[song.id])
+                            } else null
+                            val duration = if (song.durationSeconds > 0) "%d:%02d".format(song.durationSeconds / 60, song.durationSeconds % 60) else null
+                            if (index > 0) HorizontalDivider(Modifier.padding(start = 74.dp), color = tokens.divider)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onPlaySong(song, filtered) }
+                                    .padding(start = 14.dp, end = 6.dp, top = 9.dp, bottom = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                EmptyArtworkPlaceholder(
+                                    modifier = Modifier.size(48.dp),
+                                    artworkUrl = song.artworkUrl,
+                                    cornerRadius = 10.dp,
+                                    iconSize = 20.dp
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = song.title,
+                                        color = if (active) tokens.accent else tokens.primaryText,
+                                        fontSize = 15.sp,
+                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(
+                                            text = listOfNotNull(
+                                                song.artist.takeIf { it.isNotBlank() },
+                                                playedTime ?: song.album.takeIf { it.isNotBlank() }
+                                            ).joinToString(" · "),
+                                            color = tokens.secondaryText,
+                                            fontSize = 12.5.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        if (fmt != null) {
+                                            Text(
+                                                text = fmt,
+                                                color = tokens.accent,
+                                                fontSize = 9.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(4.dp))
+                                                    .background(tokens.accent.copy(alpha = 0.12f))
+                                                    .padding(horizontal = 4.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                if (duration != null) {
+                                    Text(
+                                        text = duration,
+                                        color = tokens.tertiaryText,
+                                        fontSize = 12.sp,
+                                        modifier = Modifier.padding(horizontal = 4.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onRemoveItem(song) },
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Close, "Remove from history", tint = tokens.tertiaryText, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

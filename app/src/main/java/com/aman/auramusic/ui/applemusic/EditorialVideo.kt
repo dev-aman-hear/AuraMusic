@@ -26,7 +26,8 @@ internal fun EditorialVideo(
     artist: String,
     title: String? = null,
     album: String = "",
-    enabled: Boolean
+    enabled: Boolean,
+    playing: Boolean = true
 ) {
     val studio = LocalPlayerStudio.current
     val canvasEnabled = studio.flag("motion.canvas", true)
@@ -49,7 +50,8 @@ internal fun EditorialVideo(
             PreviewSurface(
                 url = it,
                 opacityScale = dimPercent / 100f,
-                playbackSpeed = speedPercent / 100f
+                playbackSpeed = speedPercent / 100f,
+                playing = playing
             )
         }
     }
@@ -64,7 +66,8 @@ private fun isNetworkMetered(context: Context): Boolean = runCatching {
 private fun PreviewSurface(
     url: String,
     opacityScale: Float = 1f,
-    playbackSpeed: Float = 1f
+    playbackSpeed: Float = 1f,
+    playing: Boolean = true
 ) {
     val context = LocalContext.current
     val texture = remember { TextureView(context).apply { isOpaque = false } }
@@ -91,8 +94,12 @@ private fun PreviewSurface(
             .graphicsLayer { alpha = opacity.value }
     )
     val playerRef = remember { mutableStateOf<ExoPlayer?>(null) }
+    val currentPlaying by rememberUpdatedState(playing)
     LaunchedEffect(playbackSpeed, playerRef.value) {
         playerRef.value?.setPlaybackSpeed(playbackSpeed)
+    }
+    LaunchedEffect(playing, playerRef.value) {
+        playerRef.value?.playWhenReady = playing
     }
     DisposableEffect(url) {
         val listener = object : Player.Listener {
@@ -122,7 +129,7 @@ private fun PreviewSurface(
         video.addListener(listener)
         video.setVideoTextureView(texture)
         video.setMediaItem(MediaItem.fromUri(url))
-        video.playWhenReady = true
+        video.playWhenReady = currentPlaying
         video.prepare()
         onDispose {
             playerRef.value = null

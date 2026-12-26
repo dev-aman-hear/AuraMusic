@@ -611,19 +611,21 @@ fun PlaylistDetailPage(
     onMoreClick: (String, String) -> Unit = { _, _ -> },
     onArtistClick: ((String) -> Unit)? = null,
     onDownloadAll: ((List<OnlineSong>) -> Unit)? = null,
+    matchingProgress: Float? = null,
     modifier: Modifier = Modifier
 ) {
     val fallbackTracks = remember(title) {
         List(8) { index -> "$title Track ${index + 1}" to "Artist ${index + 1}" }
     }
-    val heroArtwork = liveSongs.firstOrNull()?.artworkUrl
-        ?: ArtworkSmartCache.get("playlist:$title")
+    val heroArtwork = liveSongs.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl
+        ?: ArtworkSmartCache.get("playlist:$title")?.takeIf { it.isNotBlank() }
         ?: ArtworkSmartCache.get(title)
 
     if (com.aman.auramusic.ui.theme.engine.ThemeProvider.tokens.preset == com.aman.auramusic.ui.theme.engine.ThemePreset.SPOTIFY) {
         com.aman.auramusic.ui.themes.spotify.SpotifyCollection(
             title, subtitle, heroArtwork, liveSongs, isLoading, contentPadding, onBack,
-            isSavedInLibrary, onToggleSaveInLibrary, onOnlineSongClick, onMoreClick, modifier
+            isSavedInLibrary, onToggleSaveInLibrary, onOnlineSongClick, onMoreClick, modifier,
+            matchingProgress = matchingProgress
         )
         return
     }
@@ -631,7 +633,8 @@ fun PlaylistDetailPage(
         title, subtitle, heroArtwork, liveSongs, isLoading, contentPadding, onBack,
         isSavedInLibrary, onToggleSaveInLibrary, onOnlineSongClick, onMoreClick, modifier,
         openArtist = onArtistClick,
-        onDownloadAll = onDownloadAll
+        onDownloadAll = onDownloadAll,
+        matchingProgress = matchingProgress
     )
     return
     @Suppress("UNREACHABLE_CODE")
@@ -1492,7 +1495,7 @@ fun LibraryCollectionPage(
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Icon(Icons.Rounded.Add, contentDescription = null, tint = AppleMusicTokens.TextPrimary, modifier = Modifier.size(18.dp))
-                            Text("Import YT Link", color = AppleMusicTokens.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Import Link", color = AppleMusicTokens.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -1529,7 +1532,7 @@ fun LibraryCollectionPage(
                         androidx.compose.material3.OutlinedTextField(
                             value = importUrl,
                             onValueChange = { importUrl = it },
-                            placeholder = { Text("Spotify or YouTube Music link", fontSize = 13.sp) },
+                            placeholder = { Text("Spotify, Apple Music, or YouTube link", fontSize = 13.sp) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )

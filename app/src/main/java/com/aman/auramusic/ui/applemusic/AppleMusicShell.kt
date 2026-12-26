@@ -52,6 +52,7 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
@@ -71,9 +72,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -116,6 +119,7 @@ import com.aman.auramusic.online.network.repository.OnlineMusicRepository
 import com.aman.auramusic.online.network.repository.YouTubeArtistRepositoryImpl
 import com.aman.auramusic.online.player.OnlinePlaybackManagerHolder
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -212,6 +216,7 @@ fun AppleMusicShell(
 
     val likedSongs = remember { mutableStateListOf<OnlineSong>().apply { addAll(AppleMusicLibraryStore.loadSongs(context, "liked_songs")) } }
     val recentlyPlayedSongs = remember { mutableStateListOf<OnlineSong>().apply { addAll(AppleMusicLibraryStore.loadSongs(context, "recent_songs")) } }
+    val recentTimestamps = remember { androidx.compose.runtime.mutableStateMapOf<String, Long>().apply { putAll(AppleMusicLibraryStore.loadRecentTimestamps(context)) } }
     val librarySongs = remember { mutableStateListOf<OnlineSong>().apply { addAll(AppleMusicLibraryStore.loadSongs(context, "library_songs")) } }
     val libraryAlbums = remember { mutableStateListOf<Pair<String, String>>().apply { addAll(AppleMusicLibraryStore.loadPairs(context, "library_albums")) } }
     val libraryPlaylists = remember { mutableStateListOf<Pair<String, String>>().apply { addAll(AppleMusicLibraryStore.loadPairs(context, "library_playlists")) } }
@@ -312,6 +317,9 @@ fun AppleMusicShell(
     LaunchedEffect(recentlyPlayedSongs.toList()) {
         AppleMusicLibraryStore.saveSongs(context, "recent_songs", recentlyPlayedSongs)
     }
+    LaunchedEffect(recentTimestamps.toMap()) {
+        AppleMusicLibraryStore.saveRecentTimestamps(context, recentTimestamps)
+    }
     LaunchedEffect(librarySongs.toList()) {
         AppleMusicLibraryStore.saveSongs(context, "library_songs", librarySongs)
     }
@@ -338,6 +346,35 @@ fun AppleMusicShell(
     var isDetailLoading by remember { mutableStateOf(false) }
 
     val playCounts = remember(context) { context.getSharedPreferences("library_play_counts",android.content.Context.MODE_PRIVATE) }
+    val offlineFolderMap = remember(rawDeviceSongs) {
+        rawDeviceSongs.associate { "local_" + it.id to audioFolder(it.filePath) }
+    }
+    val likedSnapshot = likedSongs.toList()
+    val recentSnapshot = recentlyPlayedSongs.toList()
+    val offlineData = remember(offlineTracks, likedSnapshot, recentSnapshot, offlineFolderMap) {
+        buildOfflineLibraryData(
+            offlineTracks = offlineTracks,
+            likedSongs = likedSnapshot,
+            recentlyPlayedSongs = recentSnapshot,
+            playCounts = playCounts,
+            folderMap = offlineFolderMap
+        )
+    }
+    LaunchedEffect(localOnlyMode, offlineData) {
+        if (!localOnlyMode) return@LaunchedEffect
+        offlineData.albums.forEach { alb ->
+            if (alb.artworkUrl.isNotBlank()) ArtworkSmartCache.put("playlist:${alb.title}", alb.artworkUrl)
+        }
+        offlineData.moodMixes.forEach { mix ->
+            if (mix.artworkUrl.isNotBlank()) ArtworkSmartCache.put("playlist:${mix.title}", mix.artworkUrl)
+        }
+        offlineData.folders.forEach { folder ->
+            if (folder.artworkUrl.isNotBlank()) ArtworkSmartCache.put("playlist:${folder.name}", folder.artworkUrl)
+        }
+        offlineData.artists.forEach { art ->
+            if (art.artworkUrl.isNotBlank()) ArtworkSmartCache.put("artist:${art.name}", art.artworkUrl)
+        }
+    }
     var countedId by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(playbackState.currentSong?.id,playbackState.isPlaying) {
         val song = playbackState.currentSong ?: return@LaunchedEffect
@@ -348,10 +385,13 @@ fun AppleMusicShell(
     }
     LaunchedEffect(playbackState.currentSong?.id) {
         val song = playbackState.currentSong ?: return@LaunchedEffect
+        val now = System.currentTimeMillis()
         recentlyPlayedSongs.removeAll { it.id == song.id }
         recentlyPlayedSongs.add(0, song)
+        recentTimestamps[song.id] = now
         if (recentlyPlayedSongs.size > 100) {
-            recentlyPlayedSongs.removeAt(recentlyPlayedSongs.lastIndex)
+            val dropped = recentlyPlayedSongs.removeAt(recentlyPlayedSongs.lastIndex)
+            recentTimestamps.remove(dropped.id)
         }
     }
 
@@ -396,6 +436,8 @@ fun AppleMusicShell(
     val spotifyReturned by com.aman.auramusic.spotify.SpotifyAccount.returned.collectAsState()
     LaunchedEffect(spotifyReturned) { if (spotifyReturned) openSettings = true }
     var openPartyMode by remember { mutableStateOf(false) }
+    var showSleepTimerMenu by remember { mutableStateOf(false) }
+    var selectedSleepPreset by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     var homeResetTrigger by remember { androidx.compose.runtime.mutableIntStateOf(0) }
 
     fun syncYouTubeAccountLibrary(accessToken: String) {
@@ -461,68 +503,21 @@ fun AppleMusicShell(
         if (!localOnlyMode && song.source != AudioSource.LOCAL && options.getBoolean("download",false))
             coroutineScope.launch { downloadCoordinator.requestDownload(song) }
     }
-    var appleImport by remember { mutableStateOf(false) }
-    LaunchedEffect(localOnlyMode) { if (localOnlyMode) appleImport = false }
-    var spotifyImport by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var spotifyImportPreloaded by remember { mutableStateOf<Pair<ImportList, String>?>(null) }
-    fun handleSmartYtmImport(url: String, customTitle: String) {
-        if (url.contains("spotify.com/", true) || url.startsWith("spotify:", true) || url.contains("spotify.link/", true)) {
-            spotifyImport = url to customTitle
-            return
-        }
-        val parsed = pipedService.parseSmartYtmLink(url)
-        if (parsed == null) {
-            android.widget.Toast.makeText(context, "Unrecognized YouTube / YTM link", android.widget.Toast.LENGTH_SHORT).show()
-            return
-        }
-        coroutineScope.launch {
-            when (parsed) {
-                is PipedService.SmartYtmLink.Song -> {
-                    val song = OnlineSong(
-                        id = parsed.videoId,
-                        title = customTitle.ifBlank { "YouTube Track (${parsed.videoId})" },
-                        artist = "YouTube Music",
-                        artworkUrl = "https://i.ytimg.com/vi/${parsed.videoId}/hqdefault.jpg",
-                        source = AudioSource.YOUTUBE
-                    )
-                    if (librarySongs.none { it.id == song.id }) {
-                        librarySongs.add(0, song)
-                    }
-                    android.widget.Toast.makeText(context, "Added song to Library", android.widget.Toast.LENGTH_SHORT).show()
-                }
-                is PipedService.SmartYtmLink.Album -> {
-                    val (pl, tracks) = pipedService.fetchPlaylistDetails(parsed.browseId, null)
-                    val finalTitle = customTitle.ifBlank { pl.title }
-                    AppleMusicLibraryStore.saveImportedBrowseId(context, finalTitle, pl.id)
-                    ArtworkSmartCache.put("playlist:$finalTitle", pl.artworkUrl.ifBlank { tracks.firstOrNull()?.artworkUrl })
-                    AppleMusicLibraryStore.saveArtworkCache(context, ArtworkSmartCache.snapshot())
-                    val item = finalTitle to "YouTube Music Album"
-                    if (libraryAlbums.none { it.first.equals(finalTitle, ignoreCase = true) }) {
-                        libraryAlbums.add(0, item)
-                    }
-                    android.widget.Toast.makeText(context, "Added album: $finalTitle", android.widget.Toast.LENGTH_SHORT).show()
-                }
-                is PipedService.SmartYtmLink.Playlist -> {
-                    val (pl, tracks) = pipedService.fetchPlaylistDetails(parsed.browseId, null)
-                    val finalTitle = customTitle.ifBlank { pl.title }
-                    AppleMusicLibraryStore.saveImportedBrowseId(context, finalTitle, pl.id)
-                    ArtworkSmartCache.put("playlist:$finalTitle", pl.artworkUrl.ifBlank { tracks.firstOrNull()?.artworkUrl })
-                    AppleMusicLibraryStore.saveArtworkCache(context, ArtworkSmartCache.snapshot())
-                    val item = finalTitle to "YouTube Music"
-                    if (libraryPlaylists.none { it.first.equals(finalTitle, ignoreCase = true) }) {
-                        libraryPlaylists.add(0, item)
-                    }
-                    android.widget.Toast.makeText(context, "Added playlist: $finalTitle", android.widget.Toast.LENGTH_SHORT).show()
-                }
-                is PipedService.SmartYtmLink.Artist -> {
-                    val name = customTitle.ifBlank { parsed.idOrHandle }
-                    val item = name to "YouTube Music Artist"
-                    if (libraryArtists.none { it.first.equals(name, ignoreCase = true) }) {
-                        libraryArtists.add(0, item)
-                    }
-                    android.widget.Toast.makeText(context, "Added artist: $name", android.widget.Toast.LENGTH_SHORT).show()
-                }
-            }
+    var importSheetApple by remember { mutableStateOf<Boolean?>(null) }
+    var liveImportKey by remember { mutableStateOf<String?>(null) }
+    var liveImportSubtitle by remember { mutableStateOf<String?>(null) }
+    var liveImportProgress by remember { mutableStateOf<Float?>(null) }
+    var liveImportJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { liveImportJob?.cancel() }
+    }
+    LaunchedEffect(localOnlyMode) {
+        if (localOnlyMode) {
+            importSheetApple = null
+            liveImportJob?.cancel()
+            liveImportKey = null
+            liveImportSubtitle = null
+            liveImportProgress = null
         }
     }
 
@@ -931,11 +926,264 @@ fun AppleMusicShell(
         }
     }
     var openLibraryCategory by remember { mutableStateOf<String?>(null) }
+    fun openImportedPlaylist(item: Pair<String, String>, tracks: List<OnlineSong> = emptyList(), loading: Boolean = false) {
+        detailSongs = tracks
+        isDetailLoading = loading
+        openSettings = false
+        openPartyMode = false
+        openArtist = null
+        artistBackStack.clear()
+        openSection = null
+        openChart = null
+        browseStack.clear()
+        openLibraryCategory = null
+        selectedTab = AppleMusicTab.LIBRARY
+        openPlaylist = item
+    }
+    fun startLiveImportList(
+        list: ImportList,
+        isApple: Boolean,
+        customTitle: String = "",
+        artworkOverride: String = ""
+    ) {
+        liveImportJob?.cancel()
+        val provider = if (isApple) "Apple Music" else "Spotify"
+        val finalTitle = customTitle.ifBlank { list.title }.ifBlank { "$provider Playlist" }
+        val coverArt = artworkOverride.ifBlank { list.artwork }
+        if (coverArt.isNotBlank()) {
+            ArtworkSmartCache.put("playlist:$finalTitle", coverArt)
+            AppleMusicLibraryStore.saveArtworkCache(context, ArtworkSmartCache.snapshot())
+        }
+        val working = list.tracks.mapIndexed { i, track ->
+            OnlineSong(
+                id = "${IMPORT_PENDING_PREFIX}$i",
+                title = track.title,
+                artist = track.artist,
+                album = finalTitle,
+                artworkUrl = coverArt,
+                durationSeconds = track.seconds,
+                source = AudioSource.YOUTUBE,
+                extractorTier = "Matching…"
+            )
+        }.toMutableList()
+        val total = list.tracks.size
+        liveImportKey = finalTitle
+        liveImportSubtitle = if (total > 0) "$provider · Matching 0/$total…" else "$provider · 0 tracks"
+        liveImportProgress = if (total > 0) 0f else null
+        openImportedPlaylist(finalTitle to "$provider · $total tracks", working.toList(), loading = false)
+        if (total == 0) return
+
+        liveImportJob = coroutineScope.launch {
+            var done = 0
+            var matched = 0
+            val matchedMap = linkedMapOf<Int, OnlineSong>()
+            fun syncSavedIfPresent(finalPass: Boolean) {
+                val idx = libraryPlaylists.indexOfFirst { it.first.equals(finalTitle, ignoreCase = true) }
+                if (idx >= 0) {
+                    val savedMatches = matchedMap.entries.sortedBy { it.key }.map { it.value }.distinctBy { it.id }
+                    if (savedMatches.isNotEmpty()) {
+                        AppleMusicLibraryStore.saveSongs(context, "custom_playlist_$finalTitle", savedMatches)
+                        val label = if (finalPass) "$provider · ${savedMatches.size} tracks" else "$provider · Matching $done/$total…"
+                        libraryPlaylists[idx] = finalTitle to label
+                    }
+                }
+            }
+            list.tracks.indices.chunked(3).forEach { batch ->
+                val batchResults = batch.map { i ->
+                    async(kotlinx.coroutines.Dispatchers.IO) {
+                        val track = list.tracks[i]
+                        val query = track.title + " " + track.artist.substringBefore(',').substringBefore(';')
+                        val found = try {
+                            SpotifyPlaylistSource.match(track, repository.searchImportCandidates(query))
+                                ?: SpotifyPlaylistSource.match(track, repository.search(query, AudioSource.JIOSAAVN))
+                        } catch (cancel: kotlinx.coroutines.CancellationException) {
+                            throw cancel
+                        } catch (_: Exception) {
+                            null
+                        }
+                        i to found
+                    }
+                }.awaitAll()
+                batchResults.forEach { (i, found) ->
+                    done++
+                    if (found != null) {
+                        matched++
+                        matchedMap[i] = found
+                        working[i] = found
+                    } else {
+                        working[i] = working[i].copy(extractorTier = "Not found")
+                    }
+                }
+                val isSavedNow = libraryPlaylists.any { it.first.equals(finalTitle, ignoreCase = true) }
+                if (!isSavedNow && openPlaylist?.first != finalTitle) {
+                    return@launch
+                }
+                if (liveImportKey == finalTitle) {
+                    detailSongs = working.toList()
+                    liveImportSubtitle = "$provider · Matching $done/$total… ($matched matched)"
+                    liveImportProgress = done.toFloat() / total.coerceAtLeast(1)
+                }
+                syncSavedIfPresent(finalPass = false)
+            }
+            val finalArt = coverArt.ifBlank { matchedMap.values.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl.orEmpty() }
+            if (finalArt.isNotBlank()) {
+                ArtworkSmartCache.put("playlist:$finalTitle", finalArt)
+                AppleMusicLibraryStore.saveArtworkCache(context, ArtworkSmartCache.snapshot())
+            }
+            if (liveImportKey == finalTitle) {
+                detailSongs = working.toList()
+                liveImportProgress = null
+                liveImportSubtitle = "$provider · $matched of $total tracks"
+            }
+            syncSavedIfPresent(finalPass = true)
+        }
+    }
+    fun handleSmartYtmImport(url: String, customTitle: String) {
+        val trimmed = url.trim()
+        if (isSpotifyImportLink(trimmed)) {
+            if (SpotifyPlaylistSource.id(trimmed) == null) {
+                importSheetApple = false
+                android.widget.Toast.makeText(context, "Paste a public Spotify playlist link", android.widget.Toast.LENGTH_SHORT).show()
+                return
+            }
+            liveImportJob?.cancel()
+            val placeholder = customTitle.ifBlank { "Spotify Playlist" }
+            liveImportKey = placeholder
+            liveImportSubtitle = "Spotify · Loading tracks…"
+            liveImportProgress = 0f
+            openImportedPlaylist(placeholder to "Spotify", emptyList(), loading = true)
+            liveImportJob = coroutineScope.launch {
+                val loaded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching { SpotifyPlaylistSource.preview(trimmed) }.getOrNull()
+                }
+                if (loaded != null && loaded.tracks.isNotEmpty()) {
+                    startLiveImportList(loaded, isApple = false, customTitle = customTitle)
+                } else {
+                    liveImportKey = null
+                    liveImportSubtitle = null
+                    liveImportProgress = null
+                    isDetailLoading = false
+                    if (openPlaylist?.first == placeholder) openPlaylist = null
+                    android.widget.Toast.makeText(context, "Couldn't load Spotify playlist. Make sure it's public.", android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+            return
+        }
+        val appleParsed = applePlaylistLink(trimmed)
+        if (appleParsed != null) {
+            liveImportJob?.cancel()
+            val placeholder = customTitle.ifBlank { "Apple Music Playlist" }
+            liveImportKey = placeholder
+            liveImportSubtitle = "Apple Music · Loading tracks…"
+            liveImportProgress = 0f
+            openImportedPlaylist(placeholder to "Apple Music", emptyList(), loading = true)
+            liveImportJob = coroutineScope.launch {
+                val page = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching { appleChartsRepository.fetchChartPlaylist(appleParsed.first, appleParsed.second) }.getOrNull()
+                }
+                if (page != null && page.tracks.isNotEmpty()) {
+                    val list = ImportList(
+                        title = page.title.ifBlank { "Apple Music Playlist" },
+                        tracks = page.tracks.map { ImportTrack(it.title, it.artist, it.durationSeconds) },
+                        skipped = 0,
+                        preview = true,
+                        artwork = page.artworkUrl
+                    )
+                    startLiveImportList(list, isApple = true, customTitle = customTitle)
+                } else {
+                    liveImportKey = null
+                    liveImportSubtitle = null
+                    liveImportProgress = null
+                    isDetailLoading = false
+                    if (openPlaylist?.first == placeholder) openPlaylist = null
+                    android.widget.Toast.makeText(context, "Couldn't load Apple Music playlist. Make sure it's public.", android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+            return
+        }
+        val parsed = pipedService.parseSmartYtmLink(trimmed)
+        if (parsed == null) {
+            android.widget.Toast.makeText(context, "Unrecognized Spotify, Apple Music, or YouTube link", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        coroutineScope.launch {
+            when (parsed) {
+                is PipedService.SmartYtmLink.Song -> {
+                    val song = OnlineSong(
+                        id = parsed.videoId,
+                        title = customTitle.ifBlank { "YouTube Track (${parsed.videoId})" },
+                        artist = "YouTube Music",
+                        artworkUrl = "https://i.ytimg.com/vi/${parsed.videoId}/hqdefault.jpg",
+                        source = AudioSource.YOUTUBE
+                    )
+                    if (librarySongs.none { it.id == song.id }) {
+                        librarySongs.add(0, song)
+                    }
+                    android.widget.Toast.makeText(context, "Added song to Library", android.widget.Toast.LENGTH_SHORT).show()
+                }
+                is PipedService.SmartYtmLink.Album -> {
+                    liveImportJob?.cancel()
+                    val placeholder = customTitle.ifBlank { "YouTube Album" }
+                    liveImportKey = placeholder
+                    liveImportSubtitle = "YouTube Music · Loading tracks…"
+                    liveImportProgress = null
+                    openImportedPlaylist(placeholder to "YouTube Music Album", emptyList(), loading = true)
+                    val (pl, tracks) = pipedService.fetchPlaylistDetails(parsed.browseId, null)
+                    val finalTitle = customTitle.ifBlank { pl.title }.ifBlank { "YouTube Album" }
+                    AppleMusicLibraryStore.saveImportedBrowseId(context, finalTitle, pl.id.ifBlank { parsed.browseId })
+                    if (tracks.isNotEmpty()) {
+                        AppleMusicLibraryStore.saveSongs(context, "custom_playlist_$finalTitle", tracks)
+                    }
+                    ArtworkSmartCache.put("playlist:$finalTitle", pl.artworkUrl.ifBlank { tracks.firstOrNull()?.artworkUrl })
+                    AppleMusicLibraryStore.saveArtworkCache(context, ArtworkSmartCache.snapshot())
+                    val item = finalTitle to if (tracks.isNotEmpty()) "YouTube Music Album · ${tracks.size} tracks" else "YouTube Music Album"
+                    val idx = libraryAlbums.indexOfFirst { it.first.equals(finalTitle, ignoreCase = true) }
+                    if (idx >= 0) libraryAlbums[idx] = item else libraryAlbums.add(0, item)
+                    liveImportKey = null
+                    liveImportSubtitle = null
+                    liveImportProgress = null
+                    openImportedPlaylist(item, tracks, loading = false)
+                }
+                is PipedService.SmartYtmLink.Playlist -> {
+                    liveImportJob?.cancel()
+                    val placeholder = customTitle.ifBlank { "YouTube Playlist" }
+                    liveImportKey = placeholder
+                    liveImportSubtitle = "YouTube Music · Loading tracks…"
+                    liveImportProgress = null
+                    openImportedPlaylist(placeholder to "YouTube Music", emptyList(), loading = true)
+                    val (pl, tracks) = pipedService.fetchPlaylistDetails(parsed.browseId, null)
+                    val finalTitle = customTitle.ifBlank { pl.title }.ifBlank { "YouTube Playlist" }
+                    AppleMusicLibraryStore.saveImportedBrowseId(context, finalTitle, pl.id.ifBlank { parsed.browseId })
+                    if (tracks.isNotEmpty()) {
+                        AppleMusicLibraryStore.saveSongs(context, "custom_playlist_$finalTitle", tracks)
+                    }
+                    ArtworkSmartCache.put("playlist:$finalTitle", pl.artworkUrl.ifBlank { tracks.firstOrNull()?.artworkUrl })
+                    AppleMusicLibraryStore.saveArtworkCache(context, ArtworkSmartCache.snapshot())
+                    val item = finalTitle to if (tracks.isNotEmpty()) "YouTube Music · ${tracks.size} tracks" else "YouTube Music"
+                    val idx = libraryPlaylists.indexOfFirst { it.first.equals(finalTitle, ignoreCase = true) }
+                    if (idx >= 0) libraryPlaylists[idx] = item else libraryPlaylists.add(0, item)
+                    liveImportKey = null
+                    liveImportSubtitle = null
+                    liveImportProgress = null
+                    openImportedPlaylist(item, tracks, loading = false)
+                }
+                is PipedService.SmartYtmLink.Artist -> {
+                    val name = customTitle.ifBlank { parsed.idOrHandle }
+                    val item = name to "YouTube Music Artist"
+                    if (libraryArtists.none { it.first.equals(name, ignoreCase = true) }) {
+                        libraryArtists.add(0, item)
+                    }
+                    android.widget.Toast.makeText(context, "Added artist: $name", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
     var optionsTrack by remember { mutableStateOf<Pair<String, String>?>(null) }
     var optionsCollectionSongs by remember { mutableStateOf<List<OnlineSong>>(emptyList()) }
     var playlistPickerSong by remember { mutableStateOf<OnlineSong?>(null) }
     var newPlaylistPromptSong by remember { mutableStateOf<OnlineSong?>(null) }
-    val downloadAllTracks: (List<OnlineSong>) -> Unit = { batch ->
+    val downloadAllTracks: (List<OnlineSong>) -> Unit = { rawBatch ->
+        val batch = rawBatch.filterNot(::isImportPendingSong)
         if (batch.isNotEmpty()) {
             android.widget.Toast.makeText(
                 context,
@@ -958,10 +1206,54 @@ fun AppleMusicShell(
         }
     }
 
-    LaunchedEffect(openPlaylist, openArtist, localOnlyMode) {
-        if (localOnlyMode) return@LaunchedEffect
+    LaunchedEffect(openPlaylist, openArtist, localOnlyMode, offlineData) {
         val artist = openArtist
         val playlist = openPlaylist
+        if (localOnlyMode) {
+            isDetailLoading = false
+            if (artist != null) {
+                val matched = offlineData.artistSongs(artist)
+                detailSongs = matched
+                artistAlbums = matched
+                    .groupBy { it.album.trim().ifBlank { "Unknown album" } }
+                    .map { (alb, list) ->
+                        OnlinePlaylist(
+                            id = "offline_album:$alb",
+                            title = alb,
+                            subtitle = "${list.size} songs",
+                            artworkUrl = list.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl.orEmpty()
+                        )
+                    }
+                artistPortraitUrl = offlineData.artists.firstOrNull { it.name.equals(artist, ignoreCase = true) }?.artworkUrl?.ifBlank { null }
+                    ?: matched.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl
+                artistBio = null
+                artistAudience = "${matched.size} offline song${if (matched.size == 1) "" else "s"} · ${artistAlbums.size} album${if (artistAlbums.size == 1) "" else "s"}"
+                artistSimilarArtists = emptyList()
+            } else if (playlist != null) {
+                artistPortraitUrl = null
+                val title = playlist.first
+                val resolved = when (title) {
+                    "Liked Songs" -> offlineData.liked
+                    "Songs" -> offlineData.allTracks
+                    "Recently Played" -> offlineData.recentlyPlayed
+                    "Recently Added" -> offlineData.recentlyAdded
+                    "Heavy Rotation" -> offlineData.heavyRotation
+                    else -> offlineData.moodForTitle(title)?.songs
+                        ?: offlineData.albumForTitle(title)?.songs
+                        ?: offlineData.folderForName(title)?.songs
+                        ?: run {
+                            val saved = AppleMusicLibraryStore.loadSongs(context, "custom_playlist_$title")
+                            val byId = offlineTracks.associateBy { it.id }
+                            val byKey = offlineTracks.associateBy { "${it.title.trim().lowercase()}|${it.artist.trim().lowercase()}" }
+                            saved.mapNotNull { s ->
+                                byId[s.id] ?: byKey["${s.title.trim().lowercase()}|${s.artist.trim().lowercase()}"]
+                            }
+                        }
+                }
+                detailSongs = resolved
+            }
+            return@LaunchedEffect
+        }
         if (artist != null) {
             isDetailLoading = true
             detailSongs = emptyList()
@@ -994,6 +1286,10 @@ fun AppleMusicShell(
             AppleMusicLibraryStore.saveArtworkCache(context, ArtworkSmartCache.snapshot())
             isDetailLoading = false
         } else if (playlist != null) {
+            if (liveImportKey == playlist.first) return@LaunchedEffect
+            liveImportKey = null
+            liveImportSubtitle = null
+            liveImportProgress = null
             artistPortraitUrl = null
             if (playlist.first == "Liked Songs") {
                 detailSongs = likedSongs.toList()
@@ -1049,8 +1345,32 @@ fun AppleMusicShell(
     var searchAlbumResults by remember { mutableStateOf<List<OnlinePlaylist>>(emptyList()) }
     var isSearching by remember { mutableStateOf(false) }
 
-    LaunchedEffect(searchQuery, localOnlyMode) {
-        if (localOnlyMode) return@LaunchedEffect
+    LaunchedEffect(searchQuery, localOnlyMode, offlineData) {
+        if (localOnlyMode) {
+            if (searchQuery.isBlank()) {
+                searchResults = emptyList()
+                searchAlbumResults = emptyList()
+            } else {
+                val matched = offlineData.songsForQuery(searchQuery, offlineFolderMap)
+                searchResults = matched
+                searchAlbumResults = offlineData.albums
+                    .filter { alb ->
+                        alb.title.contains(searchQuery, ignoreCase = true) ||
+                            alb.artist.contains(searchQuery, ignoreCase = true) ||
+                            alb.songs.any { s -> matched.any { it.id == s.id } }
+                    }
+                    .map { alb ->
+                        OnlinePlaylist(
+                            id = "offline_album:${alb.title}",
+                            title = alb.title,
+                            subtitle = listOfNotNull(alb.artist.takeIf { it.isNotBlank() }, "${alb.songs.size} songs").joinToString(" · "),
+                            artworkUrl = alb.artworkUrl
+                        )
+                    }
+            }
+            isSearching = false
+            return@LaunchedEffect
+        }
         if (searchQuery.isBlank()) {
             searchResults = emptyList()
             searchAlbumResults = emptyList()
@@ -1093,17 +1413,30 @@ fun AppleMusicShell(
     }
 
     val playYouTubeQuery: (String, String) -> Unit = { title, artist ->
-        coroutineScope.launch {
-            val query = "$title $artist".trim()
-            val results = runCatching {
-                repository.search(query, AudioSource.YOUTUBE)
-            }.getOrDefault(emptyList())
-            val first = results.firstOrNull()
-            if (first != null) {
+        if (localOnlyMode) {
+            val match = offlineTracks.firstOrNull {
+                it.title.equals(title, ignoreCase = true) &&
+                    (artist.isBlank() || it.artist.contains(artist, ignoreCase = true))
+            } ?: offlineTracks.firstOrNull { it.title.contains(title, ignoreCase = true) }
+            if (match != null) {
                 playbackManager.setStreamingEngine(StreamingEngine.RIPLAY)
-                requestPlayback(first, results)
+                requestPlayback(match, offlineTracks)
             } else {
-                android.widget.Toast.makeText(context, "Could not find \"$title\" to play", android.widget.Toast.LENGTH_SHORT).show()
+                android.widget.Toast.makeText(context, "\"$title\" is not available offline", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            coroutineScope.launch {
+                val query = "$title $artist".trim()
+                val results = runCatching {
+                    repository.search(query, AudioSource.YOUTUBE)
+                }.getOrDefault(emptyList())
+                val first = results.firstOrNull()
+                if (first != null) {
+                    playbackManager.setStreamingEngine(StreamingEngine.RIPLAY)
+                    requestPlayback(first, results)
+                } else {
+                    android.widget.Toast.makeText(context, "Could not find \"$title\" to play", android.widget.Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }
@@ -1394,12 +1727,13 @@ fun AppleMusicShell(
         val spotifyDock = activeThemeTokens.preset == ThemePreset.SPOTIFY && activeNavStyle == AuraNavStyle.YtMusic
         val themedDock = spotifyDock
         val hideThemedDock = themedDock && WindowInsets.ime.getBottom(LocalDensity.current) > 0
+        val hideDock = hideThemedDock || openSettings
         val configuration = androidx.compose.ui.platform.LocalConfiguration.current
         val wideDock = themedDock && configuration.screenWidthDp >= 680 &&
             configuration.screenWidthDp > configuration.screenHeightDp
         var dockHeight by remember(appleDock, spotifyDock, wideDock) { mutableStateOf(0) }
         val reservedHeight = with(LocalDensity.current) {
-            if (wideDock && !hideThemedDock) dockHeight.toDp().coerceAtLeast(68.dp) else 0.dp
+            if (wideDock && !hideDock) dockHeight.toDp().coerceAtLeast(68.dp) else 0.dp
         }
         val usesFloatingNav = activeNavStyle.floating
         val canCollapseDock = activeNavStyle.floating && studio.flag("g.collapse", activeNavTuning.scrollCollapse)
@@ -1407,10 +1741,10 @@ fun AppleMusicShell(
             activeNavTuning.background == NavBackground.Translucent ||
             activeThemeTokens.preset == ThemePreset.APPLE_MUSIC
         val glassBackdropState = rememberGlassBackdropState(
-            enabled = !themedDock && needsBackdropGlass && !isPlayerExpanded && !openNavigationStudio,
+            enabled = !themedDock && needsBackdropGlass && !isPlayerExpanded && !openNavigationStudio && !openSettings,
             allowOutsideThemePreset = activeNavStyle.floating || activeThemeTokens.preset == ThemePreset.APPLE_MUSIC
         )
-        glassBackdropState.sampling = !themedDock && needsBackdropGlass && !isPlayerExpanded && !openNavigationStudio
+        glassBackdropState.sampling = !themedDock && needsBackdropGlass && !isPlayerExpanded && !openNavigationStudio && !openSettings
         var playerPopupOpen by remember { mutableStateOf(false) }
         val playerBackdropState = rememberGlassBackdropState(
             enabled = isPlayerExpanded && activeThemeTokens.preset == ThemePreset.APPLE_MUSIC,
@@ -1457,8 +1791,14 @@ fun AppleMusicShell(
                 )
             )
     ) {
+        val navBarInsetBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val bottomOverlayPadding = PaddingValues(
-            bottom = if (hideThemedDock || wideDock) 12.dp else if (themedDock && dockHeight > 0) with(LocalDensity.current) { dockHeight.toDp() + 10.dp } else (activeNavTuning.heightDp + if (usesFloatingNav) 104 else 86).dp
+            bottom = when {
+                openSettings -> navBarInsetBottom
+                hideThemedDock || wideDock -> 12.dp
+                themedDock && dockHeight > 0 -> with(LocalDensity.current) { dockHeight.toDp() + 10.dp }
+                else -> (activeNavTuning.heightDp + if (usesFloatingNav) 104 else 86).dp
+            }
         )
         val activeArtist = openArtist
         val activePlaylist = openPlaylist
@@ -1655,39 +1995,62 @@ fun AppleMusicShell(
                 onDisconnectYouTube = { authManager.disconnectYouTube() },
                 onDownloadFolder = { openSettings = false; selectedTab = AppleMusicTab.LIBRARY; openLibraryCategory = "Downloaded" },
                 onClearAllDownloads = { downloadCoordinator.clearAllDownloads() },
-                onAppleImport = { appleImport = true },
-                onSpotifyImport = { spotifyImport = "" to "" },
+                onAppleImport = { importSheetApple = true },
+                onSpotifyImport = { importSheetApple = false },
                 onImportSpotifyPlaylist = { playlist ->
                     if (playlist.tracks.isEmpty() && !playlist.tracksLoaded) {
-                        spotifyImport = ("spotify:playlist:" + playlist.id) to playlist.name
-                    }
-                    val tracks = playlist.tracks.map { track ->
-                        ImportTrack(
-                            title = track.name,
-                            artist = track.artistText,
-                            seconds = track.durationSeconds
-                        )
-                    }
-                    if (tracks.isNotEmpty()) {
-                        spotifyImportPreloaded = ImportList(
-                            title = playlist.name,
-                            tracks = tracks,
-                            skipped = 0,
-                            preview = false
-                        ) to playlist.imageUrl
+                        handleSmartYtmImport("spotify:playlist:" + playlist.id, playlist.name)
+                    } else {
+                        val tracks = playlist.tracks.map { track ->
+                            ImportTrack(
+                                title = track.name,
+                                artist = track.artistText,
+                                seconds = track.durationSeconds
+                            )
+                        }
+                        if (tracks.isNotEmpty()) {
+                            startLiveImportList(
+                                list = ImportList(
+                                    title = playlist.name,
+                                    tracks = tracks,
+                                    skipped = 0,
+                                    preview = false,
+                                    artwork = playlist.imageUrl
+                                ),
+                                isApple = false,
+                                customTitle = playlist.name,
+                                artworkOverride = playlist.imageUrl
+                            )
+                        }
                     }
                 },
                 onOpenPartyMode = {
                     openPartyMode = true
                 },
+                partyState = partyState,
                 recentlyPlayedSongs = recentlyPlayedSongs.toList(),
                 likedCount = likedSongs.size,
                 libraryCount = librarySongs.size,
                 downloadedCount = allDownloads.count { it.statusEnum() == com.aman.auramusic.download.DownloadStatus.COMPLETED },
+                downloadedBytes = remember(allDownloads) {
+                    allDownloads
+                        .filter { it.statusEnum() == com.aman.auramusic.download.DownloadStatus.COMPLETED }
+                        .sumOf { it.totalBytes.coerceAtLeast(it.downloadedBytes) }
+                },
                 onPlaySong = { song, queue ->
                     playbackManager.setStreamingEngine(StreamingEngine.RIPLAY)
                     requestPlayback(song, queue)
-                }
+                },
+                onRemoveHistoryItem = { item ->
+                    recentlyPlayedSongs.removeAll { it.id == item.id }
+                    recentTimestamps.remove(item.id)
+                },
+                onClearHistory = {
+                    recentlyPlayedSongs.clear()
+                    recentTimestamps.clear()
+                },
+                historyTimestamps = recentTimestamps.toMap(),
+                currentTrackId = currentSong?.id
             )
             activeLibraryCategory == "Cached Audio" -> {
                 AudioCacheBrowserPage(
@@ -1699,27 +2062,24 @@ fun AppleMusicShell(
                     onBack = { openLibraryCategory = null }
                 )
             }
-            (localOnlyMode && activeLibraryCategory != "Downloaded") || activeLibraryCategory in listOf("Local","Local Songs","FLAC","History","Most Played","Recently Liked","Top Artists") -> androidx.compose.runtime.key(activeLibraryCategory) {
-                val localPage = activeLibraryCategory == null || localOnlyMode
+            activeLibraryCategory in listOf("Local","Local Songs","FLAC","History","Most Played","Recently Liked","Top Artists") -> androidx.compose.runtime.key(activeLibraryCategory) {
+                val localPage = false
                 val isDeviceOnlyCategory = activeLibraryCategory in listOf("Local", "Local Songs")
                 val source = when {
                     isDeviceOnlyCategory -> deviceOnlineSongs
-                    localPage -> offlineTracks
                     activeLibraryCategory == "FLAC" -> offlineTracks.filter { it.format.equals("flac",true) }
-                    activeLibraryCategory == "History" -> recentlyPlayedSongs.toList()
-                    activeLibraryCategory == "Recently Liked" -> likedSongs.toList()
-                    activeLibraryCategory == "Top Artists" -> (recentlyPlayedSongs + likedSongs + librarySongs + offlineTracks)
+                    activeLibraryCategory == "History" -> if (localOnlyMode) offlineData.recentlyPlayed else recentlyPlayedSongs.toList()
+                    activeLibraryCategory == "Recently Liked" -> if (localOnlyMode) offlineData.liked else likedSongs.toList()
+                    activeLibraryCategory == "Top Artists" -> (if (localOnlyMode) offlineData.allTracks else (recentlyPlayedSongs + likedSongs + librarySongs + offlineTracks))
                         .distinctBy { it.id }
                         .sortedByDescending { playCounts.getInt(it.id, 0) }
                         .distinctBy { it.artist.trim().lowercase() }
-                    activeLibraryCategory == "Most Played" -> (recentlyPlayedSongs + librarySongs + likedSongs + offlineTracks)
+                    activeLibraryCategory == "Most Played" -> (if (localOnlyMode) offlineData.allTracks else (recentlyPlayedSongs + librarySongs + likedSongs + offlineTracks))
                         .distinctBy { it.id }.filter { playCounts.getInt(it.id,0)>0 }.sortedByDescending { playCounts.getInt(it.id,0) }
                     else -> deviceOnlineSongs
                 }
-                LocalCollection(if (localPage) selectedTab else AppleMusicTab.LIBRARY, source,currentSong?.id,bottomOverlayPadding,
-                folderMap = if (localPage || activeLibraryCategory in listOf("Local","Local Songs","FLAC")) remember(rawDeviceSongs) {
-                    rawDeviceSongs.associate { "local_" + it.id to audioFolder(it.filePath) }
-                } else emptyMap(),
+                LocalCollection(AppleMusicTab.LIBRARY, source,currentSong?.id,bottomOverlayPadding,
+                folderMap = if (activeLibraryCategory in listOf("Local","Local Songs","FLAC")) offlineFolderMap else emptyMap(),
                 heading = if (localPage) null else if (isDeviceOnlyCategory) "Local Songs" else activeLibraryCategory,
                 back = if (localPage) null else ({ openLibraryCategory = null }),
                 downloads = if (localPage && selectedTab == AppleMusicTab.LIBRARY) ({ openLibraryCategory = "Downloaded" }) else null,
@@ -1798,8 +2158,8 @@ fun AppleMusicShell(
                 val targetList = if (isAlbum) libraryAlbums else libraryPlaylists
                 val isSaved = targetList.any { it.first.equals(activePlaylist.first, ignoreCase = true) }
                 val folderSongs = when (activePlaylist.first) {
-                    "Liked Songs" -> likedSongs.toList()
-                    "Songs" -> librarySongs.toList()
+                    "Liked Songs" -> if (localOnlyMode) offlineData.liked else likedSongs.toList()
+                    "Songs" -> if (localOnlyMode) offlineData.allTracks else librarySongs.toList()
                     "Downloaded" -> allDownloads
                         .filter { it.statusEnum() == com.aman.auramusic.download.DownloadStatus.COMPLETED }
                         .map { d ->
@@ -1820,9 +2180,17 @@ fun AppleMusicShell(
                 }
                 PlaylistDetailPage(
                     title = activePlaylist.first,
-                    subtitle = activePlaylist.second,
+                    subtitle = if (liveImportKey == activePlaylist.first && liveImportSubtitle != null) liveImportSubtitle!! else activePlaylist.second,
                     contentPadding = bottomOverlayPadding,
-                    onBack = { openPlaylist = null },
+                    onBack = {
+                        if (liveImportKey == activePlaylist.first && !isSaved) {
+                            liveImportJob?.cancel()
+                            liveImportKey = null
+                            liveImportSubtitle = null
+                            liveImportProgress = null
+                        }
+                        openPlaylist = null
+                    },
                     onSongClick = { title, artist ->
                         playYouTubeQuery(title, artist)
                     },
@@ -1836,127 +2204,68 @@ fun AppleMusicShell(
                             if (idx >= 0) {
                                 targetList.removeAt(idx)
                             } else {
-                                targetList.add(0, activePlaylist)
+                                val matched = folderSongs.filterNot(::isImportPendingSong)
+                                if (matched.isNotEmpty()) {
+                                    AppleMusicLibraryStore.saveSongs(context, "custom_playlist_${activePlaylist.first}", matched)
+                                }
+                                val savedSubtitle = if (liveImportKey == activePlaylist.first && matched.isNotEmpty()) {
+                                    "${activePlaylist.second.substringBefore(" · ").ifBlank { "Playlist" }} · ${matched.size} tracks"
+                                } else {
+                                    activePlaylist.second
+                                }
+                                targetList.add(0, activePlaylist.first to savedSubtitle)
+                                android.widget.Toast.makeText(context, "Saved to Library", android.widget.Toast.LENGTH_SHORT).show()
                             }
                         }
                     },
                     onOnlineSongClick = { song, queue ->
-                        playbackManager.setStreamingEngine(StreamingEngine.RIPLAY)
-                        requestPlayback(song, queue)
+                        if (isImportPendingSong(song)) {
+                            playYouTubeQuery(song.title, song.artist)
+                        } else {
+                            playbackManager.setStreamingEngine(StreamingEngine.RIPLAY)
+                            val playable = queue.filterNot(::isImportPendingSong).ifEmpty { listOf(song) }
+                            requestPlayback(song, playable)
+                        }
                     },
                     onMoreClick = { title, artist ->
                         optionsTrack = title to artist
                     },
                     onArtistClick = { navigateToArtist(it) },
-                    onDownloadAll = downloadAllTracks
+                    onDownloadAll = downloadAllTracks,
+                    matchingProgress = if (liveImportKey == activePlaylist.first) liveImportProgress else null
                 )
             }
-            activeLibraryCategory != null -> when (activeLibraryCategory) {
-                "Albums" -> LibraryCollectionPage(
-                    title = "Albums",
-                    itemsList = libraryAlbums.toList(),
-                    contentPadding = bottomOverlayPadding,
-                    onBack = { openLibraryCategory = null },
-                    onItemClick = { title, sub -> openPlaylist = title to sub },
-                    onRemoveItem = { libraryAlbums.remove(it) },
-                    onImportLink = { url, customTitle ->
-                        handleSmartYtmImport(url, customTitle)
-                    }
-                )
-                "Playlists" -> LibraryCollectionPage(
-                    title = "Playlists",
-                    itemsList = libraryPlaylists.toList(),
-                    contentPadding = bottomOverlayPadding,
-                    onBack = { openLibraryCategory = null },
-                    onItemClick = { title, sub -> openPlaylist = title to sub },
-                    onRemoveItem = { libraryPlaylists.remove(it) },
-                    onImportLink = { url, customTitle ->
-                        handleSmartYtmImport(url, customTitle)
-                    }
-                )
-                "Artists" -> {
-                    val extractedArtists = (deviceOnlineSongs + librarySongs + likedSongs)
-                        .flatMap { s ->
-                            s.artist.split(",", "&", "feat.", "Feat.", "ft.", "Ft.")
-                                .map { it.trim() }
-                        }
-                        .filter { it.isNotBlank() && !it.equals("Unknown Artist", ignoreCase = true) && !it.equals("Artist", ignoreCase = true) }
-                        .map { it to "Library Artist" }
-                    val allArtists = (libraryArtists + extractedArtists)
-                        .distinctBy { it.first.lowercase() }
-                    LibraryCollectionPage(
-                        title = "Artists",
-                        itemsList = allArtists,
-                        contentPadding = bottomOverlayPadding,
-                        onBack = { openLibraryCategory = null },
-                        onItemClick = { artistName, _ -> openArtist = artistName },
-                        onRemoveItem = { libraryArtists.remove(it) },
-                        isArtistCollection = true,
-                        listState = artistsListState
-                    )
-                }
-                "Downloaded" -> {
-                    AuraDownloadsPage(
-                        downloads = allDownloads,
-                        safDirectoryUri = safDownloadUri,
-                        contentPadding = bottomOverlayPadding,
-                        onBack = { openLibraryCategory = null },
-                        onPlayDownloaded = { entity, completedList ->
-                            val toSong: (com.aman.auramusic.download.data.DownloadEntity) -> OnlineSong = { d ->
-                                OnlineSong(
-                                    id = d.songId,
-                                    title = d.title,
-                                    artist = d.artist,
-                                    album = d.album,
-                                    artworkUrl = d.artworkUrl,
-                                    durationSeconds = d.durationMs / 1000L,
-                                    source = if (localOnlyMode) AudioSource.LOCAL else runCatching { AudioSource.valueOf(d.sourceName) }.getOrDefault(AudioSource.JIOSAAVN),
-                                    streamUrl = d.localPathOrUri,
-                                    format = d.fileExtension.uppercase(),
-                                    extractorTier = "Offline Download"
-                                )
-                            }
-                            val queue = completedList.map(toSong)
-                            val target = toSong(entity)
-                            requestPlayback(target, queue)
-                        },
-                        onPause = { downloadCoordinator.pauseDownload(it) },
-                        onResume = { downloadCoordinator.resumeDownload(it) },
-                        onRetry = { downloadCoordinator.retryDownload(it) },
-                        onDelete = { downloadCoordinator.cancelAndDelete(it) },
-                        onClearAll = { downloadCoordinator.clearAllDownloads() },
-                        onPauseAll = { downloadCoordinator.pauseAll() },
-                        onResumeAll = { downloadCoordinator.resumeAll() },
-                        onRetryAllFailed = { downloadCoordinator.retryAllFailed() },
-                        onPickSafDirectory = { uri ->
-                            downloadCoordinator.setSafDownloadDirectory(uri)
-                            safDownloadUri = downloadCoordinator.getSafDownloadDirectory()
-                        }
-                    )
-                }
-                else -> {
-                    val catSongs = when (activeLibraryCategory) {
-                        "Songs" -> librarySongs.toList()
-                        else -> emptyList()
-                    }
-                    PlaylistDetailPage(
-                        title = activeLibraryCategory,
-                        subtitle = "${catSongs.size} Songs",
-                        contentPadding = bottomOverlayPadding,
-                        onBack = { openLibraryCategory = null },
-                        onSongClick = { title, artist -> playYouTubeQuery(title, artist) },
-                        liveSongs = catSongs,
-                        isLibraryFolder = true,
-                        onOnlineSongClick = { song, queue ->
-                            playbackManager.setStreamingEngine(StreamingEngine.RIPLAY)
-                            requestPlayback(song, queue)
-                        },
-                        onMoreClick = { title, artist ->
-                            optionsTrack = title to artist
-                        }
-                    )
-                }
-            }
+            activeLibraryCategory != null -> LibraryCategoryContent(
+                category = activeLibraryCategory,
+                localOnlyMode = localOnlyMode,
+                offlineData = offlineData,
+                libraryAlbums = libraryAlbums,
+                libraryPlaylists = libraryPlaylists,
+                libraryArtists = libraryArtists,
+                deviceOnlineSongs = deviceOnlineSongs,
+                librarySongs = librarySongs,
+                likedSongs = likedSongs,
+                allDownloads = allDownloads,
+                safDownloadUri = safDownloadUri,
+                downloadCoordinator = downloadCoordinator,
+                artistsListState = artistsListState,
+                contentPadding = bottomOverlayPadding,
+                onBack = { openLibraryCategory = null },
+                onOpenPlaylist = { title, sub -> openPlaylist = title to sub },
+                onOpenArtist = { artistName -> openArtist = artistName },
+                onImportLink = { url, customTitle ->
+                    if (localOnlyMode) android.widget.Toast.makeText(context, "Turn off Local Only Mode to import online links", android.widget.Toast.LENGTH_SHORT).show()
+                    else handleSmartYtmImport(url, customTitle)
+                },
+                onPlayDownloaded = { target, queue -> requestPlayback(target, queue) },
+                onSafUriChanged = { safDownloadUri = it },
+                onSongClick = { title, artist -> playYouTubeQuery(title, artist) },
+                onOnlineSongClick = { song, queue ->
+                    playbackManager.setStreamingEngine(StreamingEngine.RIPLAY)
+                    requestPlayback(song, queue)
+                },
+                onMoreClick = { title, artist -> optionsTrack = title to artist }
+            )
             openChart != null -> com.aman.auramusic.ui.themes.applemusic.AppleChartDetailScreen(
                 chart = openChart!!,
                 contentPadding = bottomOverlayPadding,
@@ -2046,7 +2355,28 @@ fun AppleMusicShell(
                 onProfileClick = { openSettings = true }
             )
             }
-            activeSection != null -> if (activeSection == "Daily Top 100") {
+            activeSection != null -> if (localOnlyMode && activeSection in setOf("Recently Played", "Recently Added", "Heavy Rotation", "Songs")) {
+                val offSongs = when (activeSection) {
+                    "Recently Played" -> offlineData.recentlyPlayed
+                    "Recently Added" -> offlineData.recentlyAdded
+                    "Heavy Rotation" -> offlineData.heavyRotation
+                    else -> offlineData.allTracks
+                }
+                PlaylistDetailPage(
+                    title = activeSection,
+                    subtitle = "${offSongs.size} offline songs",
+                    contentPadding = bottomOverlayPadding,
+                    onBack = { openSection = null },
+                    onSongClick = { title, artist -> playYouTubeQuery(title, artist) },
+                    liveSongs = offSongs,
+                    isLibraryFolder = true,
+                    onOnlineSongClick = { song, queue ->
+                        playbackManager.setStreamingEngine(StreamingEngine.RIPLAY)
+                        requestPlayback(song, queue)
+                    },
+                    onMoreClick = { title, artist -> optionsTrack = title to artist }
+                )
+            } else if (activeSection == "Daily Top 100") {
                 com.aman.auramusic.ui.themes.applemusic.AppleDailyTop100GridScreen(
                     charts = dailyCharts,
                     contentPadding = bottomOverlayPadding,
@@ -2133,7 +2463,37 @@ fun AppleMusicShell(
                     }
                 )
             }
-            selectedTab == AppleMusicTab.HOME -> com.aman.auramusic.ui.themes.ThemedHomeScreen(
+            selectedTab == AppleMusicTab.HOME -> if (localOnlyMode) LocalOfflineHomeScreen(
+                data = offlineData,
+                currentTrackId = playbackState.currentSong?.id,
+                nowPlayingArtworkUrl = currentSong?.artworkUrl,
+                profilePhotoUrl = authState.photoUrl,
+                contentPadding = bottomOverlayPadding,
+                onPlaySong = { song, queue ->
+                    playbackManager.setStreamingEngine(StreamingEngine.RIPLAY)
+                    requestPlayback(song, queue)
+                },
+                onOpenAlbum = { alb -> openPlaylist = alb.title to "${alb.songs.size} songs" },
+                onOpenArtist = { art -> openArtist = art.name },
+                onOpenMood = { mix -> openPlaylist = mix.title to mix.subtitle },
+                onOpenFolder = { folder -> openPlaylist = folder.name to "${folder.songs.size} tracks" },
+                onOpenLiked = { openPlaylist = "Liked Songs" to "${offlineData.liked.size} Songs" },
+                onOpenSection = { sec ->
+                    when (sec) {
+                        "Albums" -> { selectedTab = AppleMusicTab.LIBRARY; openLibraryCategory = "Albums" }
+                        "Artists" -> { selectedTab = AppleMusicTab.LIBRARY; openLibraryCategory = "Artists" }
+                        else -> openSection = sec
+                    }
+                },
+                onMoreClick = { title, artist -> optionsTrack = title to artist },
+                onProfileClick = { openSettings = true },
+                onScan = {
+                    if (androidx.core.content.ContextCompat.checkSelfPermission(context, audioPermission) ==
+                        android.content.pm.PackageManager.PERMISSION_GRANTED) musicViewModel.loadSongs(forceRefresh = true)
+                    else audioPermissionLauncher.launch(audioPermission)
+                },
+                listState = homeListState
+            ) else com.aman.auramusic.ui.themes.ThemedHomeScreen(
                 releaseAlbums = releases, community = community,
                 openCollection = { browseStack.add(AppleBrowse(it.title, collection = it)) },
                 contentPadding = bottomOverlayPadding,
@@ -2189,7 +2549,35 @@ fun AppleMusicShell(
                 onProfileClick = { openSettings = true },
                 listState = homeListState
             )
-            selectedTab == AppleMusicTab.NEW -> com.aman.auramusic.ui.themes.ThemedExploreScreen(
+            selectedTab == AppleMusicTab.NEW -> if (localOnlyMode) LocalOfflineNewScreen(
+                data = offlineData,
+                currentTrackId = playbackState.currentSong?.id,
+                profilePhotoUrl = authState.photoUrl,
+                contentPadding = bottomOverlayPadding,
+                onPlaySong = { song, queue ->
+                    playbackManager.setStreamingEngine(StreamingEngine.RIPLAY)
+                    requestPlayback(song, queue)
+                },
+                onOpenAlbum = { alb -> openPlaylist = alb.title to "${alb.songs.size} songs" },
+                onOpenArtist = { art -> openArtist = art.name },
+                onOpenMood = { mix -> openPlaylist = mix.title to mix.subtitle },
+                onOpenLiked = { openPlaylist = "Liked Songs" to "${offlineData.liked.size} Songs" },
+                onOpenSection = { sec ->
+                    when (sec) {
+                        "Albums" -> { selectedTab = AppleMusicTab.LIBRARY; openLibraryCategory = "Albums" }
+                        "Artists" -> { selectedTab = AppleMusicTab.LIBRARY; openLibraryCategory = "Artists" }
+                        else -> openSection = sec
+                    }
+                },
+                onMoreClick = { title, artist -> optionsTrack = title to artist },
+                onProfileClick = { openSettings = true },
+                onScan = {
+                    if (androidx.core.content.ContextCompat.checkSelfPermission(context, audioPermission) ==
+                        android.content.pm.PackageManager.PERMISSION_GRANTED) musicViewModel.loadSongs(forceRefresh = true)
+                    else audioPermissionLauncher.launch(audioPermission)
+                },
+                listState = newListState
+            ) else com.aman.auramusic.ui.themes.ThemedExploreScreen(
                 appleHomeFeed = effectiveHomeFeed,
                 appleHomeHistory = recentlyPlayedSongs,
                 contentPadding = bottomOverlayPadding,
@@ -2262,21 +2650,30 @@ fun AppleMusicShell(
                 onCategoryClick = { category ->
                     openLibraryCategory = category
                 },
-                likedSongs = likedSongs,
+                likedSongs = if (localOnlyMode) offlineData.liked else likedSongs,
                 onOpenLikedSongs = {
-                    openPlaylist = "Liked Songs" to "${likedSongs.size} Songs"
+                    val count = if (localOnlyMode) offlineData.liked.size else likedSongs.size
+                    openPlaylist = "Liked Songs" to "$count Songs"
                 },
-                recentlyAddedItems = (libraryPlaylists + libraryAlbums).distinctBy { it.first.lowercase() }
+                recentlyAddedItems = if (localOnlyMode) {
+                    (offlineData.moodMixes.map { it.title to it.subtitle } +
+                        offlineData.albums.map { it.title to listOfNotNull(it.artist.takeIf { a -> a.isNotBlank() }, "${it.songs.size} songs").joinToString(" · ") })
+                        .distinctBy { it.first.lowercase() }
+                        .take(12)
+                } else (libraryPlaylists + libraryAlbums).distinctBy { it.first.lowercase() }
                     .let { if (activeThemeTokens.preset in listOf(ThemePreset.SPOTIFY,ThemePreset.APPLE_MUSIC)) it else it.take(12) },
                 onRemoveRecentlyAdded = { item ->
-                    libraryPlaylists.remove(item)
-                    libraryAlbums.remove(item)
+                    if (!localOnlyMode) {
+                        libraryPlaylists.remove(item)
+                        libraryAlbums.remove(item)
+                    }
                 },
-                recommendedItems = recommendedLibraryPlaylists.filter { rec ->
+                recommendedItems = if (localOnlyMode) emptyList() else recommendedLibraryPlaylists.filter { rec ->
                     libraryPlaylists.none { it.first.equals(rec.title, ignoreCase = true) } &&
                         libraryAlbums.none { it.first.equals(rec.title, ignoreCase = true) }
                 },
                 onAddRecommended = { rec ->
+                    if (localOnlyMode) return@ThemedLibraryScreen
                     AppleMusicLibraryStore.saveImportedBrowseId(context, rec.title, rec.id)
                     ArtworkSmartCache.put("playlist:${rec.title}", rec.artworkUrl)
                     AppleMusicLibraryStore.saveArtworkCache(context, ArtworkSmartCache.snapshot())
@@ -2287,18 +2684,31 @@ fun AppleMusicShell(
                     android.widget.Toast.makeText(context, "Added ${rec.title} to Playlists", android.widget.Toast.LENGTH_SHORT).show()
                 },
                 onImportSmartLink = { url, customTitle ->
-                    handleSmartYtmImport(url, customTitle)
+                    if (localOnlyMode) android.widget.Toast.makeText(context, "Turn off Local Only Mode to import online links", android.widget.Toast.LENGTH_SHORT).show()
+                    else handleSmartYtmImport(url, customTitle)
                 },
                 onProfileClick = { openSettings = true },
                 listState = libraryListState
             )
             selectedTab == AppleMusicTab.SEARCH -> com.aman.auramusic.ui.themes.ThemedSearchScreen(
-                onAlbumClick = { browseStack.add(it.albumPage()) },
+                onAlbumClick = { song ->
+                    if (localOnlyMode) {
+                        val alb = song.album.ifBlank { "Unknown album" }
+                        openPlaylist = alb to "Offline Album"
+                    } else {
+                        browseStack.add(song.albumPage())
+                    }
+                },
                 albumResults = searchAlbumResults,
-                onAlbumCollectionClick = { browseStack.add(AppleBrowse(it.title, collection = it)) },
+                onAlbumCollectionClick = { pl ->
+                    if (localOnlyMode) openPlaylist = pl.title to pl.subtitle
+                    else browseStack.add(AppleBrowse(pl.title, collection = pl))
+                },
                 contentPadding = bottomOverlayPadding,
                 onCategoryClick = { title, subtitle ->
-                    if (activeThemeTokens.preset == ThemePreset.APPLE_MUSIC && subtitle == "Mood & Genre") {
+                    if (localOnlyMode) {
+                        openPlaylist = title to "Offline Mood Mix"
+                    } else if (activeThemeTokens.preset == ThemePreset.APPLE_MUSIC && subtitle == "Mood & Genre") {
                         val matched = moodCategories.firstOrNull { it.title.equals(title, ignoreCase = true) }
                         if (matched != null) {
                             browseStack.add(
@@ -2315,18 +2725,24 @@ fun AppleMusicShell(
                     }
                     else openPlaylist = title to subtitle
                 },
-                moodCategories = moodCategories,
-                categoryArtwork = categoryArtwork,
-                onLoadCategoryArtwork = loadCategoryArtwork,
+                moodCategories = if (localOnlyMode) offlineData.moodMixes.map { it.toMoodCategory() } else moodCategories,
+                categoryArtwork = if (localOnlyMode) {
+                    offlineData.moodMixes.associate { it.toMoodCategory().cacheKey to it.artworkUrl }
+                } else categoryArtwork,
+                onLoadCategoryArtwork = { cat -> if (!localOnlyMode) loadCategoryArtwork(cat) },
                 onMoodCategoryClick = { cat ->
-                    browseStack.add(
-                        AppleBrowse(
-                            title = cat.title,
-                            browseId = cat.browseId,
-                            params = cat.params,
-                            tintColor = Color(cat.colorArgb)
+                    if (localOnlyMode) {
+                        openPlaylist = cat.title to "Offline Mood Mix"
+                    } else {
+                        browseStack.add(
+                            AppleBrowse(
+                                title = cat.title,
+                                browseId = cat.browseId,
+                                params = cat.params,
+                                tintColor = Color(cat.colorArgb)
+                            )
                         )
-                    )
+                    }
                 },
                 searchQuery = searchQuery,
                 onSearchQueryChange = { searchQuery = it },
@@ -2334,7 +2750,7 @@ fun AppleMusicShell(
                 searchFilter = searchFilter,
                 onSearchFilterChange = { searchFilter = it },
                 isSearching = isSearching,
-                liveSongs = liveTrendingSongs,
+                liveSongs = if (localOnlyMode) offlineTracks else liveTrendingSongs,
                 currentTrackId = playbackState.currentSong?.id,
                 onOnlineSongClick = { song, queue ->
                     playbackManager.setStreamingEngine(StreamingEngine.RIPLAY)
@@ -2380,14 +2796,14 @@ fun AppleMusicShell(
                 dockScrollState.expand()
             }
         }
-        if (spotifyDock && !hideThemedDock) {
+        if (spotifyDock && !hideDock) {
             com.aman.auramusic.ui.themes.spotify.SpotifyDock(track, selectedTab,
                 open = { playerMode = PlayerSheetMode.PLAYER; isPlayerExpanded = true },
                 toggle = handleTogglePlayPause, next = handleNext, previous = handlePrevious,
                 select = navSelectHandler, modifier = Modifier.align(Alignment.BottomCenter)
                     .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
                     .fillMaxWidth().onSizeChanged { dockHeight = it.height })
-        } else if (appleDock && !hideThemedDock) {
+        } else if (appleDock && !hideDock) {
             val dock = Modifier.align(Alignment.BottomCenter)
                 .displayCutoutPadding().widthIn(max = if (wideDock) 1100.dp else 670.dp)
                 .fillMaxWidth().onSizeChanged { dockHeight = it.height }
@@ -2428,23 +2844,22 @@ fun AppleMusicShell(
                     tabs()
                 }
             }
-        } else if (!hideThemedDock && usesFloatingNav) {
+        } else if (!hideDock && usesFloatingNav) {
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .widthIn(max = 670.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                if (dockCompaction < 0.6f) {
-                    LiveLyricStrip(
-                        lyrics = playbackState.currentLyrics,
-                        positionMs = playbackTicks.value.currentPositionMs,
-                        onClick = {
-                            playerMode = PlayerSheetMode.LYRICS
-                            isPlayerExpanded = true
-                        }
-                    )
-                }
+                LiveLyricStrip(
+                    lyrics = playbackState.currentLyrics,
+                    positionMs = playbackTicks.value.currentPositionMs,
+                    onClick = {
+                        playerMode = PlayerSheetMode.LYRICS
+                        isPlayerExpanded = true
+                    },
+                    isDockCollapsed = canCollapseDock && dockCompaction >= 0.6f
+                )
                 LiquidCapsuleDockMorphContainer(
                     settings = navStudioSettings,
                     track = track,
@@ -2462,7 +2877,7 @@ fun AppleMusicShell(
                     modifier = Modifier.fillMaxWidth()
                 )
             }
-        } else if (!hideThemedDock) {
+        } else if (!hideDock) {
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -2615,39 +3030,12 @@ fun AppleMusicShell(
             )
         }
 
-        if (!localOnlyMode && (appleImport || spotifyImportPreloaded != null || spotifyImport != null)) {
-            val preloaded = spotifyImportPreloaded
+        if (!localOnlyMode && importSheetApple != null) {
             SpotifyPlaylistImport(
-                apple = if (appleImport) appleChartsRepository else null,
-                input = if (preloaded == null) spotifyImport?.first.orEmpty() else "",
-                customTitle = preloaded?.first?.title ?: spotifyImport?.second.orEmpty(),
-                preloaded = preloaded?.first,
-                playlists = libraryPlaylists,
-                close = { appleImport = false; spotifyImport = null; spotifyImportPreloaded = null },
-                search = repository::searchImportCandidates,
-                fallback = { repository.search(it, AudioSource.JIOSAAVN) },
-                save = { requested, matches, replace ->
-                    val previous = if (replace) SpotifyPlaylistSource.previousImport(requested, libraryPlaylists) else null
-                    val used = (libraryPlaylists + libraryAlbums).map { it.first.lowercase() }.toSet() +
-                        setOf("songs", "downloaded", "liked songs")
-                    var title = previous ?: requested
-                    var number = 2
-                    while (previous == null && title.lowercase() in used) {
-                        title = requested + " (" + number++ + ")"
-                    }
-                    val item = title to (if (appleImport) "Apple Music - " + matches.size + " tracks" else "Spotify · " + matches.size + " tracks")
-                    AppleMusicLibraryStore.saveSongs(context, "custom_playlist_" + title, matches)
-                    ArtworkSmartCache.put("playlist:" + title, preloaded?.second.orEmpty().ifBlank { matches.first().artworkUrl })
-                    AppleMusicLibraryStore.saveArtworkCache(context, ArtworkSmartCache.snapshot())
-                    val index = libraryPlaylists.indexOfFirst { it.first == previous }
-                    if (index >= 0) libraryPlaylists[index] = item else libraryPlaylists.add(0, item)
-                    appleImport = false
-                    spotifyImport = null
-                    spotifyImportPreloaded = null
-                    openSettings = false
-                    selectedTab = AppleMusicTab.LIBRARY
-                    openPlaylist = item
-                }
+                defaultApple = importSheetApple!!,
+                close = { importSheetApple = null },
+                onOpenLink = { url, custom -> handleSmartYtmImport(url, custom) },
+                onOpenList = { list, isApple, custom -> startLiveImportList(list, isApple, custom) }
             )
         }
 
@@ -2808,6 +3196,8 @@ fun AppleMusicShell(
                     .putExtra(android.content.Intent.EXTRA_TEXT, shareBody)
                 context.startActivity(android.content.Intent.createChooser(send, "Share $optTitle"))
             }
+
+            val sleepTimerLabel = rememberSleepTimerLabel()
 
             if (activeThemeTokens.preset == ThemePreset.APPLE_MUSIC) {
                 val headerArt = when {
@@ -3076,6 +3466,17 @@ fun AppleMusicShell(
                                 )
                             )
                         }
+                        if (isPlayerExpanded) {
+                            add(
+                                ExhaleGlassMenuItem(
+                                    label = if (sleepTimerLabel != null) "Sleep Timer · $sleepTimerLabel" else "Sleep Timer",
+                                    icon = Icons.Rounded.Bedtime,
+                                    selected = sleepTimerLabel != null,
+                                    dividerBefore = true,
+                                    onClick = { showSleepTimerMenu = true }
+                                )
+                            )
+                        }
                     }
                 }
 
@@ -3106,6 +3507,8 @@ fun AppleMusicShell(
                     showAddToSongs = !(openArtist != null && optArtist == "Artist") && openPlaylist == null,
                     showGoToArtist = (openArtist == null),
                     sourceDetail = optionSourceDetail,
+                    sleepTimerLabel = if (isPlayerExpanded) sleepTimerLabel else null,
+                    onSleepTimerClick = if (isPlayerExpanded) ({ showSleepTimerMenu = true }) else null,
                     onDismiss = dismissOptions,
                     onPlayNext = { enqueueTrack(true) },
                     onAddToQueue = { enqueueTrack(false) },
@@ -3121,158 +3524,352 @@ fun AppleMusicShell(
             }
         }
 
+        if (showSleepTimerMenu) {
+            SleepTimerOverlay(
+                useGlassMenu = activeThemeTokens.preset == ThemePreset.APPLE_MUSIC,
+                forceDark = isPlayerExpanded,
+                backdrop = if (isPlayerExpanded) playerBackdropState else glassBackdropState,
+                selectedPreset = selectedSleepPreset,
+                onSelectPreset = { selectedSleepPreset = it },
+                onDismiss = { showSleepTimerMenu = false }
+            )
+        }
+
         playlistPickerSong?.let { targetSong ->
-            val addToPlaylistItems = buildList {
-                add(
-                    ExhaleGlassMenuItem(
-                        label = "New Playlist",
-                        icon = Icons.Rounded.Add,
-                        onClick = { newPlaylistPromptSong = targetSong }
-                    )
-                )
-                libraryPlaylists.forEachIndexed { idx, (plName, _) ->
-                    add(
-                        ExhaleGlassMenuItem(
-                            label = plName,
-                            icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
-                            dividerBefore = idx == 0,
-                            onClick = {
-                                val existing = AppleMusicLibraryStore.loadSongs(context, "custom_playlist_$plName")
-                                if (existing.any { it.id == targetSong.id || (it.title.equals(targetSong.title, true) && it.artist.equals(targetSong.artist, true)) }) {
-                                    android.widget.Toast.makeText(context, "Already in $plName", android.widget.Toast.LENGTH_SHORT).show()
-                                } else {
-                                    val updated = listOf(targetSong) + existing
-                                    AppleMusicLibraryStore.saveSongs(context, "custom_playlist_$plName", updated)
-                                    val plIdx = libraryPlaylists.indexOfFirst { it.first.equals(plName, ignoreCase = true) }
-                                    if (plIdx >= 0) {
-                                        libraryPlaylists[plIdx] = plName to "Playlist · ${updated.size} tracks"
-                                    }
-                                    android.widget.Toast.makeText(context, "Added to $plName", android.widget.Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                        )
-                    )
-                }
-            }
-            ExhaleGlassContextMenu(
-                title = "ADD TO PLAYLIST",
-                items = addToPlaylistItems,
-                rightAlignedIcons = true,
-                showCloseButton = true,
+            PlaylistPickerOverlay(
+                targetSong = targetSong,
+                libraryPlaylists = libraryPlaylists,
                 backdrop = glassBackdropState,
+                onNewPlaylist = { newPlaylistPromptSong = targetSong },
                 onDismiss = { playlistPickerSong = null }
             )
         }
 
         newPlaylistPromptSong?.let { targetSong ->
-            var name by remember(targetSong) { mutableStateOf("") }
-            androidx.compose.material3.AlertDialog(
-                onDismissRequest = { newPlaylistPromptSong = null },
-                title = { Text("New Playlist") },
-                text = {
-                    androidx.compose.material3.OutlinedTextField(
-                        value = name,
-                        onValueChange = { name = it },
-                        singleLine = true,
-                        placeholder = { Text("Playlist name") }
-                    )
-                },
-                confirmButton = {
-                    androidx.compose.material3.TextButton(
-                        enabled = name.trim().isNotEmpty(),
-                        onClick = {
-                            val finalName = name.trim()
-                            val existing = AppleMusicLibraryStore.loadSongs(context, "custom_playlist_$finalName")
-                            val updated = listOf(targetSong) + existing.filterNot { it.id == targetSong.id }
-                            AppleMusicLibraryStore.saveSongs(context, "custom_playlist_$finalName", updated)
-                            if (targetSong.artworkUrl.isNotBlank()) {
-                                ArtworkSmartCache.put("playlist:$finalName", targetSong.artworkUrl)
-                                AppleMusicLibraryStore.saveArtworkCache(context, ArtworkSmartCache.snapshot())
-                            }
-                            val plIdx = libraryPlaylists.indexOfFirst { it.first.equals(finalName, ignoreCase = true) }
-                            val entry = finalName to "Playlist · ${updated.size} tracks"
-                            if (plIdx >= 0) libraryPlaylists[plIdx] = entry else libraryPlaylists.add(0, entry)
-                            android.widget.Toast.makeText(context, "Added to $finalName", android.widget.Toast.LENGTH_SHORT).show()
-                            newPlaylistPromptSong = null
-                        }
-                    ) { Text("Create & Add") }
-                },
-                dismissButton = {
-                    androidx.compose.material3.TextButton(onClick = { newPlaylistPromptSong = null }) {
-                        Text("Cancel")
-                    }
-                }
+            NewPlaylistPromptDialog(
+                targetSong = targetSong,
+                libraryPlaylists = libraryPlaylists,
+                onDismiss = { newPlaylistPromptSong = null }
             )
         }
 
         artistPickerChoices?.let { choices ->
-            if (activeThemeTokens.preset == ThemePreset.APPLE_MUSIC) {
-                ExhaleGlassContextMenu(
-                    title = "Select Artist",
-                    items = choices.map { singleArtist ->
-                        ExhaleGlassMenuItem(
-                            label = singleArtist,
-                            icon = Icons.Rounded.Person,
-                            onClick = { openArtist = singleArtist }
-                        )
-                    },
-                    backdrop = if (isPlayerExpanded) playerBackdropState else glassBackdropState,
-                    onDismiss = { artistPickerChoices = null }
-                )
-            } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.6f))
-                    .clickable { artistPickerChoices = null },
-                contentAlignment = Alignment.Center
-            ) {
-                LiquidGlassSurface(
-                    shape = RoundedCornerShape(22.dp),
-                    darkTint = true,
-                    elevation = 16.dp,
-                    modifier = Modifier
-                        .fillMaxWidth(0.84f)
-                        .clickable(enabled = false) {}
-                ) {
-                    Column(
-                        modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            text = "Select Artist",
-                            color = AppleMusicTokens.TextPrimary,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        choices.forEach { singleArtist ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(AppleMusicTokens.SurfaceChip)
-                                    .clickable {
-                                        artistPickerChoices = null
-                                        openArtist = singleArtist
-                                    }
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = singleArtist,
-                                    color = AppleMusicTokens.TextPrimary,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Medium
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-            }
+            ArtistPickerOverlay(
+                choices = choices,
+                useGlassMenu = activeThemeTokens.preset == ThemePreset.APPLE_MUSIC,
+                backdrop = if (isPlayerExpanded) playerBackdropState else glassBackdropState,
+                onSelectArtist = { singleArtist -> openArtist = singleArtist },
+                onDismiss = { artistPickerChoices = null }
+            )
         }
     }
     }
     }
+    }
+}
+
+@Composable
+private fun PlaylistPickerOverlay(
+    targetSong: OnlineSong,
+    libraryPlaylists: androidx.compose.runtime.snapshots.SnapshotStateList<Pair<String, String>>,
+    backdrop: com.aman.auramusic.ui.theme.engine.GlassBackdropState,
+    onNewPlaylist: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val addToPlaylistItems = buildList {
+        add(
+            ExhaleGlassMenuItem(
+                label = "New Playlist",
+                icon = Icons.Rounded.Add,
+                onClick = onNewPlaylist
+            )
+        )
+        libraryPlaylists.forEachIndexed { idx, (plName, _) ->
+            add(
+                ExhaleGlassMenuItem(
+                    label = plName,
+                    icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                    dividerBefore = idx == 0,
+                    onClick = {
+                        val existing = AppleMusicLibraryStore.loadSongs(context, "custom_playlist_$plName")
+                        if (existing.any { it.id == targetSong.id || (it.title.equals(targetSong.title, true) && it.artist.equals(targetSong.artist, true)) }) {
+                            android.widget.Toast.makeText(context, "Already in $plName", android.widget.Toast.LENGTH_SHORT).show()
+                        } else {
+                            val updated = listOf(targetSong) + existing
+                            AppleMusicLibraryStore.saveSongs(context, "custom_playlist_$plName", updated)
+                            val plIdx = libraryPlaylists.indexOfFirst { it.first.equals(plName, ignoreCase = true) }
+                            if (plIdx >= 0) {
+                                libraryPlaylists[plIdx] = plName to "Playlist · ${updated.size} tracks"
+                            }
+                            android.widget.Toast.makeText(context, "Added to $plName", android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                )
+            )
+        }
+    }
+    ExhaleGlassContextMenu(
+        title = "ADD TO PLAYLIST",
+        items = addToPlaylistItems,
+        rightAlignedIcons = true,
+        showCloseButton = true,
+        backdrop = backdrop,
+        onDismiss = onDismiss
+    )
+}
+
+@Composable
+private fun NewPlaylistPromptDialog(
+    targetSong: OnlineSong,
+    libraryPlaylists: androidx.compose.runtime.snapshots.SnapshotStateList<Pair<String, String>>,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    var name by remember(targetSong) { mutableStateOf("") }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("New Playlist") },
+        text = {
+            androidx.compose.material3.OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                singleLine = true,
+                placeholder = { Text("Playlist name") }
+            )
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(
+                enabled = name.trim().isNotEmpty(),
+                onClick = {
+                    val finalName = name.trim()
+                    val existing = AppleMusicLibraryStore.loadSongs(context, "custom_playlist_$finalName")
+                    val updated = listOf(targetSong) + existing.filterNot { it.id == targetSong.id }
+                    AppleMusicLibraryStore.saveSongs(context, "custom_playlist_$finalName", updated)
+                    if (targetSong.artworkUrl.isNotBlank()) {
+                        ArtworkSmartCache.put("playlist:$finalName", targetSong.artworkUrl)
+                        AppleMusicLibraryStore.saveArtworkCache(context, ArtworkSmartCache.snapshot())
+                    }
+                    val plIdx = libraryPlaylists.indexOfFirst { it.first.equals(finalName, ignoreCase = true) }
+                    val entry = finalName to "Playlist · ${updated.size} tracks"
+                    if (plIdx >= 0) libraryPlaylists[plIdx] = entry else libraryPlaylists.add(0, entry)
+                    android.widget.Toast.makeText(context, "Added to $finalName", android.widget.Toast.LENGTH_SHORT).show()
+                    onDismiss()
+                }
+            ) { Text("Create & Add") }
+        },
+        dismissButton = {
+            androidx.compose.material3.TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+@Composable
+private fun ArtistPickerOverlay(
+    choices: List<String>,
+    useGlassMenu: Boolean,
+    backdrop: com.aman.auramusic.ui.theme.engine.GlassBackdropState,
+    onSelectArtist: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    if (useGlassMenu) {
+        ExhaleGlassContextMenu(
+            title = "Select Artist",
+            items = choices.map { singleArtist ->
+                ExhaleGlassMenuItem(
+                    label = singleArtist,
+                    icon = Icons.Rounded.Person,
+                    onClick = { onSelectArtist(singleArtist) }
+                )
+            },
+            backdrop = backdrop,
+            onDismiss = onDismiss
+        )
+    } else {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.6f))
+                .clickable(onClick = onDismiss),
+            contentAlignment = Alignment.Center
+        ) {
+            LiquidGlassSurface(
+                shape = RoundedCornerShape(22.dp),
+                darkTint = true,
+                elevation = 16.dp,
+                modifier = Modifier
+                    .fillMaxWidth(0.84f)
+                    .clickable(enabled = false) {}
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Select Artist",
+                        color = AppleMusicTokens.TextPrimary,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    choices.forEach { singleArtist ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(AppleMusicTokens.SurfaceChip)
+                                .clickable {
+                                    onDismiss()
+                                    onSelectArtist(singleArtist)
+                                }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = singleArtist,
+                                color = AppleMusicTokens.TextPrimary,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibraryCategoryContent(
+    category: String,
+    localOnlyMode: Boolean,
+    offlineData: OfflineLibraryData,
+    libraryAlbums: androidx.compose.runtime.snapshots.SnapshotStateList<Pair<String, String>>,
+    libraryPlaylists: androidx.compose.runtime.snapshots.SnapshotStateList<Pair<String, String>>,
+    libraryArtists: androidx.compose.runtime.snapshots.SnapshotStateList<Pair<String, String>>,
+    deviceOnlineSongs: List<OnlineSong>,
+    librarySongs: List<OnlineSong>,
+    likedSongs: List<OnlineSong>,
+    allDownloads: List<com.aman.auramusic.download.data.DownloadEntity>,
+    safDownloadUri: android.net.Uri?,
+    downloadCoordinator: com.aman.auramusic.download.DownloadCoordinator,
+    artistsListState: androidx.compose.foundation.lazy.LazyListState,
+    contentPadding: PaddingValues,
+    onBack: () -> Unit,
+    onOpenPlaylist: (String, String) -> Unit,
+    onOpenArtist: (String) -> Unit,
+    onImportLink: (String, String) -> Unit,
+    onPlayDownloaded: (OnlineSong, List<OnlineSong>) -> Unit,
+    onSafUriChanged: (android.net.Uri?) -> Unit,
+    onSongClick: (String, String) -> Unit,
+    onOnlineSongClick: (OnlineSong, List<OnlineSong>) -> Unit,
+    onMoreClick: (String, String) -> Unit
+) {
+    when (category) {
+        "Albums" -> LibraryCollectionPage(
+            title = "Albums",
+            itemsList = if (localOnlyMode) {
+                offlineData.albums.map { alb ->
+                    alb.title to listOfNotNull(alb.artist.takeIf { it.isNotBlank() }, "${alb.songs.size} songs").joinToString(" · ")
+                }
+            } else libraryAlbums.toList(),
+            contentPadding = contentPadding,
+            onBack = onBack,
+            onItemClick = onOpenPlaylist,
+            onRemoveItem = { if (!localOnlyMode) libraryAlbums.remove(it) },
+            onImportLink = onImportLink
+        )
+        "Playlists" -> LibraryCollectionPage(
+            title = "Playlists",
+            itemsList = if (localOnlyMode) {
+                (offlineData.moodMixes.map { it.title to it.subtitle } +
+                    libraryPlaylists.filter { p -> offlineData.moodForTitle(p.first) == null })
+            } else libraryPlaylists.toList(),
+            contentPadding = contentPadding,
+            onBack = onBack,
+            onItemClick = onOpenPlaylist,
+            onRemoveItem = { if (!localOnlyMode) libraryPlaylists.remove(it) },
+            onImportLink = onImportLink
+        )
+        "Artists" -> {
+            val allArtists = if (localOnlyMode) {
+                offlineData.artists.map { it.name to "${it.songs.size} songs" }
+            } else {
+                val extractedArtists = (deviceOnlineSongs + librarySongs + likedSongs)
+                    .flatMap { s ->
+                        s.artist.split(",", "&", "feat.", "Feat.", "ft.", "Ft.")
+                            .map { it.trim() }
+                    }
+                    .filter { it.isNotBlank() && !it.equals("Unknown Artist", ignoreCase = true) && !it.equals("Artist", ignoreCase = true) }
+                    .map { it to "Library Artist" }
+                (libraryArtists + extractedArtists)
+                    .distinctBy { it.first.lowercase() }
+            }
+            LibraryCollectionPage(
+                title = "Artists",
+                itemsList = allArtists,
+                contentPadding = contentPadding,
+                onBack = onBack,
+                onItemClick = { artistName, _ -> onOpenArtist(artistName) },
+                onRemoveItem = { if (!localOnlyMode) libraryArtists.remove(it) },
+                isArtistCollection = true,
+                listState = artistsListState
+            )
+        }
+        "Downloaded" -> {
+            AuraDownloadsPage(
+                downloads = allDownloads,
+                safDirectoryUri = safDownloadUri,
+                contentPadding = contentPadding,
+                onBack = onBack,
+                onPlayDownloaded = { entity, completedList ->
+                    val toSong: (com.aman.auramusic.download.data.DownloadEntity) -> OnlineSong = { d ->
+                        OnlineSong(
+                            id = d.songId,
+                            title = d.title,
+                            artist = d.artist,
+                            album = d.album,
+                            artworkUrl = d.artworkUrl,
+                            durationSeconds = d.durationMs / 1000L,
+                            source = if (localOnlyMode) AudioSource.LOCAL else runCatching { AudioSource.valueOf(d.sourceName) }.getOrDefault(AudioSource.JIOSAAVN),
+                            streamUrl = d.localPathOrUri,
+                            format = d.fileExtension.uppercase(),
+                            extractorTier = "Offline Download"
+                        )
+                    }
+                    onPlayDownloaded(toSong(entity), completedList.map(toSong))
+                },
+                onPause = { downloadCoordinator.pauseDownload(it) },
+                onResume = { downloadCoordinator.resumeDownload(it) },
+                onRetry = { downloadCoordinator.retryDownload(it) },
+                onDelete = { downloadCoordinator.cancelAndDelete(it) },
+                onClearAll = { downloadCoordinator.clearAllDownloads() },
+                onPauseAll = { downloadCoordinator.pauseAll() },
+                onResumeAll = { downloadCoordinator.resumeAll() },
+                onRetryAllFailed = { downloadCoordinator.retryAllFailed() },
+                onPickSafDirectory = { uri ->
+                    downloadCoordinator.setSafDownloadDirectory(uri)
+                    onSafUriChanged(downloadCoordinator.getSafDownloadDirectory())
+                }
+            )
+        }
+        else -> {
+            val catSongs = when (category) {
+                "Songs" -> if (localOnlyMode) offlineData.allTracks else librarySongs.toList()
+                else -> emptyList()
+            }
+            PlaylistDetailPage(
+                title = category,
+                subtitle = "${catSongs.size} Songs",
+                contentPadding = contentPadding,
+                onBack = onBack,
+                onSongClick = onSongClick,
+                liveSongs = catSongs,
+                isLibraryFolder = true,
+                onOnlineSongClick = onOnlineSongClick,
+                onMoreClick = onMoreClick
+            )
+        }
     }
 }

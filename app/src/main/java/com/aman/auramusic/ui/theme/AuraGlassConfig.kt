@@ -17,24 +17,24 @@ enum class GlassStylePreset(val label: String) {
     companion object {
         fun fromKey(key: String?): GlassStylePreset = entries.firstOrNull {
             it.name.equals(key, ignoreCase = true)
-        } ?: FROSTED
+        } ?: CLEAR
     }
 }
 
 @Immutable
 data class AuraGlassConfig(
-    val preset: GlassStylePreset = GlassStylePreset.FROSTED,
-    val blurRadius: Dp = 24.dp,
-    val opacity: Float = 0.42f,
-    val saturation: Float = 1.80f,
-    val borderAlpha: Float = 0.24f,
-    val customTint: Color = Color(28, 28, 34)
+    val preset: GlassStylePreset = GlassStylePreset.CLEAR,
+    val blurRadius: Dp = 1.dp,
+    val opacity: Float = 0.05f,
+    val saturation: Float = 1.75f,
+    val borderAlpha: Float = 0.0f,
+    val customTint: Color = Color(255, 255, 255)
 ) {
     val isTranslucent: Boolean
         get() = preset != GlassStylePreset.OPAQUE_FALLBACK
 
     fun normalized(): AuraGlassConfig = copy(
-        blurRadius = blurRadius.value.coerceIn(0f, 40f).dp,
+        blurRadius = if (preset == GlassStylePreset.OPAQUE_FALLBACK) 0.dp else blurRadius.value.coerceIn(1f, 40f).dp,
         opacity = opacity.coerceIn(0.05f, 1f),
         saturation = saturation.coerceIn(1f, 2.4f),
         borderAlpha = borderAlpha.coerceIn(0f, 0.6f)
@@ -55,11 +55,13 @@ data class AuraGlassConfig(
             )
         }
         val mappedVibrancy = ((saturation - 0.5f) / 0.5f).coerceIn(0.5f, 2.4f)
+        val transparentMode = base.blurDp == 0f
         return base.copy(
-            blurDp = blurRadius.value.coerceIn(0f, 32f),
+            blurDp = if (transparentMode) 0f else blurRadius.value.coerceIn(0f, 32f),
             vibrancy = mappedVibrancy,
+            refraction = if (transparentMode) false else base.refraction,
             rimOpacity = borderAlpha.coerceIn(0f, 1f),
-            backdropResolution = 0.5f
+            backdropResolution = base.backdropResolution
         )
     }
 
@@ -75,10 +77,10 @@ data class AuraGlassConfig(
 
         val Clear = AuraGlassConfig(
             preset = GlassStylePreset.CLEAR,
-            blurRadius = 10.dp,
-            opacity = 0.16f,
-            saturation = 1.40f,
-            borderAlpha = 0.34f,
+            blurRadius = 1.dp,
+            opacity = 0.05f,
+            saturation = 1.75f,
+            borderAlpha = 0.0f,
             customTint = Color(255, 255, 255)
         )
 
@@ -109,6 +111,7 @@ data class AuraGlassConfig(
 
         val TintSwatches: List<Pair<String, Color>> = listOf(
             "Neutral Dark" to Color(28, 28, 34),
+            "Pure Frost" to Color(255, 255, 255),
             "Apple Pink" to Color(250, 35, 59),
             "Deep Purple" to Color(121, 40, 202),
             "Electric Blue" to Color(0, 112, 243),
@@ -123,4 +126,4 @@ data class AuraGlassConfig(
     }
 }
 
-val LocalAuraGlassConfig = staticCompositionLocalOf { AuraGlassConfig.Frosted }
+val LocalAuraGlassConfig = staticCompositionLocalOf { AuraGlassConfig.Clear }

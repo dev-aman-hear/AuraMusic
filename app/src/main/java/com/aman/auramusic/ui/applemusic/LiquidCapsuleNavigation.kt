@@ -40,6 +40,7 @@ import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Pause
@@ -87,7 +88,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aman.auramusic.ui.theme.engine.GlassBackdropState
 import com.aman.auramusic.ui.theme.LocalAuraGlassConfig
-import com.aman.auramusic.ui.theme.auraGlassSurface
+import com.aman.auramusic.ui.theme.exhaleDockGlass
+import com.aman.auramusic.ui.theme.rememberExhaleDockGlassStyle
+import com.aman.auramusic.ui.theme.engine.LocalAuraGlassStyle
 import com.aman.auramusic.ui.theme.engine.LocalGlassBackdrop
 import com.aman.auramusic.ui.theme.engine.ThemePreset
 import com.aman.auramusic.ui.theme.engine.ThemeProvider
@@ -709,34 +712,48 @@ fun LiquidCapsuleMiniPlayer(
     val glass = LocalGlassBackdrop.current
     val colors = rememberLiquidCapsuleColors(tokens)
     val haptics = LocalHapticFeedback.current
+    val studio = LocalPlayerStudio.current
+    val morph = morphFraction().coerceIn(0f, 1f)
+    val isCollapsed = morph > 0.5f
     val capsuleShape = RoundedCornerShape(28.dp)
     var dragOffsetX by remember(track.title) { mutableFloatStateOf(0f) }
-    val morph = morphFraction().coerceIn(0f, 1f)
     val horizontalPad = androidx.compose.ui.unit.lerp(LiquidCapsuleHorizontalPadding, 0.dp, morph)
     val playerHeight = androidx.compose.ui.unit.lerp(60.dp, 54.dp, morph)
     val artSize = androidx.compose.ui.unit.lerp(42.dp, 36.dp, morph)
     val secondaryAlpha = (1f - morph * 1.75f).coerceIn(0f, 1f)
+    val showArtwork = !studio.flag("hideThumb")
+    val showCompactArtist = studio.flag("mini.compact.artist", false)
+    val showArtist = track.artist.isNotBlank() && (secondaryAlpha > 0.03f || (isCollapsed && showCompactArtist))
+    val artistAlpha = if (isCollapsed && showCompactArtist) 1f else secondaryAlpha
+    val showPrevExpanded = studio.flag("mini.prev", false)
+    val showPrevCompact = studio.flag("mini.compact.prev", false)
+    val showNextExpanded = studio.flag("mini.next", true)
+    val showNextCompact = studio.flag("mini.compact.next", false)
+    val showPrev = (showPrevExpanded && secondaryAlpha > 0.05f) || (isCollapsed && showPrevCompact)
+    val showNext = (showNextExpanded && secondaryAlpha > 0.05f) || (isCollapsed && showNextCompact)
+    val prevAlpha = if (isCollapsed && showPrevCompact) 1f else secondaryAlpha
+    val nextAlpha = if (isCollapsed && showNextCompact) 1f else secondaryAlpha
+    val showPlayPause = if (isCollapsed) studio.flag("mini.compact.playPause", true) else studio.flag("mini.playPause", true)
+    val showProgress = studio.flag("mini.progress", false)
 
+    val miniGlassStyle = rememberExhaleDockGlassStyle(
+        transparentMode = studio.get("g.style") == 2,
+        refractEnabled = studio.get("g.style") == 0 && studio.flag("g.refraction", true),
+        enabled = studio.flag("g.mini", true)
+    )
+    androidx.compose.runtime.CompositionLocalProvider(LocalAuraGlassStyle provides miniGlassStyle) {
     Box(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = horizontalPad)
             .height(playerHeight)
-            .then(
-                with(com.aman.auramusic.ui.theme.auratokens.AuraTheme.tokens) {
-                    if (isGlassEnabled) {
-                        Modifier.auraGlassSurface(
-                            shape = capsuleShape,
-                            config = LocalAuraGlassConfig.current,
-                            backdrop = glass,
-                            shadowElevation = 16.dp
-                        )
-                    } else {
-                        Modifier
-                            .clip(capsuleShape)
-                            .background(elevatedSurface)
-                    }
-                }
+            .exhaleDockGlass(
+                shape = capsuleShape,
+                backdrop = glass,
+                isDark = colors.isDark,
+                shadowElevation = 16.dp,
+                transparentMode = studio.get("g.style") == 2,
+                enabled = studio.flag("g.mini", true)
             )
             .pointerInput(track.title) {
                 detectHorizontalDragGestures(
@@ -773,7 +790,7 @@ fun LiquidCapsuleMiniPlayer(
                 .graphicsLayer { translationX = dragOffsetX * 0.25f },
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (!LocalPlayerStudio.current.flag("hideThumb")) {
+            if (showArtwork) {
             if (tokens.preset == ThemePreset.AURA_DEFAULT) {
                 com.aman.auramusic.ui.applemusic.atelier.AtelierMiniVinylSleeve(
                     artworkUrl = track.artworkUrl,
@@ -785,7 +802,7 @@ fun LiquidCapsuleMiniPlayer(
                 EmptyArtworkPlaceholder(
                     modifier = Modifier.size(artSize),
                     artworkUrl = track.artworkUrl,
-                    cornerRadius = LocalPlayerStudio.current.get("thumbRadius", 11).dp,
+                    cornerRadius = studio.get("thumbRadius", 11).dp,
                     iconSize = 18.dp
                 )
                 Spacer(modifier = Modifier.width(androidx.compose.ui.unit.lerp(10.dp, 8.dp, morph)))
@@ -802,49 +819,74 @@ fun LiquidCapsuleMiniPlayer(
                     overflow = TextOverflow.Ellipsis,
                     style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
                 )
-                if (track.artist.isNotBlank() && secondaryAlpha > 0.03f) {
+                if (showArtist) {
                     Text(
                         text = track.artist,
                         color = if (colors.isDark) Color(0xFFC4C4D0) else Color(0xFF565660),
-                        fontSize = 12.sp,
+                        fontSize = if (isCollapsed) 11.sp else 12.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
                         modifier = Modifier
                             .padding(top = 1.dp)
-                            .graphicsLayer { alpha = secondaryAlpha }
+                            .graphicsLayer { alpha = artistAlpha }
                     )
                 }
             }
 
-            Box(
-                modifier = Modifier
-                    .size(androidx.compose.ui.unit.lerp(38.dp, 34.dp, morph))
-                    .clip(CircleShape)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onTogglePlayPause
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    painter = painterResource(
-                        if (track.isPlaying) R.drawable.exhale_player_ic_player_pause
-                        else R.drawable.exhale_player_ic_player_play
-                    ),
-                    contentDescription = if (track.isPlaying) "Pause" else "Play",
-                    tint = if (colors.isDark) Color.White else Color(0xFF141418),
-                    modifier = Modifier.size(androidx.compose.ui.unit.lerp(24.dp, 21.dp, morph))
-                )
-            }
-
-            if (secondaryAlpha > 0.05f) {
-                Spacer(modifier = Modifier.width((4.dp * secondaryAlpha)))
+            if (showPrev) {
                 Box(
                     modifier = Modifier
-                        .size(width = (34.dp * secondaryAlpha), height = 34.dp)
-                        .graphicsLayer { alpha = secondaryAlpha }
+                        .size(width = (32.dp * prevAlpha), height = 34.dp)
+                        .graphicsLayer { alpha = prevAlpha }
+                        .clip(CircleShape)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onPrevious
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.FastRewind,
+                        contentDescription = "Previous",
+                        tint = if (colors.isDark) Color.White else Color(0xFF141418),
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width((2.dp * prevAlpha)))
+            }
+
+            if (showPlayPause) {
+                Box(
+                    modifier = Modifier
+                        .size(androidx.compose.ui.unit.lerp(38.dp, 34.dp, morph))
+                        .clip(CircleShape)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onTogglePlayPause
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        painter = painterResource(
+                            if (track.isPlaying) R.drawable.exhale_player_ic_player_pause
+                            else R.drawable.exhale_player_ic_player_play
+                        ),
+                        contentDescription = if (track.isPlaying) "Pause" else "Play",
+                        tint = if (colors.isDark) Color.White else Color(0xFF141418),
+                        modifier = Modifier.size(androidx.compose.ui.unit.lerp(24.dp, 21.dp, morph))
+                    )
+                }
+            }
+
+            if (showNext) {
+                Spacer(modifier = Modifier.width((4.dp * nextAlpha)))
+                Box(
+                    modifier = Modifier
+                        .size(width = (34.dp * nextAlpha), height = 34.dp)
+                        .graphicsLayer { alpha = nextAlpha }
                         .clip(CircleShape)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
@@ -863,22 +905,25 @@ fun LiquidCapsuleMiniPlayer(
             }
         }
 
-        // Sleek inset progress hairline along the bottom rim
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .padding(horizontal = androidx.compose.ui.unit.lerp(24.dp, 18.dp, morph), vertical = 2.dp)
-                .height(2.dp)
-                .clip(CircleShape)
-                .background(tokens.progressTrack.copy(alpha = 0.25f))
-        ) {
+        if (showProgress) {
+            // Sleek inset progress hairline along the bottom rim
             Box(
                 modifier = Modifier
-                    .fillMaxWidth(track.progress.coerceIn(0f, 1f))
-                    .fillMaxHeight()
-                    .background(colors.activeContent)
-            )
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = androidx.compose.ui.unit.lerp(24.dp, 18.dp, morph), vertical = 2.dp)
+                    .height(2.dp)
+                    .clip(CircleShape)
+                    .background(tokens.progressTrack.copy(alpha = 0.25f))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(track.progress.coerceIn(0f, 1f))
+                        .fillMaxHeight()
+                        .background(colors.activeContent)
+                )
+            }
         }
+    }
     }
 }

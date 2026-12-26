@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Text
@@ -64,6 +65,7 @@ fun AppleMusicMiniPlayer(
             onTogglePlayPause = onTogglePlayPause,
             onNext = onNext,
             onPrevious = onPrevious,
+            morphFraction = { if (isCompact) 1f else 0f },
             modifier = modifier
         )
         return
@@ -111,6 +113,11 @@ private fun DockedSkinMiniPlayer(
     val horizontalInset = if (isSpotify) 8.dp else 0.dp
     val artworkCorner = if (isClassicFlat) 6.dp else auraTokens.thumbnailCornerRadius
     val containerColor = if (isSpotify) animatedContainer else tokens.miniPlayerBackground
+    val studio = LocalPlayerStudio.current
+    val showPrev = studio.flag("mini.prev", false)
+    val showPlayPause = studio.flag("mini.playPause", true)
+    val showNext = studio.flag("mini.next", true)
+    val showProgress = studio.flag("mini.progress", false)
     val haptics = LocalHapticFeedback.current
     var dragOffsetX by remember(track.title) { mutableFloatStateOf(0f) }
 
@@ -202,48 +209,69 @@ private fun DockedSkinMiniPlayer(
                 }
             }
 
-            AuraSpringIconButton(
-                onClick = onTogglePlayPause,
-                contentDescription = if (track.isPlaying) "Pause" else "Play",
-                modifier = Modifier.size(36.dp)
-            ) {
-                AuraPlayPauseGlyph(
-                    playing = track.isPlaying,
-                    color = auraTokens.iconTint,
-                    modifier = Modifier.size(24.dp)
-                )
+            if (showPrev) {
+                AuraSpringIconButton(
+                    onClick = onPrevious,
+                    contentDescription = "Previous",
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    androidx.compose.material3.Icon(
+                        imageVector = Icons.Rounded.FastRewind,
+                        contentDescription = null,
+                        tint = auraTokens.iconTint,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
             }
 
-            AuraSpringIconButton(
-                onClick = onNext,
-                contentDescription = "Next",
-                modifier = Modifier.size(36.dp)
-            ) {
-                androidx.compose.material3.Icon(
-                    imageVector = Icons.Rounded.FastForward,
-                    contentDescription = null,
-                    tint = auraTokens.iconTint,
-                    modifier = Modifier.size(22.dp)
-                )
+            if (showPlayPause) {
+                AuraSpringIconButton(
+                    onClick = onTogglePlayPause,
+                    contentDescription = if (track.isPlaying) "Pause" else "Play",
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    AuraPlayPauseGlyph(
+                        playing = track.isPlaying,
+                        color = auraTokens.iconTint,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+            }
+
+            if (showNext) {
+                AuraSpringIconButton(
+                    onClick = onNext,
+                    contentDescription = "Next",
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    androidx.compose.material3.Icon(
+                        imageVector = Icons.Rounded.FastForward,
+                        contentDescription = null,
+                        tint = auraTokens.iconTint,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
             }
         }
 
-        // Bottom progress indicator line strictly from AuraTheme.tokens
-        val progressColor = if (isSpotify || isYtm) auraTokens.progressBarAccent else tokens.accent
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .fillMaxWidth()
-                .padding(horizontal = if (isSpotify) 12.dp else 0.dp)
-                .height(2.dp)
-                .background(auraTokens.divider)
-        ) {
+        if (showProgress) {
+            // Bottom progress indicator line strictly from AuraTheme.tokens
+            val progressColor = if (isSpotify || isYtm) auraTokens.progressBarAccent else tokens.accent
             Box(
                 modifier = Modifier
-                    .fillMaxWidth(track.progress.coerceIn(0f, 1f))
-                    .fillMaxHeight()
-                    .background(progressColor)
-            )
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .padding(horizontal = if (isSpotify) 12.dp else 0.dp)
+                    .height(2.dp)
+                    .background(auraTokens.divider)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(track.progress.coerceIn(0f, 1f))
+                        .fillMaxHeight()
+                        .background(progressColor)
+                )
+            }
         }
     }
 }

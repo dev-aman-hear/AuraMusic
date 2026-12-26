@@ -86,8 +86,8 @@ internal fun BoxScope.ExhaleHomeAmbientArtwork(
         modifier = Modifier
             .matchParentSize()
             .graphicsLayer {
+                clip = true
                 alpha = shown * (if (dark) 0.72f else 0.55f)
-                translationY = -(scrolledPx() * 0.125f).coerceIn(0f, 64.dp.toPx())
             },
         label = "exhale-ambient-art"
     ) { url ->
@@ -98,7 +98,11 @@ internal fun BoxScope.ExhaleHomeAmbientArtwork(
                 shape = androidx.compose.ui.graphics.RectangleShape,
                 modifier = Modifier
                     .fillMaxSize()
-                    .scale(1.18f)
+                    .graphicsLayer {
+                        scaleX = 1.24f
+                        scaleY = 1.24f
+                        translationY = -(scrolledPx() * 0.125f).coerceIn(0f, 64.dp.toPx())
+                    }
                     .blur(48.dp)
             )
         }

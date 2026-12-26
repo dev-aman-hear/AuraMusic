@@ -55,7 +55,8 @@ internal fun AppleCollection(
     artistAudience: String? = null,
     similarArtists: List<YouTubeArtist> = emptyList(),
     openArtist: ((String) -> Unit)? = null,
-    onDownloadAll: ((List<OnlineSong>) -> Unit)? = null
+    onDownloadAll: ((List<OnlineSong>) -> Unit)? = null,
+    matchingProgress: Float? = null
 ) {
     val state = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -195,6 +196,18 @@ internal fun AppleCollection(
                     fontSize = 22.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 6.dp)
+                )
+            }
+            if (matchingProgress != null) item(key = "matching_progress") {
+                androidx.compose.material3.LinearProgressIndicator(
+                    progress = { matchingProgress.coerceIn(0f, 1f) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 6.dp)
+                        .height(3.dp)
+                        .clip(CircleShape),
+                    color = albumPalette.accent,
+                    trackColor = albumPalette.onBackground.copy(alpha = 0.14f)
                 )
             }
             if (filteredSongs.isEmpty()) item(key = "empty") {
