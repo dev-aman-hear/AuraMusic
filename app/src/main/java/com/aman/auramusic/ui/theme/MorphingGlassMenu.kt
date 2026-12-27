@@ -120,7 +120,7 @@ fun MorphingGlassMenu(
     }
     val transparentMode = studio.get("g.style") == 2
     val refractEnabled = studio.get("g.style") == 0 && studio.flag("g.refraction", true)
-    val morphGlassStyle = rememberExhaleDockGlassStyle(
+    val morphGlassStyle = rememberAuraMusicDockGlassStyle(
         config = config,
         transparentMode = transparentMode,
         refractEnabled = refractEnabled,
@@ -203,7 +203,7 @@ fun MorphingGlassMenu(
                 val pane = isExpanded || contentAlpha > .01f
                 val style = if (pane) rememberMenuGlassStyle(studio,popupGlass) else morphGlassStyle
                 CompositionLocalProvider(LocalAuraGlassStyle provides style) {
-                    val surface = if (pane) Modifier.menuGlassPane(shape, backdrop, effectiveDark, forceDark) else Modifier.exhaleDockGlass(
+                    val surface = if (pane) Modifier.menuGlassPane(shape, backdrop, effectiveDark, forceDark) else Modifier.auraMusicDockGlass(
                         shape = shape, backdrop = backdrop, isDark = effectiveDark,
                         config = config, shadowElevation = 10.dp,
                         transparentMode = transparentMode, enabled = useGlass

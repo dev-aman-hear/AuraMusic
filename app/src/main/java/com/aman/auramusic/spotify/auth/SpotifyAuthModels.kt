@@ -1,5 +1,5 @@
 /*
- * Adapted from Exhale (GPL-3.0). Copyright and license notices preserved.
+ * GPL-3.0. Copyright and license notices preserved; see NOTICE.
  * Modified for Aura Music to use auramusic://callback and track granted OAuth scopes.
  */
 package com.aman.auramusic.spotify.auth

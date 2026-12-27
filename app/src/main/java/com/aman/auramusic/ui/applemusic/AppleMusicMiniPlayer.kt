@@ -27,9 +27,8 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -118,8 +117,6 @@ private fun DockedSkinMiniPlayer(
     val showPlayPause = studio.flag("mini.playPause", true)
     val showNext = studio.flag("mini.next", true)
     val showProgress = studio.flag("mini.progress", false)
-    val haptics = LocalHapticFeedback.current
-    var dragOffsetX by remember(track.title) { mutableFloatStateOf(0f) }
 
     val surfaceModifier = Modifier
         .clip(shape)
@@ -131,28 +128,7 @@ private fun DockedSkinMiniPlayer(
             .padding(horizontal = horizontalInset)
             .height(AppleMusicTokens.MiniPlayerHeight)
             .then(surfaceModifier)
-            .pointerInput(track.title) {
-                detectHorizontalDragGestures(
-                    onHorizontalDrag = { change, dragAmount ->
-                        change.consume()
-                        dragOffsetX = (dragOffsetX + dragAmount).coerceIn(-120f, 120f)
-                    },
-                    onDragEnd = {
-                        when {
-                            dragOffsetX <= -56f -> {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onNext()
-                            }
-                            dragOffsetX >= 56f -> {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onPrevious()
-                            }
-                        }
-                        dragOffsetX = 0f
-                    },
-                    onDragCancel = { dragOffsetX = 0f }
-                )
-            }
+            .miniPlayerSwipe(track.title, onNext, onPrevious)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -273,5 +249,40 @@ private fun DockedSkinMiniPlayer(
                 )
             }
         }
+    }
+}
+
+@Composable
+internal fun Modifier.miniPlayerSwipe(
+    title: String,
+    onNext: () -> Unit,
+    onPrevious: () -> Unit,
+    onOffset: (Float) -> Unit = {}
+): Modifier {
+    val next by rememberUpdatedState(onNext)
+    val previous by rememberUpdatedState(onPrevious)
+    val offset by rememberUpdatedState(onOffset)
+    val haptics = LocalHapticFeedback.current
+    return pointerInput(title, haptics) {
+        var distance = 0f
+        fun reset() {
+            distance = 0f
+            offset(0f)
+        }
+        detectHorizontalDragGestures(
+            onHorizontalDrag = { change, amount ->
+                change.consume()
+                distance = (distance + amount).coerceIn(-120f, 120f)
+                offset(distance)
+            },
+            onDragEnd = {
+                if (kotlin.math.abs(distance) >= 56f) {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    if (distance < 0f) next() else previous()
+                }
+                reset()
+            },
+            onDragCancel = ::reset
+        )
     }
 }

@@ -1,4 +1,4 @@
-// Apple theme adaptation of Exhale Android Player_v2 (Hero).
+// Third-party adaptation; see NOTICE and LICENSE.
 package com.aman.auramusic.ui.applemusic
 
 import android.media.AudioManager
@@ -291,14 +291,14 @@ internal fun AppleMusicDeck(
                     val favScale by animateFloatAsState(
                         targetValue = if (favorite) 1.08f else 1f,
                         animationSpec = spring(dampingRatio = 0.45f, stiffness = 420f),
-                        label = "exhale-fav-pop"
+                        label = "aura-music-fav-pop"
                     )
                     val favVisibility by animateFloatAsState(
                         targetValue = if (hideFavoriteButton) 0f else 1f,
                         animationSpec = tween(140),
-                        label = "exhale-fav-visibility"
+                        label = "aura-music-fav-visibility"
                     )
-                    ExhalePlayerCircleButton(
+                    AuraMusicPlayerCircleButton(
                         onClick = { if (!hideFavoriteButton) toggleFavorite() },
                         active = favorite,
                         contentDescription = if (favorite) "Remove favorite" else "Favorite",
@@ -308,7 +308,7 @@ internal fun AppleMusicDeck(
                             alpha = favVisibility
                         }
                     ) {
-                        Crossfade(targetState = favorite, animationSpec = tween(160), label = "exhale-star") { isFav ->
+                        Crossfade(targetState = favorite, animationSpec = tween(160), label = "aura-music-star") { isFav ->
                             Icon(
                                 imageVector = if (isFav) Icons.Rounded.Star else Icons.Rounded.StarBorder,
                                 contentDescription = null,
@@ -327,13 +327,13 @@ internal fun AppleMusicDeck(
                                 }
                         )
                     } else {
-                        ExhalePlayerCircleButton(
+                        AuraMusicPlayerCircleButton(
                             onClick = more,
                             active = false,
                             contentDescription = "More"
                         ) {
                             Icon(
-                                imageVector = ExhaleIcons.Ellipsis,
+                                imageVector = AuraMusicIcons.Ellipsis,
                                 contentDescription = null,
                                 tint = Color.White.copy(alpha = 0.74f),
                                 modifier = Modifier.size(24.dp)
@@ -371,9 +371,9 @@ internal fun AppleMusicDeck(
                         )
                     }
                 }
-                ExhaleScrubber(track, positionMs, durationMs, seek, accent, quality, playhead)
+                AuraMusicScrubber(track, positionMs, durationMs, seek, accent, quality, playhead)
                 Spacer(Modifier.height(gapScrubberToTransport))
-                ExhaleTransport(track.isPlaying, track.isBuffering, compact, previous, play, next, playTouchOverride = playTouch)
+                AppleMusicTransport(track.isPlaying, track.isBuffering, compact, previous, play, next, playTouchOverride = playTouch)
                 if (showVolume) {
                     Spacer(Modifier.height(gapTransportToVolume))
                     AppleDeckVolume(accent)
@@ -406,15 +406,15 @@ internal fun AppleMusicDeck(
                     contentAlignment = Alignment.Center
                 ) {
                     Box(Modifier.align(Alignment.CenterStart)) {
-                        AppleDeckIcon(ExhaleIcons.LyricsQuote, "Lyrics", mode == PlayerSheetMode.LYRICS) {
+                        AppleDeckIcon(AuraMusicIcons.LyricsQuote, "Lyrics", mode == PlayerSheetMode.LYRICS) {
                             changeMode(if (mode == PlayerSheetMode.LYRICS) PlayerSheetMode.PLAYER else PlayerSheetMode.LYRICS)
                         }
                     }
                     Box(Modifier.width(64.dp).height(44.dp), contentAlignment = Alignment.Center) {
-                        ExhaleOutput(activeOutput, output)
+                        AuraMusicOutput(activeOutput, output)
                     }
                     Box(Modifier.align(Alignment.CenterEnd)) {
-                        AppleDeckIcon(ExhaleIcons.Queue, "Queue", mode == PlayerSheetMode.QUEUE) {
+                        AppleDeckIcon(AuraMusicIcons.Queue, "Queue", mode == PlayerSheetMode.QUEUE) {
                             changeMode(if (mode == PlayerSheetMode.QUEUE) PlayerSheetMode.PLAYER else PlayerSheetMode.QUEUE)
                         }
                     }
@@ -452,7 +452,7 @@ private fun AppleDeckIcon(icon: ImageVector, label: String, selected: Boolean, c
 }
 
 @Composable
-private fun ExhalePlayerCircleButton(
+private fun AuraMusicPlayerCircleButton(
     onClick: () -> Unit,
     active: Boolean,
     contentDescription: String,
@@ -464,7 +464,7 @@ private fun ExhalePlayerCircleButton(
     val pressScale by animateFloatAsState(
         targetValue = if (pressed) 0.86f else 1f,
         animationSpec = spring(dampingRatio = 0.6f, stiffness = 600f),
-        label = "exhale-btn-press"
+        label = "aura-music-btn-press"
     )
     Box(
         modifier = modifier
@@ -616,11 +616,11 @@ internal fun AppleDeckVolume(accent: Color) {
         onDispose { context.contentResolver.unregisterContentObserver(observer) }
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Icon(ExhaleIcons.SpeakerLow, null, Modifier.size(20.dp), AppleLyricsTokens.secondary)
-        ExhaleBar(level, accent, "Media volume", {
+        Icon(AuraMusicIcons.SpeakerLow, null, Modifier.size(20.dp), AppleLyricsTokens.secondary)
+        AuraMusicBar(level, accent, "Media volume", {
             level = it
             audio.setStreamVolume(stream, (maximum * it).roundToInt().coerceIn(0, maximum), 0)
         }, Modifier.weight(1f), volume = true)
-        Icon(ExhaleIcons.SpeakerHigh, null, Modifier.size(20.dp), AppleLyricsTokens.secondary)
+        Icon(AuraMusicIcons.SpeakerHigh, null, Modifier.size(20.dp), AppleLyricsTokens.secondary)
     }
 }

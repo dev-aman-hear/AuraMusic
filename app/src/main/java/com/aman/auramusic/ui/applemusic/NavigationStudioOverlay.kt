@@ -450,7 +450,7 @@ fun NavigationStudioOverlay(
                     }
                 }
 
-                // All Exhale Glass + Navigation Studio customization groups
+                // All Aura Music Glass + Navigation Studio customization groups
                 navStudioOptionGroups(style, tuning, spec, tokens, preview, commit)
 
                 item(key = "nav-reset-current") {
@@ -849,7 +849,7 @@ private fun NavStudioStage(
                         glass = null
                     )
                 } else {
-                    LevyraStyledNavigationBar(
+                    AuraMusicStyledNavigationBar(
                         settings = settings,
                         selectedTab = selectedTab,
                         isMinimized = false,
@@ -910,7 +910,7 @@ private fun NavStylePreviewCard(
                             transformOrigin = TransformOrigin(0.5f, 1f)
                         }
                 ) {
-                    LevyraStyledNavigationBar(
+                    AuraMusicStyledNavigationBar(
                         settings = optionSettings,
                         selectedTab = AppleMusicTab.HOME,
                         isMinimized = false,

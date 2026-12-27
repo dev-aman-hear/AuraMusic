@@ -14,11 +14,11 @@ class SettingsNavigationTest {
 
     @Test fun spotifyIsSearchableButNotDuplicatedAtRoot() {
         val links = settingsLinks(false)
-        assertFalse(settingsGroups(links, "").flatten().any { it.route == ExhaleSettingsRoute.SPOTIFY })
-        assertTrue(settingsGroups(links, "spotify").flatten().any { it.route == ExhaleSettingsRoute.SPOTIFY })
+        assertFalse(settingsGroups(links, "").flatten().any { it.route == AuraMusicSettingsRoute.SPOTIFY })
+        assertTrue(settingsGroups(links, "spotify").flatten().any { it.route == AuraMusicSettingsRoute.SPOTIFY })
     }
 
-    @Test fun splitAtExhaleBreakpoints() {
+    @Test fun splitAtAuraMusicBreakpoints() {
         assertFalse(usesSettingsSidebar(599, 390))
         assertTrue(usesSettingsSidebar(600, 390))
         assertFalse(usesSettingsSidebar(839, 1100))
@@ -28,14 +28,14 @@ class SettingsNavigationTest {
     @Test fun searchMatchesAllTermsAcrossCategoryAndAliases() {
         val links = settingsLinks(false)
         assertEquals("Audio Quality", settingsGroups(links, "  KBPS   playback ").flatten().single().title)
-        assertEquals(ExhaleSettingsRoute.LYRICS, settingsGroups(links, "blur lyrics").flatten().single().route)
+        assertEquals(AuraMusicSettingsRoute.LYRICS, settingsGroups(links, "blur lyrics").flatten().single().route)
         assertTrue(settingsGroups(links, "not-a-setting").isEmpty())
         assertFalse(settingsGroups(links, "").flatten().any { it.searchOnly })
     }
 
     @Test fun localModeHidesOnlineDestinations() {
         val entries = settingsLinks(true).flatten()
-        assertFalse(entries.any { it.route == ExhaleSettingsRoute.SPOTIFY || it.route == ExhaleSettingsRoute.PARTY })
-        assertTrue(entries.any { it.route == ExhaleSettingsRoute.LOCAL })
+        assertFalse(entries.any { it.route == AuraMusicSettingsRoute.SPOTIFY || it.route == AuraMusicSettingsRoute.PARTY })
+        assertTrue(entries.any { it.route == AuraMusicSettingsRoute.LOCAL })
     }
 }

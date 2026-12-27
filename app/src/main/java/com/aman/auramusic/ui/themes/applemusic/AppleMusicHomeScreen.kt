@@ -78,7 +78,7 @@ fun AppleMusicHomeScreen(
                 )
             }
         } else {
-            ExhaleHomeMoodChips
+            AppleMusicHomeMoodChips
         }
     }
     var selectedMood by remember { mutableStateOf<HomeMoodChip?>(null) }
@@ -135,12 +135,12 @@ fun AppleMusicHomeScreen(
     }
     val pageBackground = AppleMusicDesign.background
     Box(modifier.fillMaxSize().background(pageBackground)) {
-        ExhaleHomeAmbientArtwork(
+        AppleMusicHomeAmbientArtwork(
             artworkUrl = nowPlayingArtworkUrl,
             pageBackground = pageBackground,
             scrolledPx = scrolledPx
         )
-        ExhaleHomeChipBackdrop(
+        AppleMusicHomeChipBackdrop(
             chip = selectedMood,
             pageBackground = pageBackground,
             scrolledPx = scrolledPx
@@ -198,7 +198,7 @@ fun AppleMusicHomeScreen(
                         )
                     }
                 } else {
-                    // Exhale-style multi-shelf chip feed (matching Search category pages):
+                    // AuraMusic-style multi-shelf chip feed (matching Search category pages):
                     // shelf 0 renders as editorial wide cards; shelves 1+ render as titled horizontal carousels.
                     moodShelves.forEachIndexed { index, shelf ->
                         if (index == 0) {
@@ -212,7 +212,7 @@ fun AppleMusicHomeScreen(
                                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
                                         items(shelf.items, key = { "mh_${it.kind}_${it.id}" }) { item ->
-                                            ExhaleEditorialBrowseCard(
+                                            AppleMusicEditorialBrowseCard(
                                                 item = item,
                                                 onClick = { openMoodItem(item, shelf.items) },
                                                 onMore = item.song?.let { s -> { onMoreClick(s.title, s.artist) } }
@@ -242,7 +242,7 @@ fun AppleMusicHomeScreen(
                                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
                                         items(shelf.items, key = { "ms${index}_${it.kind}_${it.id}" }) { item ->
-                                            ExhaleShelfBrowseCard(
+                                            AppleMusicShelfBrowseCard(
                                                 item = item,
                                                 onClick = { openMoodItem(item, shelf.items) },
                                                 onMore = item.song?.let { s -> { onMoreClick(s.title, s.artist) } }
@@ -482,7 +482,7 @@ private fun MoodTopPickCard(
     }
 }
 
-// Exhale HomeFigmaContent's 242 x 323 top pick with a reflected artwork footer.
+// AuraMusic HomeFigmaContent's 242 x 323 top pick with a reflected artwork footer.
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TopPick(song: OnlineSong, current: Boolean, play: () -> Unit, more: () -> Unit) {

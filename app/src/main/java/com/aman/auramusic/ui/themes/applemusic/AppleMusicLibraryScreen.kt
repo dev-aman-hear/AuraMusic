@@ -36,12 +36,9 @@ import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -60,6 +57,7 @@ import androidx.compose.ui.unit.sp
 import com.aman.auramusic.online.model.OnlinePlaylist
 import com.aman.auramusic.online.model.OnlineSong
 import com.aman.auramusic.ui.applemusic.ArtworkSmartCache
+import com.aman.auramusic.ui.auramusic.tabs.LibraryImportDialog
 
 private data class AppleLibraryCategory(val label: String, val icon: ImageVector)
 
@@ -101,8 +99,6 @@ fun AppleMusicLibraryScreen(
     val recent = recentlyAddedItems.filterNot { it.first in pins }.take(12)
     var isEditing by remember { mutableStateOf(false) }
     var showImportDialog by remember { mutableStateOf(false) }
-    var importUrl by remember { mutableStateOf("") }
-    var importTitle by remember { mutableStateOf("") }
 
     val auraTokens = com.aman.auramusic.ui.theme.auratokens.AuraTheme.tokens
     Box(
@@ -419,54 +415,14 @@ fun AppleMusicLibraryScreen(
         }
     }
 
-    if (showImportDialog) {
-        AlertDialog(
-            onDismissRequest = { showImportDialog = false },
-            containerColor = AppleMusicDesign.groupedBackground,
-            titleContentColor = AppleMusicDesign.label,
-            textContentColor = AppleMusicDesign.secondaryLabel,
-            title = { Text("Import Playlist or Album") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Paste a public Spotify playlist link or a YouTube Music playlist or album URL.",
-                        fontSize = 13.sp
-                    )
-                    OutlinedTextField(
-                        value = importUrl,
-                        onValueChange = { importUrl = it },
-                        label = { Text("URL") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = importTitle,
-                        onValueChange = { importTitle = it },
-                        label = { Text("Custom title (optional)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        if (importUrl.isNotBlank()) {
-                            onImportSmartLink(importUrl.trim(), importTitle.trim())
-                            importUrl = ""
-                            importTitle = ""
-                            showImportDialog = false
-                        }
-                    }
-                ) {
-                    Text("Import", color = AppleMusicDesign.accent, fontWeight = FontWeight.SemiBold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showImportDialog = false }) {
-                    Text("Cancel", color = AppleMusicDesign.secondaryLabel)
-                }
-            }
-        )
-    }
+    LibraryImportDialog(
+        visible = showImportDialog,
+        onDismiss = { showImportDialog = false },
+        onImportSmartLink = onImportSmartLink,
+        background = AppleMusicDesign.groupedBackground,
+        primary = AppleMusicDesign.label,
+        secondary = AppleMusicDesign.secondaryLabel,
+        accent = AppleMusicDesign.accent,
+        confirmWeight = FontWeight.SemiBold
+    )
 }

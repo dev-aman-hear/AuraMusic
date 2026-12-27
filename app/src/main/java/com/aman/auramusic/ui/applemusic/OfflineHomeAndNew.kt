@@ -65,7 +65,7 @@ import com.aman.auramusic.ui.themes.applemusic.AppleMusicHeroModel
 import com.aman.auramusic.ui.themes.applemusic.AppleMusicLargeTitle
 import com.aman.auramusic.ui.themes.applemusic.AppleMusicSectionHeader
 import com.aman.auramusic.ui.themes.applemusic.AppleMusicSongColumns
-import com.aman.auramusic.ui.themes.applemusic.ExhaleHomeAmbientArtwork
+import com.aman.auramusic.ui.themes.applemusic.AppleMusicHomeAmbientArtwork
 
 internal data class OfflineAlbumGroup(
     val title: String,
@@ -394,7 +394,7 @@ internal fun LocalOfflineHomeScreen(
     val heroes = remember(data) { buildOfflineHeroes(data, onPlaySong, onOpenLiked, onOpenAlbum, onOpenMood) }
 
     Box(Modifier.fillMaxSize().background(AppleMusicDesign.background)) {
-        ExhaleHomeAmbientArtwork(
+        AppleMusicHomeAmbientArtwork(
             artworkUrl = nowPlayingArtworkUrl ?: data.recentlyPlayed.firstOrNull()?.artworkUrl ?: data.allTracks.firstOrNull()?.artworkUrl,
             pageBackground = AppleMusicDesign.background,
             scrolledPx = scrolledPx

@@ -345,8 +345,8 @@ fun AppleMusicPartyPage(
 
                 item("host_card") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ExhaleSectionLabel("HOST A SESSION", tokens)
-                        ExhaleSettingsCard(tokens) {
+                        AuraMusicSectionLabel("HOST A SESSION", tokens)
+                        AuraMusicSettingsCard(tokens) {
                             Column(
                                 modifier = Modifier.padding(14.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -385,8 +385,8 @@ fun AppleMusicPartyPage(
                         pairingCode.trim().length >= 4 &&
                         (selectedMode == PartyConnectionMode.INTERNET || hostIp.trim().isNotBlank())
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ExhaleSectionLabel("JOIN A SESSION", tokens)
-                        ExhaleSettingsCard(tokens) {
+                        AuraMusicSectionLabel("JOIN A SESSION", tokens)
+                        AuraMusicSettingsCard(tokens) {
                             Column(
                                 modifier = Modifier.padding(14.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -458,7 +458,7 @@ fun AppleMusicPartyPage(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                ExhaleSectionLabel("NEARBY PARTIES", tokens)
+                                AuraMusicSectionLabel("NEARBY PARTIES", tokens)
                                 Row(
                                     modifier = Modifier
                                         .clip(CircleShape)
@@ -474,7 +474,7 @@ fun AppleMusicPartyPage(
                                     Text("Rescan", color = tokens.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                 }
                             }
-                            ExhaleSettingsCard(tokens) {
+                            AuraMusicSettingsCard(tokens) {
                                 if (partyState.discoveredParties.isEmpty()) {
                                     Row(
                                         modifier = Modifier
@@ -513,7 +513,7 @@ fun AppleMusicPartyPage(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                                         ) {
-                                            ExhaleSettingsGlyph(Icons.Rounded.Wifi, Color(0xFF32ADE6))
+                                            AuraMusicSettingsGlyph(Icons.Rounded.Wifi, Color(0xFF32ADE6))
                                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                                 Text(
                                                     text = nearby.displayName.ifBlank { nearby.serviceName },
@@ -575,7 +575,7 @@ fun AppleMusicPartyPage(
 
                 item("now_playing") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ExhaleSectionLabel("NOW PLAYING", tokens)
+                        AuraMusicSectionLabel("NOW PLAYING", tokens)
                         PartyNowPlayingCard(
                             playback = partyState.playback,
                             isHost = session.role == PartyRole.HOST,
@@ -605,8 +605,8 @@ fun AppleMusicPartyPage(
                 if (session.role == PartyRole.GUEST) {
                     item("guest_request") {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ExhaleSectionLabel("REQUEST A SONG", tokens)
-                            ExhaleSettingsCard(tokens) {
+                            AuraMusicSectionLabel("REQUEST A SONG", tokens)
+                            AuraMusicSettingsCard(tokens) {
                                 Column(
                                     modifier = Modifier.padding(14.dp),
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -647,11 +647,11 @@ fun AppleMusicPartyPage(
                 } else {
                     item("host_requests") {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ExhaleSectionLabel(
+                            AuraMusicSectionLabel(
                                 if (partyState.requests.isEmpty()) "SONG REQUESTS" else "SONG REQUESTS (${partyState.requests.size})",
                                 tokens
                             )
-                            ExhaleSettingsCard(tokens) {
+                            AuraMusicSettingsCard(tokens) {
                                 if (partyState.requests.isEmpty()) {
                                     Text(
                                         text = "No requests yet. Guests can suggest online songs to play next.",
@@ -944,7 +944,7 @@ private fun PartyNowPlayingCard(
     tokens: ThemeTokens,
     onSyncCurrentSong: () -> Unit
 ) {
-    ExhaleSettingsCard(tokens) {
+    AuraMusicSettingsCard(tokens) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (playback != null && playback.title.isNotBlank()) {
                 Row(

@@ -127,7 +127,7 @@ private fun AuraDefaultHomeLayout(
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = "ATELIER",
+                        text = "AURA MUSIC",
                         color = tokens.accentSecondary,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -141,7 +141,7 @@ private fun AuraDefaultHomeLayout(
                 val shelfItems = remember(state.playlistsMadeForYou, state.liveSongs, state.recentlyPlayedSongs) {
                     val songPool = state.recentlyPlayedSongs.ifEmpty { state.liveSongs }
                     val fromSongs = songPool.take(10).mapIndexed { idx, song ->
-                        com.aman.auramusic.ui.applemusic.atelier.AtelierShelfEntry(
+                        com.aman.auramusic.ui.auramusic.turntable.AuraMusicShelfEntry(
                             id = "song_${song.id}_$idx",
                             title = song.title,
                             subtitle = song.artist,
@@ -153,7 +153,7 @@ private fun AuraDefaultHomeLayout(
                     } else {
                         state.playlistsMadeForYou.mapIndexed { idx, card ->
                             val clean = card.title.replace("\n", " ")
-                            com.aman.auramusic.ui.applemusic.atelier.AtelierShelfEntry(
+                            com.aman.auramusic.ui.auramusic.turntable.AuraMusicShelfEntry(
                                 id = "pl_${clean}_$idx",
                                 title = clean,
                                 subtitle = card.subtitle,
@@ -163,7 +163,7 @@ private fun AuraDefaultHomeLayout(
                         }
                     }
                 }
-                com.aman.auramusic.ui.applemusic.atelier.AtelierRecordShelf(
+                com.aman.auramusic.ui.auramusic.turntable.AuraMusicRecordShelf(
                     items = shelfItems,
                     onItemClick = { entry ->
                         val matchedSong = (state.recentlyPlayedSongs + state.liveSongs).firstOrNull {

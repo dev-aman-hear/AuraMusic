@@ -76,7 +76,7 @@ internal fun FolderPicker(folders: Map<String, Int>, padding: PaddingValues, sca
 }
 
 @Composable
-private fun ExhaleHeaderCircle(
+private fun AuraMusicHeaderCircle(
     icon: ImageVector,
     contentDescription: String,
     tint: Color,
@@ -180,7 +180,7 @@ internal fun LocalCollection(
             .statusBarsPadding()
             .imePadding()
     ) {
-        // Exhale-style large header with soft circular utility controls
+        // AuraMusic-style large header with soft circular utility controls
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -193,9 +193,9 @@ internal fun LocalCollection(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (group != null) {
-                    ExhaleHeaderCircle(Icons.AutoMirrored.Rounded.ArrowBack, "Back", t.primaryText, t.isDark) { group = null }
+                    AuraMusicHeaderCircle(Icons.AutoMirrored.Rounded.ArrowBack, "Back", t.primaryText, t.isDark) { group = null }
                 } else if (back != null) {
-                    ExhaleHeaderCircle(Icons.AutoMirrored.Rounded.ArrowBack, "Back", t.primaryText, t.isDark, back)
+                    AuraMusicHeaderCircle(Icons.AutoMirrored.Rounded.ArrowBack, "Back", t.primaryText, t.isDark, back)
                 }
                 Text(
                     text = displayTitle,
@@ -207,27 +207,27 @@ internal fun LocalCollection(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                ExhaleHeaderCircle(
+                AuraMusicHeaderCircle(
                     icon = if (grid) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.GridView,
                     contentDescription = "Change layout",
                     tint = t.primaryText,
                     isDark = t.isDark
                 ) { studio.setFlag("grid", !grid) }
                 if (!search) {
-                    ExhaleHeaderCircle(
+                    AuraMusicHeaderCircle(
                         icon = if (finding) Icons.Rounded.Close else Icons.Rounded.Search,
                         contentDescription = "Search",
                         tint = if (finding) t.accent else t.primaryText,
                         isDark = t.isDark
                     ) { finding = !finding; if (!finding) query = "" }
                 }
-                ExhaleHeaderCircle(
+                AuraMusicHeaderCircle(
                     icon = Icons.AutoMirrored.Rounded.Sort,
                     contentDescription = "Sort",
                     tint = t.primaryText,
                     isDark = t.isDark
                 ) { sorting = true }
-                ExhaleHeaderCircle(
+                AuraMusicHeaderCircle(
                     icon = Icons.Rounded.Settings,
                     contentDescription = "Settings",
                     tint = t.primaryText,
@@ -243,7 +243,7 @@ internal fun LocalCollection(
             )
         }
 
-        // Exhale-style pill search bar (no heavy outline)
+        // AuraMusic-style pill search bar (no heavy outline)
         if (search || finding) {
             Row(
                 modifier = Modifier
@@ -352,7 +352,7 @@ internal fun LocalCollection(
                     }
                 }
 
-                // Exhale-style offline Home quick summary & horizontal carousel
+                // AuraMusic-style offline Home quick summary & horizontal carousel
                 if (tab == AppleMusicTab.HOME && !search && group == null && query.isBlank() && !flacOnly && songs.isNotEmpty() && mode == "Songs") {
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         Column(
@@ -441,7 +441,7 @@ internal fun LocalCollection(
                     }
                 }
 
-                // Exhale Play / Shuffle action pills when showing playable tracks
+                // AuraMusic Play / Shuffle action pills when showing playable tracks
                 if (!browsing && rows.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                     Row(
                         modifier = Modifier
@@ -676,21 +676,21 @@ internal fun LocalCollection(
     }
 
     if (sorting) {
-        ExhaleGlassContextMenu(
+        AuraMusicGlassContextMenu(
             title = "Sort library",
             items = labels.mapIndexed { index, name ->
-                ExhaleGlassMenuItem(
+                AuraMusicGlassMenuItem(
                     label = name,
                     selected = index == order,
                     onClick = { studio.set("librarySort", index) }
                 )
             } + listOf(
-                ExhaleGlassMenuItem(
+                AuraMusicGlassMenuItem(
                     label = if (reversed) "Original direction" else "Reverse order",
                     icon = Icons.Rounded.SwapVert,
                     onClick = { studio.setFlag("libraryReverse", !reversed) }
                 ),
-                ExhaleGlassMenuItem(
+                AuraMusicGlassMenuItem(
                     label = "Scan device",
                     icon = Icons.Rounded.Refresh,
                     onClick = reload
@@ -703,24 +703,24 @@ internal fun LocalCollection(
 
     val picked = menuSong
     if (picked != null) {
-        ExhaleGlassContextMenu(
+        AuraMusicGlassContextMenu(
             items = buildList {
-                add(ExhaleGlassMenuItem("Play", Icons.Rounded.PlayArrow) { play(picked, rows) })
+                add(AuraMusicGlassMenuItem("Play", Icons.Rounded.PlayArrow) { play(picked, rows) })
                 if (onPlayNext != null) {
-                    add(ExhaleGlassMenuItem("Play Next", Icons.AutoMirrored.Rounded.PlaylistPlay) { onPlayNext(picked) })
+                    add(AuraMusicGlassMenuItem("Play Next", Icons.AutoMirrored.Rounded.PlaylistPlay) { onPlayNext(picked) })
                 }
                 if (onAddToQueue != null) {
-                    add(ExhaleGlassMenuItem("Add to Queue", Icons.AutoMirrored.Rounded.QueueMusic) { onAddToQueue(picked) })
+                    add(AuraMusicGlassMenuItem("Add to Queue", Icons.AutoMirrored.Rounded.QueueMusic) { onAddToQueue(picked) })
                 }
                 if (picked.artist.isNotBlank()) {
-                    add(ExhaleGlassMenuItem("Show Artist", Icons.Rounded.Person) {
+                    add(AuraMusicGlassMenuItem("Show Artist", Icons.Rounded.Person) {
                         flacOnly = false
                         mode = "Artists"
                         group = picked.artist
                     })
                 }
                 if (picked.album.isNotBlank()) {
-                    add(ExhaleGlassMenuItem("Show Album", Icons.Rounded.Album) {
+                    add(AuraMusicGlassMenuItem("Show Album", Icons.Rounded.Album) {
                         flacOnly = false
                         mode = "Albums"
                         group = picked.album
@@ -728,7 +728,7 @@ internal fun LocalCollection(
                 }
             },
             backdrop = localBackdrop,
-            exhaleQuickStyle = true,
+            auraMusicQuickStyle = true,
             onDismiss = { menuSong = null }
         )
     }

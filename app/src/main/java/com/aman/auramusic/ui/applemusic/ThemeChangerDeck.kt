@@ -912,7 +912,7 @@ private fun NavigationStyleSelectorCard(
             }
         }
 
-        // Quick nav style selector chips (Exhale Glass / Liquid Capsule / Liquid Glass / Classic Dock)
+        // Quick nav style selector chips (Aura Music Glass / Liquid Capsule / Liquid Glass / Classic Dock)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -938,7 +938,7 @@ private fun NavigationStyleSelectorCard(
                 ) {
                     Text(
                         text = when (option) {
-                            AuraNavStyle.ExhaleGlass -> "Exhale"
+                            AuraNavStyle.AuraMusicGlass -> "Aura Music"
                             AuraNavStyle.LiquidCapsule -> "Capsule"
                             AuraNavStyle.LiquidGlass -> "Glass"
                             AuraNavStyle.YtMusic -> "Classic"
@@ -953,7 +953,7 @@ private fun NavigationStyleSelectorCard(
             }
         }
 
-        // Launch full Levyra-inspired Navigation Studio overlay
+        // Launch full Navigation Studio overlay
         val activeTuning = navStudioSettings.activeTuning()
         Row(
             modifier = Modifier

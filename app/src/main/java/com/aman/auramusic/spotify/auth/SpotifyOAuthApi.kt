@@ -1,5 +1,5 @@
 /*
- * Adapted from Exhale (GPL-3.0). Copyright and license notices preserved.
+ * GPL-3.0. Copyright and license notices preserved; see NOTICE.
  * Uses Aura Music's OkHttpClient with followRedirects disabled and strict Bearer validation.
  */
 package com.aman.auramusic.spotify.auth

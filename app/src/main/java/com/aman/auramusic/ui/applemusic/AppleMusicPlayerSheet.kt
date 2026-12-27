@@ -345,7 +345,7 @@ fun AppleMusicPlayerSheet(
     val activeTokens = com.aman.auramusic.ui.theme.engine.ThemeProvider.tokens
     val activePreset = activeTokens.preset
     val isAppleSkin = activePreset == com.aman.auramusic.ui.theme.engine.ThemePreset.APPLE_MUSIC
-    val isAtelierSkin = activePreset == com.aman.auramusic.ui.theme.engine.ThemePreset.AURA_DEFAULT
+    val isAuraMusicSkin = activePreset == com.aman.auramusic.ui.theme.engine.ThemePreset.AURA_DEFAULT
     val studio = LocalPlayerStudio.current
     val isDarkTheme = activeTokens.isDark
     val palette = rememberArtworkPalette(
@@ -354,6 +354,10 @@ fun AppleMusicPlayerSheet(
         isDarkTheme
     )
     val haptics = LocalHapticFeedback.current
+    fun withHaptic(action: () -> Unit): () -> Unit = {
+        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        action()
+    }
     var showQualitySheet by remember { mutableStateOf(false) }
     var showOutputSheet by remember { mutableStateOf(false) }
     var playerMenuExpanded by remember { mutableStateOf(false) }
@@ -414,7 +418,7 @@ fun AppleMusicPlayerSheet(
         if (isAppleSkin) {
             if (studio.get("background") != 0) StudioBackdrop(track.artworkUrl.orEmpty(),palette,track.isPlaying)
             else if (dynamicColorsEnabled) {
-                ExhaleMeshBackdrop(
+                AppleMusicMeshBackdrop(
                     primary = palette.accent,
                     secondary = palette.topBg,
                     playing = track.isPlaying && animatedArt
@@ -440,15 +444,15 @@ fun AppleMusicPlayerSheet(
                 } else null
             ) { page, reading ->
                 if (page == PlayerSheetMode.LYRICS) {
-                    ExhaleLyrics(lyrics, durationMs, applePlayhead?.value ?: positionMs, track.isPlaying && !track.isBuffering, lyricSize, lyricBlurEnabled, isLoadingLyrics,
+                    AppleMusicLyrics(lyrics, durationMs, applePlayhead?.value ?: positionMs, track.isPlaying && !track.isBuffering, lyricSize, lyricBlurEnabled, isLoadingLyrics,
                         onSeekToLyricMs, reading, track.title, track.artist)
                 } else {
-                    ExhaleQueue(queueSongs, currentQueueIndex, isShuffleEnabled, isRepeatEnabled, isRepeatOne,
+                    AppleMusicQueue(queueSongs, currentQueueIndex, isShuffleEnabled, isRepeatEnabled, isRepeatOne,
                         onToggleShuffle, onToggleRepeat, onQueueItemClick, onMoveQueueItem, clearQueue, reading)
                 }
             }
-        } else if (isAtelierSkin && mode == PlayerSheetMode.PLAYER) {
-            com.aman.auramusic.ui.applemusic.atelier.AtelierTurntableFullscreenPlayer(
+        } else if (isAuraMusicSkin && mode == PlayerSheetMode.PLAYER) {
+            com.aman.auramusic.ui.auramusic.turntable.AuraMusicTurntableFullscreenPlayer(
                 track = track,
                 ambientTint = palette.topBg,
                 isFavorite = isFavorite,
@@ -456,31 +460,13 @@ fun AppleMusicPlayerSheet(
                 isRepeatEnabled = isRepeatEnabled,
                 isRepeatOne = isRepeatOne,
                 onDismiss = onDismiss,
-                onTogglePlayPause = {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onTogglePlayPause()
-                },
-                onPrevious = {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onPrevious()
-                },
-                onNext = {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onNext()
-                },
+                onTogglePlayPause = withHaptic(onTogglePlayPause),
+                onPrevious = withHaptic(onPrevious),
+                onNext = withHaptic(onNext),
                 onSeek = onSeek,
-                onToggleFavorite = {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onToggleFavorite()
-                },
-                onToggleShuffle = {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onToggleShuffle()
-                },
-                onToggleRepeat = {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onToggleRepeat()
-                },
+                onToggleFavorite = withHaptic(onToggleFavorite),
+                onToggleShuffle = withHaptic(onToggleShuffle),
+                onToggleRepeat = withHaptic(onToggleRepeat),
                 onOpenLyrics = { onModeChange(PlayerSheetMode.LYRICS) },
                 onOpenOutput = { showOutputSheet = true },
                 onOpenQueue = { onModeChange(PlayerSheetMode.QUEUE) },
@@ -497,31 +483,13 @@ fun AppleMusicPlayerSheet(
                 isRepeatEnabled = isRepeatEnabled,
                 isRepeatOne = isRepeatOne,
                 onDismiss = onDismiss,
-                onTogglePlayPause = {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onTogglePlayPause()
-                },
-                onPrevious = {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onPrevious()
-                },
-                onNext = {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onNext()
-                },
+                onTogglePlayPause = withHaptic(onTogglePlayPause),
+                onPrevious = withHaptic(onPrevious),
+                onNext = withHaptic(onNext),
                 onSeek = onSeek,
-                onToggleFavorite = {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onToggleFavorite()
-                },
-                onToggleShuffle = {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onToggleShuffle()
-                },
-                onToggleRepeat = {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onToggleRepeat()
-                },
+                onToggleFavorite = withHaptic(onToggleFavorite),
+                onToggleShuffle = withHaptic(onToggleShuffle),
+                onToggleRepeat = withHaptic(onToggleRepeat),
                 onOpenLyrics = { onModeChange(PlayerSheetMode.LYRICS) },
                 onOpenQueue = { onModeChange(PlayerSheetMode.QUEUE) },
                 onArtistClick = onArtistClick,
@@ -719,13 +687,13 @@ fun AppleMusicPlayerSheet(
         }
 
         if (isAppleSkin && showQualitySheet) {
-            ExhaleGlassPopup(track, false, palette.accent, backdrop = playerBackdrop) {
+            AuraMusicGlassPopup(track, backdrop = playerBackdrop) {
                 showQualitySheet = false
             }
         }
         val selectDevice = rememberAppleDeviceSelection()
         if (showOutputSheet) {
-            ExhaleSoundOutputPopupSheet(
+            AuraMusicSoundOutputPopupSheet(
                 selectDevice = selectDevice,
                 track = track,
                 backdrop = if (isAppleSkin) playerBackdrop else null,
@@ -839,7 +807,7 @@ fun AppleMusicPlayerSheet(
                     collapsedSize = 44.dp,
                     expandedWidth = 254.dp,
                     backdrop = playerBackdrop,
-                    collapsedIcon = ExhaleIcons.Ellipsis,
+                    collapsedIcon = AuraMusicIcons.Ellipsis,
                     collapsedIconSize = 24.dp,
                     collapsedIconTint = Color.White.copy(alpha = 0.74f),
                     showCollapsedSurface = false,

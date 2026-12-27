@@ -6,6 +6,8 @@ import com.aman.auramusic.online.model.OnlinePlaylist
 import com.aman.auramusic.online.model.OnlineSong
 import com.aman.auramusic.online.network.piped.PipedService
 import com.aman.auramusic.online.util.ArtworkQualityOptimizer
+import com.google.gson.JsonArray
+import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -493,6 +495,15 @@ class YouTubeArtistRepositoryImpl @Inject constructor(
     }
 
     companion object {
+        private fun textOf(element: com.google.gson.JsonElement?): String {
+            if (element == null || !element.isJsonObject) return ""
+            val obj = element.asJsonObject
+            obj.get("simpleText")?.let { return it.asString.replace('\u00A0', ' ').trim() }
+            return obj.getAsJsonArray("runs")?.mapNotNull { run ->
+                run.asJsonObject.get("text")?.asString
+            }?.joinToString("")?.replace('\u00A0', ' ')?.trim().orEmpty()
+        }
+
         private val artistCache = LruCache<String, List<YouTubeArtist>>(100)
         private val artistSongsCache = LruCache<String, List<OnlineSong>>(100)
         private val artistCatalogueCache = LruCache<String, ArtistCatalogue>(100)
@@ -557,14 +568,6 @@ class YouTubeArtistRepositoryImpl @Inject constructor(
             val result = mutableListOf<OnlineSong>()
             try {
                 val root = JsonParser.parseString(jsonString)
-                fun textOf(element: com.google.gson.JsonElement?): String {
-                    if (element == null || !element.isJsonObject) return ""
-                    val obj = element.asJsonObject
-                    obj.get("simpleText")?.let { return it.asString.replace('\u00A0', ' ').trim() }
-                    return obj.getAsJsonArray("runs")?.mapNotNull { run ->
-                        run.asJsonObject.get("text")?.asString
-                    }?.joinToString("")?.replace('\u00A0', ' ')?.trim().orEmpty()
-                }
                 fun walk(element: com.google.gson.JsonElement) {
                     if (element.isJsonArray) {
                         element.asJsonArray.forEach(::walk)
@@ -698,15 +701,6 @@ class YouTubeArtistRepositoryImpl @Inject constructor(
             val seenIds = mutableSetOf<String>()
             try {
                 val root = JsonParser.parseString(jsonString)
-                fun textOf(element: com.google.gson.JsonElement?): String {
-                    if (element == null || !element.isJsonObject) return ""
-                    val obj = element.asJsonObject
-                    obj.get("simpleText")?.let { return it.asString.replace('\u00A0', ' ').trim() }
-                    return obj.getAsJsonArray("runs")?.mapNotNull { run ->
-                        run.asJsonObject.get("text")?.asString
-                    }?.joinToString("")?.replace('\u00A0', ' ')?.trim().orEmpty()
-                }
-
                 fun walk(element: com.google.gson.JsonElement) {
                     if (element.isJsonArray) {
                         element.asJsonArray.forEach(::walk)
@@ -769,15 +763,6 @@ class YouTubeArtistRepositoryImpl @Inject constructor(
         fun parseArtistBrowseAudience(jsonString: String): String? {
             try {
                 val root = JsonParser.parseString(jsonString)
-                fun textOf(element: com.google.gson.JsonElement?): String {
-                    if (element == null || !element.isJsonObject) return ""
-                    val obj = element.asJsonObject
-                    obj.get("simpleText")?.let { return it.asString.replace('\u00A0', ' ').trim() }
-                    return obj.getAsJsonArray("runs")?.mapNotNull { run ->
-                        run.asJsonObject.get("text")?.asString
-                    }?.joinToString("")?.replace('\u00A0', ' ')?.trim().orEmpty()
-                }
-
                 var foundAudience: String? = null
                 fun walk(element: com.google.gson.JsonElement) {
                     if (foundAudience != null) return
@@ -836,15 +821,6 @@ class YouTubeArtistRepositoryImpl @Inject constructor(
             val seenNames = mutableSetOf<String>()
             try {
                 val root = JsonParser.parseString(jsonString)
-                fun textOf(element: com.google.gson.JsonElement?): String {
-                    if (element == null || !element.isJsonObject) return ""
-                    val obj = element.asJsonObject
-                    obj.get("simpleText")?.let { return it.asString.replace('\u00A0', ' ').trim() }
-                    return obj.getAsJsonArray("runs")?.mapNotNull { run ->
-                        run.asJsonObject.get("text")?.asString
-                    }?.joinToString("")?.replace('\u00A0', ' ')?.trim().orEmpty()
-                }
-
                 fun walk(element: com.google.gson.JsonElement) {
                     if (element.isJsonArray) {
                         element.asJsonArray.forEach(::walk)
@@ -908,15 +884,6 @@ class YouTubeArtistRepositoryImpl @Inject constructor(
         fun parseArtistBrowseBio(jsonString: String): String? {
             try {
                 val root = JsonParser.parseString(jsonString)
-                fun textOf(element: com.google.gson.JsonElement?): String {
-                    if (element == null || !element.isJsonObject) return ""
-                    val obj = element.asJsonObject
-                    obj.get("simpleText")?.let { return it.asString.replace('\u00A0', ' ').trim() }
-                    return obj.getAsJsonArray("runs")?.mapNotNull { run ->
-                        run.asJsonObject.get("text")?.asString
-                    }?.joinToString("")?.replace('\u00A0', ' ')?.trim().orEmpty()
-                }
-
                 var foundBio: String? = null
                 fun walk(element: com.google.gson.JsonElement) {
                     if (foundBio != null) return
@@ -976,16 +943,53 @@ class YouTubeArtistRepositoryImpl @Inject constructor(
             val seenIds = mutableSetOf<String>()
             try {
                 val root = JsonParser.parseString(jsonString).asJsonObject
-                fun textOf(element: com.google.gson.JsonElement?): String {
-                    if (element == null || !element.isJsonObject) return ""
-                    val obj = element.asJsonObject
-                    obj.get("simpleText")?.let { return it.asString.replace('\u00A0', ' ').trim() }
-                    val runs = obj.getAsJsonArray("runs") ?: return ""
-                    return runs.mapNotNull { it.asJsonObject.get("text")?.asString }
-                        .joinToString("")
-                        .replace('\u00A0', ' ')
-                        .trim()
+                fun parseArtistItem(
+                    title: String,
+                    subtitle: String,
+                    nav: JsonObject?,
+                    thumbnails: () -> JsonArray?
+                ) {
+                    val browseId = nav?.get("browseId")?.asString.orEmpty()
+                    val pageType = nav?.getAsJsonObject("browseEndpointContextSupportedConfigs")
+                        ?.getAsJsonObject("browseEndpointContextMusicConfig")
+                        ?.get("pageType")?.asString.orEmpty()
+                    if (pageType.contains("SONG", ignoreCase = true) ||
+                        pageType.contains("VIDEO", ignoreCase = true) ||
+                        pageType.contains("ALBUM", ignoreCase = true) ||
+                        pageType.contains("PLAYLIST", ignoreCase = true)
+                    ) return
+
+                    val isArtist = pageType.contains("ARTIST", ignoreCase = true) ||
+                        subtitle.contains("Artist", ignoreCase = true) ||
+                        subtitle.contains("monthly audience", ignoreCase = true) ||
+                        (browseId.startsWith("UC") && subtitle.contains("subscribers", ignoreCase = true))
+                    if (!isArtist || title.isBlank()) return
+                    val cleanName = extractPrimaryArtistName(title)
+                    if (cleanName.isBlank()) return
+
+                    val thumbs = thumbnails()
+                    val thumbUrl = try {
+                        thumbs?.lastOrNull()?.asJsonObject?.get("url")?.asString?.trim().orEmpty()
+                    } catch (_: Throwable) {
+                        ""
+                    }
+                    val portrait = if (thumbUrl.isNotBlank()) ArtworkQualityOptimizer.optimizeUrl(thumbUrl).ifBlank { null } else null
+                    val artistId = browseId.ifBlank { "yt_artist_${cleanName.hashCode()}" }
+                    if (seenIds.add(artistId)) {
+                        artists.add(
+                            YouTubeArtist(
+                                id = artistId,
+                                name = cleanName,
+                                profileImageUrl = portrait,
+                                subscriberCountText = subtitle.ifBlank { "YouTube Music Artist" },
+                                isVerified = true
+                            )
+                        )
+                    }
                 }
+
+                fun JsonObject.thumbnails(key: String, type: String = "musicThumbnailRenderer"): JsonArray? =
+                    getAsJsonObject(key)?.getAsJsonObject(type)?.getAsJsonObject("thumbnail")?.getAsJsonArray("thumbnails")
 
                 fun searchElements(elem: com.google.gson.JsonElement) {
                     if (elem.isJsonObject) {
@@ -1000,50 +1004,8 @@ class YouTubeArtistRepositoryImpl @Inject constructor(
                                 ?.getAsJsonArray("runs")?.firstOrNull()?.asJsonObject
                                 ?.getAsJsonObject("navigationEndpoint")?.getAsJsonObject("browseEndpoint")
                                 ?: renderer.getAsJsonObject("navigationEndpoint")?.getAsJsonObject("browseEndpoint")
-                            val browseId = nav?.get("browseId")?.asString.orEmpty()
-                            val pageType = nav?.getAsJsonObject("browseEndpointContextSupportedConfigs")
-                                ?.getAsJsonObject("browseEndpointContextMusicConfig")
-                                ?.get("pageType")?.asString.orEmpty()
-
-                            val isNotSongOrAlbum = !pageType.contains("SONG", ignoreCase = true) &&
-                                    !pageType.contains("VIDEO", ignoreCase = true) &&
-                                    !pageType.contains("ALBUM", ignoreCase = true) &&
-                                    !pageType.contains("PLAYLIST", ignoreCase = true)
-
-                            val isArtist = isNotSongOrAlbum && (
-                                pageType.contains("ARTIST", ignoreCase = true) ||
-                                subtitle.contains("Artist", ignoreCase = true) ||
-                                subtitle.contains("monthly audience", ignoreCase = true) ||
-                                (browseId.startsWith("UC") && subtitle.contains("subscribers", ignoreCase = true))
-                            )
-
-                            if (isArtist && title.isNotBlank()) {
-                                val cleanName = extractPrimaryArtistName(title)
-                                if (cleanName.isNotBlank()) {
-                                    val thumbs = renderer.getAsJsonObject("thumbnail")
-                                        ?.getAsJsonObject("musicThumbnailRenderer")
-                                        ?.getAsJsonObject("thumbnail")
-                                        ?.getAsJsonArray("thumbnails")
-                                        ?: renderer.getAsJsonObject("thumbnailRenderer")
-                                            ?.getAsJsonObject("musicThumbnailRenderer")
-                                            ?.getAsJsonObject("thumbnail")
-                                            ?.getAsJsonArray("thumbnails")
-                                    val thumbUrl = try { thumbs?.last()?.asJsonObject?.get("url")?.asString?.trim().orEmpty() } catch (_: Throwable) { "" }
-                                    val finalThumb = if (thumbUrl.isNotBlank()) ArtworkQualityOptimizer.optimizeUrl(thumbUrl).ifBlank { null } else null
-
-                                    val artistId = browseId.ifBlank { "yt_artist_${cleanName.hashCode()}" }
-                                    if (seenIds.add(artistId)) {
-                                        artists.add(
-                                            YouTubeArtist(
-                                                id = artistId,
-                                                name = cleanName,
-                                                profileImageUrl = finalThumb,
-                                                subscriberCountText = subtitle.ifBlank { "YouTube Music Artist" },
-                                                isVerified = true
-                                            )
-                                        )
-                                    }
-                                }
+                            parseArtistItem(title, subtitle, nav) {
+                                renderer.thumbnails("thumbnail") ?: renderer.thumbnails("thumbnailRenderer")
                             }
                         }
 
@@ -1055,47 +1017,7 @@ class YouTubeArtistRepositoryImpl @Inject constructor(
                             val nav = renderer.getAsJsonObject("navigationEndpoint")?.getAsJsonObject("browseEndpoint")
                                 ?: renderer.getAsJsonObject("title")?.getAsJsonArray("runs")?.firstOrNull()?.asJsonObject
                                     ?.getAsJsonObject("navigationEndpoint")?.getAsJsonObject("browseEndpoint")
-                            val browseId = nav?.get("browseId")?.asString.orEmpty()
-                            val pageType = nav?.getAsJsonObject("browseEndpointContextSupportedConfigs")
-                                ?.getAsJsonObject("browseEndpointContextMusicConfig")
-                                ?.get("pageType")?.asString.orEmpty()
-
-                            val isNotSongOrAlbum = !pageType.contains("SONG", ignoreCase = true) &&
-                                    !pageType.contains("VIDEO", ignoreCase = true) &&
-                                    !pageType.contains("ALBUM", ignoreCase = true) &&
-                                    !pageType.contains("PLAYLIST", ignoreCase = true)
-
-                            val isArtist = isNotSongOrAlbum && (
-                                pageType.contains("ARTIST", ignoreCase = true) ||
-                                subtitle.contains("Artist", ignoreCase = true) ||
-                                subtitle.contains("monthly audience", ignoreCase = true) ||
-                                (browseId.startsWith("UC") && subtitle.contains("subscribers", ignoreCase = true))
-                            )
-
-                            if (isArtist && title.isNotBlank()) {
-                                val cleanName = extractPrimaryArtistName(title)
-                                if (cleanName.isNotBlank()) {
-                                    val thumbs = renderer.getAsJsonObject("thumbnailRenderer")
-                                        ?.getAsJsonObject("musicThumbnailRenderer")
-                                        ?.getAsJsonObject("thumbnail")
-                                        ?.getAsJsonArray("thumbnails")
-                                    val thumbUrl = try { thumbs?.last()?.asJsonObject?.get("url")?.asString?.trim().orEmpty() } catch (_: Throwable) { "" }
-                                    val finalThumb = if (thumbUrl.isNotBlank()) ArtworkQualityOptimizer.optimizeUrl(thumbUrl).ifBlank { null } else null
-
-                                    val artistId = browseId.ifBlank { "yt_artist_${cleanName.hashCode()}" }
-                                    if (seenIds.add(artistId)) {
-                                        artists.add(
-                                            YouTubeArtist(
-                                                id = artistId,
-                                                name = cleanName,
-                                                profileImageUrl = finalThumb,
-                                                subscriberCountText = subtitle.ifBlank { "YouTube Music Artist" },
-                                                isVerified = true
-                                            )
-                                        )
-                                    }
-                                }
-                            }
+                            parseArtistItem(title, subtitle, nav) { renderer.thumbnails("thumbnailRenderer") }
                         }
 
                         // 3. musicResponsiveListItemRenderer
@@ -1126,50 +1048,9 @@ class YouTubeArtistRepositoryImpl @Inject constructor(
                                         ?.getAsJsonObject("navigationEndpoint")
                                         ?.getAsJsonObject("browseEndpoint")
 
-                                val browseId = nav?.get("browseId")?.asString.orEmpty()
-                                val pageType = nav?.getAsJsonObject("browseEndpointContextSupportedConfigs")
-                                    ?.getAsJsonObject("browseEndpointContextMusicConfig")
-                                    ?.get("pageType")?.asString.orEmpty()
-
-                                val isNotSongOrAlbum = !pageType.contains("SONG", ignoreCase = true) &&
-                                        !pageType.contains("VIDEO", ignoreCase = true) &&
-                                        !pageType.contains("ALBUM", ignoreCase = true) &&
-                                        !pageType.contains("PLAYLIST", ignoreCase = true)
-
-                                val isArtist = isNotSongOrAlbum && (
-                                    pageType.contains("ARTIST", ignoreCase = true) ||
-                                    subtitle.contains("Artist", ignoreCase = true) ||
-                                    subtitle.contains("monthly audience", ignoreCase = true) ||
-                                    (browseId.startsWith("UC") && subtitle.contains("subscribers", ignoreCase = true))
-                                )
-
-                                if (isArtist && title.isNotBlank()) {
-                                    val cleanName = extractPrimaryArtistName(title)
-                                    if (cleanName.isNotBlank()) {
-                                        val thumbs = renderer.getAsJsonObject("thumbnail")
-                                            ?.getAsJsonObject("musicThumbnailRenderer")
-                                            ?.getAsJsonObject("thumbnail")
-                                            ?.getAsJsonArray("thumbnails")
-                                            ?: renderer.getAsJsonObject("thumbnail")
-                                                ?.getAsJsonObject("croppedSquareThumbnailRenderer")
-                                                ?.getAsJsonObject("thumbnail")
-                                                ?.getAsJsonArray("thumbnails")
-                                        val thumbUrl = try { thumbs?.last()?.asJsonObject?.get("url")?.asString?.trim().orEmpty() } catch (_: Throwable) { "" }
-                                        val finalThumb = if (thumbUrl.isNotBlank()) ArtworkQualityOptimizer.optimizeUrl(thumbUrl).ifBlank { null } else null
-
-                                        val artistId = browseId.ifBlank { "yt_artist_${cleanName.hashCode()}" }
-                                        if (seenIds.add(artistId)) {
-                                            artists.add(
-                                                YouTubeArtist(
-                                                    id = artistId,
-                                                    name = cleanName,
-                                                    profileImageUrl = finalThumb,
-                                                    subscriberCountText = subtitle.ifBlank { "YouTube Music Artist" },
-                                                    isVerified = true
-                                                )
-                                            )
-                                        }
-                                    }
+                                parseArtistItem(title, subtitle, nav) {
+                                    renderer.thumbnails("thumbnail")
+                                        ?: renderer.thumbnails("thumbnail", "croppedSquareThumbnailRenderer")
                                 }
                             }
                         }

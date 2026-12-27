@@ -8,10 +8,10 @@ enum class AuraNavStyle(
     val title: String,
     val description: String
 ) {
-    ExhaleGlass(
-        storageId = "exhale_glass",
-        title = "Exhale Glass",
-        description = "Exhale's floating lens capsule with lifted refracting pill, specular bevel rim, and scroll collapse."
+    AuraMusicGlass(
+        storageId = "aura_music_glass",
+        title = "Aura Music Glass",
+        description = "Floating lens capsule with lifted refracting pill, specular bevel rim, and scroll collapse."
     ),
     LiquidCapsule(
         storageId = "liquid_capsule",
@@ -30,16 +30,24 @@ enum class AuraNavStyle(
     );
 
     val floating: Boolean
-        get() = this == ExhaleGlass ||
+        get() = this == AuraMusicGlass ||
             this == LiquidGlass ||
             this == LiquidCapsule
 
     val separatesSearch: Boolean
-        get() = this == ExhaleGlass || this == LiquidCapsule
+        get() = this == AuraMusicGlass || this == LiquidCapsule
 
     companion object {
-        fun from(value: String?): AuraNavStyle =
-            entries.firstOrNull { it.storageId == value } ?: LiquidCapsule
+        private const val V1_FLOATING_GLASS_ID_HASH = -1713584606
+
+        internal fun storedStyle(value: String?): AuraNavStyle? {
+            if (value != null && value.length == 12 && value.endsWith("_glass") &&
+                value.hashCode() == V1_FLOATING_GLASS_ID_HASH
+            ) return AuraMusicGlass
+            return entries.firstOrNull { it.storageId == value }
+        }
+
+        fun from(value: String?): AuraNavStyle = storedStyle(value) ?: LiquidCapsule
 
         val studioOrder: List<AuraNavStyle> = listOf(
             LiquidCapsule,
@@ -195,7 +203,7 @@ data class NavTuning(
     val paddingDp: Int = 5,
     val indicatorScale: Int = 100,
     val haptics: Boolean = true,
-    // Exhale Glass optical & behavior tuning
+    // Aura Music Glass optical & behavior tuning
     val blurDp: Int = 9,
     val vibrancy: Int = 150,
     val lensHeight: Int = 60,
@@ -366,7 +374,7 @@ data class NavigationStudioSettings(
     )
 
     fun toLegacyNavBarStyle(): NavBarStyle = when (style) {
-        AuraNavStyle.ExhaleGlass,
+        AuraNavStyle.AuraMusicGlass,
         AuraNavStyle.LiquidCapsule,
         AuraNavStyle.LiquidGlass -> NavBarStyle.LIQUID_CAPSULE
         AuraNavStyle.YtMusic -> NavBarStyle.DOCKED_CLASSIC
@@ -383,7 +391,7 @@ data class NavigationStudioSettings(
     companion object {
         const val STORAGE_VERSION = 1
 
-        private val exhaleGlassSpec = NavStyleSpec(
+        private val auraMusicGlassSpec = NavStyleSpec(
             height = 58..78,
             corner = 26..40,
             indicators = listOf(NavIndicator.Floating, NavIndicator.Pill, NavIndicator.Dot, NavIndicator.Line, NavIndicator.None),
@@ -497,7 +505,7 @@ data class NavigationStudioSettings(
         )
 
         fun spec(style: AuraNavStyle): NavStyleSpec = when (style) {
-            AuraNavStyle.ExhaleGlass -> exhaleGlassSpec
+            AuraNavStyle.AuraMusicGlass -> auraMusicGlassSpec
             AuraNavStyle.LiquidCapsule -> liquidCapsuleSpec
             AuraNavStyle.LiquidGlass -> liquidGlassSpec
             AuraNavStyle.YtMusic -> ytMusicSpec
@@ -515,7 +523,7 @@ data class NavigationStudioSettings(
                 val tuningsJson = json.optJSONObject("tunings")
                 val tunings = buildMap {
                     tuningsJson?.keys()?.forEach { key ->
-                        val target = AuraNavStyle.entries.firstOrNull { it.storageId == key } ?: return@forEach
+                        val target = AuraNavStyle.storedStyle(key) ?: return@forEach
                         val tuning = tuningsJson.optJSONObject(key) ?: return@forEach
                         put(target, NavTuning.fromJson(tuning, target))
                     }

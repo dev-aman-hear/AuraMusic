@@ -1,5 +1,4 @@
-// Adapted from Levyra DeepSound (GPL-3.0): AppleMusicEditorialRepository,
-// AppleMusicCatalogPage, AppleMusicHomeShelves, and ChartsRepository.
+// Third-party adaptation; see NOTICE and LICENSE.
 package com.aman.auramusic.online.network.apple
 
 import com.aman.auramusic.online.model.AudioSource
@@ -557,7 +556,7 @@ class AppleChartsRepository(
             }
         }
 
-        // Fallback to Apple's public RSS top songs feed (adapted from Levyra ChartsRepository)
+        // Fallback to Apple's public RSS top songs feed (see NOTICE).
         val rssCountry = AppleDailyTop100.storefrontForPlaylist(id) ?: front
         val fallbackTracks = fetchAppleRssTopSongs(rssCountry, 100)
         if (fallbackTracks.isNotEmpty()) {

@@ -35,8 +35,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aman.auramusic.online.lyrics.model.SongLyrics
 import com.aman.auramusic.ui.theme.LocalAuraGlassConfig
-import com.aman.auramusic.ui.theme.exhaleDockGlass
-import com.aman.auramusic.ui.theme.rememberExhaleDockGlassStyle
+import com.aman.auramusic.ui.theme.auraMusicDockGlass
+import com.aman.auramusic.ui.theme.rememberAuraMusicDockGlassStyle
 import com.aman.auramusic.ui.theme.engine.LocalAuraGlassStyle
 import com.aman.auramusic.ui.theme.engine.LocalGlassBackdrop
 import com.aman.auramusic.ui.theme.engine.ThemeProvider
@@ -100,7 +100,7 @@ internal fun LiveLyricStrip(
     val primaryColor = if (brightGlass) Color(0xFF111114) else if (isDark) Color.White else Color(0xFF111114)
     val secondaryColor = if (brightGlass) Color(0xFF45454E) else if (isDark) Color.White.copy(alpha = 0.60f) else Color(0xFF55555E)
 
-    val stripGlassStyle = rememberExhaleDockGlassStyle(
+    val stripGlassStyle = rememberAuraMusicDockGlassStyle(
         config = glassConfig,
         transparentMode = studio.get("g.style") == 2,
         refractEnabled = studio.get("g.style") == 0 && studio.flag("g.refraction", true),
@@ -111,7 +111,7 @@ internal fun LiveLyricStrip(
         .fillMaxWidth()
         .then(
             if (useGlass) {
-                Modifier.exhaleDockGlass(
+                Modifier.auraMusicDockGlass(
                     shape = shape,
                     backdrop = backdrop,
                     isDark = isDark,

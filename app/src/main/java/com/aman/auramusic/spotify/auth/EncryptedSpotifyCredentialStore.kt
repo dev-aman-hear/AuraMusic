@@ -1,5 +1,5 @@
 /*
- * Adapted from Exhale (GPL-3.0). Copyright and license notices preserved.
+ * GPL-3.0. Copyright and license notices preserved; see NOTICE.
  * Uses Android Keystore AES-256-GCM with AAD bound to credential purpose,
  * JSON serialization via org.json (no extra runtime dependency), and
  * corrupted-credential recovery.

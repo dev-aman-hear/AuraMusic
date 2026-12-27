@@ -227,9 +227,9 @@ fun MadeForYouTallCard(
         label = "made_for_you_scale"
     )
 
-    val isAtelier = com.aman.auramusic.ui.theme.engine.ThemeProvider.tokens.preset ==
+    val isAuraMusic = com.aman.auramusic.ui.theme.engine.ThemeProvider.tokens.preset ==
         com.aman.auramusic.ui.theme.engine.ThemePreset.AURA_DEFAULT
-    val cardCorner = if (isAtelier) 6.dp else 16.dp
+    val cardCorner = if (isAuraMusic) 6.dp else 16.dp
     Box(
         modifier = modifier
             .width(168.dp)
@@ -237,7 +237,7 @@ fun MadeForYouTallCard(
             .scale(scale)
             .clip(RoundedCornerShape(cardCorner))
             .background(Brush.linearGradient(colors))
-            .border(0.8.dp, Color.White.copy(alpha = if (isAtelier) 0.16f else 0.22f), RoundedCornerShape(cardCorner))
+            .border(0.8.dp, Color.White.copy(alpha = if (isAuraMusic) 0.16f else 0.22f), RoundedCornerShape(cardCorner))
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,

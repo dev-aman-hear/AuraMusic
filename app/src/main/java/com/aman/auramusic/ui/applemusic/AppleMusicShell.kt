@@ -1782,7 +1782,7 @@ fun AppleMusicShell(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .recordExhaleMenuAnchor()
+            .recordAuraMusicMenuAnchor()
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
@@ -1868,7 +1868,7 @@ fun AppleMusicShell(
                     }
                 }
             )
-            openSettings -> ExhaleSettingsScreen(
+            openSettings -> AuraMusicSettingsScreen(
                 contentPadding = bottomOverlayPadding,
                 onBack = { openSettings = false },
                 audioFolders = folders,
@@ -1982,11 +1982,11 @@ fun AppleMusicShell(
                 },
                 authState = authState,
                 onContinueWithGoogle = {
-                    val act = context as? Activity ?: return@ExhaleSettingsScreen
+                    val act = context as? Activity ?: return@AuraMusicSettingsScreen
                     coroutineScope.launch { authManager.signInWithGoogle(act, switchAccount = false) }
                 },
                 onSwitchAccount = {
-                    val act = context as? Activity ?: return@ExhaleSettingsScreen
+                    val act = context as? Activity ?: return@AuraMusicSettingsScreen
                     coroutineScope.launch { authManager.signInWithGoogle(act, switchAccount = true) }
                 },
                 onSignOut = {
@@ -2890,7 +2890,7 @@ fun AppleMusicShell(
                 if (activeThemeTokens.preset == ThemePreset.SPOTIFY) {
                     Spacer(modifier = Modifier.height(4.dp))
                 }
-                LevyraStyledNavigationBar(
+                AuraMusicStyledNavigationBar(
                     settings = navStudioSettings,
                     selectedTab = selectedTab,
                     isMinimized = false,
@@ -2901,7 +2901,7 @@ fun AppleMusicShell(
             }
         }
 
-        // Fullscreen Levyra-inspired Navigation Studio
+        // Fullscreen Navigation Studio
         AnimatedVisibility(
             visible = openNavigationStudio,
             enter = slideInVertically(initialOffsetY = { it }, animationSpec = tween(260)) + fadeIn(tween(180)),
@@ -3246,7 +3246,7 @@ fun AppleMusicShell(
                 val isLibFolderMenu = isOpenPlaylistHeader &&
                     optTitle in setOf("Liked Songs", "Songs", "Downloaded")
 
-                val menuHeader = ExhaleGlassMenuHeader(
+                val menuHeader = AuraMusicGlassMenuHeader(
                     title = optTitle,
                     subtitle = when {
                         isArtistMenu -> artistAudience?.takeIf {
@@ -3284,24 +3284,24 @@ fun AppleMusicShell(
                     !isOpenPlaylistHeader &&
                     !isBrowseCollectionHeader
                 val isPlayerQuickMenu = isPlayerExpanded && !expandPlayerFullMenu
-                val useExhaleQuick = isPlayerQuickMenu || isSongQuickMenu
+                val useAuraMusicQuick = isPlayerQuickMenu || isSongQuickMenu
 
                 val quickActions = when {
-                    isArtistMenu || isOpenPlaylistHeader || isBrowseCollectionHeader || useExhaleQuick -> emptyList()
+                    isArtistMenu || isOpenPlaylistHeader || isBrowseCollectionHeader || useAuraMusicQuick -> emptyList()
                     else -> listOf(
-                        ExhaleGlassMenuItem(
+                        AuraMusicGlassMenuItem(
                             label = if (isLiked) "Liked" else "Like",
                             icon = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                             selected = isLiked,
                             onClick = toggleLikedAction
                         ),
-                        ExhaleGlassMenuItem(
+                        AuraMusicGlassMenuItem(
                             label = if (isInSongs) "In Songs" else "Save",
                             icon = if (isInSongs) Icons.Rounded.LibraryAddCheck else Icons.Rounded.LibraryAdd,
                             selected = isInSongs,
                             onClick = toggleInSongsAction
                         ),
-                        ExhaleGlassMenuItem("Share", Icons.Rounded.Share) {
+                        AuraMusicGlassMenuItem("Share", Icons.Rounded.Share) {
                             shareText("$optTitle by $optArtist — https://music.youtube.com/search?q=${android.net.Uri.encode("$optTitle $optArtist")}")
                         }
                     )
@@ -3311,7 +3311,7 @@ fun AppleMusicShell(
                     isArtistMenu -> buildList {
                         if (detailSongs.isNotEmpty()) {
                             add(
-                                ExhaleGlassMenuItem(
+                                AuraMusicGlassMenuItem(
                                     label = "Shuffle",
                                     icon = Icons.Rounded.Shuffle,
                                     onClick = {
@@ -3322,7 +3322,7 @@ fun AppleMusicShell(
                             )
                         }
                         add(
-                            ExhaleGlassMenuItem(
+                            AuraMusicGlassMenuItem(
                                 label = if (isArtistLibSaved) "Remove from Library" else "Add to Library",
                                 icon = if (isArtistLibSaved) Icons.Rounded.Star else Icons.Rounded.StarBorder,
                                 selected = isArtistLibSaved,
@@ -3331,7 +3331,7 @@ fun AppleMusicShell(
                             )
                         )
                         add(
-                            ExhaleGlassMenuItem(
+                            AuraMusicGlassMenuItem(
                                 label = "Share",
                                 icon = Icons.Rounded.Share,
                                 dividerBefore = true,
@@ -3344,7 +3344,7 @@ fun AppleMusicShell(
                     isOpenPlaylistHeader || isBrowseCollectionHeader -> buildList {
                         if (collectionMenuSongs.isNotEmpty()) {
                             add(
-                                ExhaleGlassMenuItem(
+                                AuraMusicGlassMenuItem(
                                     label = "Shuffle",
                                     icon = Icons.Rounded.Shuffle,
                                     onClick = {
@@ -3354,7 +3354,7 @@ fun AppleMusicShell(
                                 )
                             )
                             add(
-                                ExhaleGlassMenuItem(
+                                AuraMusicGlassMenuItem(
                                     label = dlLabel,
                                     icon = Icons.Rounded.Download,
                                     dividerBefore = true,
@@ -3362,7 +3362,7 @@ fun AppleMusicShell(
                                 )
                             )
                             add(
-                                ExhaleGlassMenuItem(
+                                AuraMusicGlassMenuItem(
                                     label = "Add All to Queue",
                                     icon = Icons.AutoMirrored.Rounded.QueueMusic,
                                     dividerBefore = true,
@@ -3385,7 +3385,7 @@ fun AppleMusicShell(
                         }
                         if (!isLibFolderMenu) {
                             add(
-                                ExhaleGlassMenuItem(
+                                AuraMusicGlassMenuItem(
                                     label = if (isCollectionSaved) "Remove from Library" else "Add to Library",
                                     icon = if (isCollectionSaved) Icons.Rounded.Check else Icons.Rounded.Add,
                                     selected = isCollectionSaved,
@@ -3397,7 +3397,7 @@ fun AppleMusicShell(
                         val artistTarget = if (isBrowseCollectionHeader) activeBrowseForMenu?.album?.artist.orEmpty() else ""
                         if (artistTarget.isNotBlank()) {
                             add(
-                                ExhaleGlassMenuItem(
+                                AuraMusicGlassMenuItem(
                                     label = "Go to Artist",
                                     icon = Icons.Rounded.Person,
                                     dividerBefore = true,
@@ -3406,7 +3406,7 @@ fun AppleMusicShell(
                             )
                         }
                         add(
-                            ExhaleGlassMenuItem(
+                            AuraMusicGlassMenuItem(
                                 label = "Share",
                                 icon = Icons.Rounded.Share,
                                 dividerBefore = true,
@@ -3418,14 +3418,14 @@ fun AppleMusicShell(
                     }
                     isPlayerQuickMenu -> buildList {
                         add(
-                            ExhaleGlassMenuItem(
+                            AuraMusicGlassMenuItem(
                                 label = "Add to Playlist",
                                 icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
                                 onClick = { playlistPickerSong = matchedOnline }
                             )
                         )
                         add(
-                            ExhaleGlassMenuItem(
+                            AuraMusicGlassMenuItem(
                                 label = if (sleepTimerLabel != null) "Sleep Timer · $sleepTimerLabel" else "Sleep Timer",
                                 icon = Icons.Rounded.Timer,
                                 selected = sleepTimerLabel != null,
@@ -3434,7 +3434,7 @@ fun AppleMusicShell(
                         )
                         if (optArtist.isNotBlank()) {
                             add(
-                                ExhaleGlassMenuItem(
+                                AuraMusicGlassMenuItem(
                                     label = "Go to Artist",
                                     icon = Icons.Rounded.Person,
                                     onClick = {
@@ -3445,7 +3445,7 @@ fun AppleMusicShell(
                             )
                         }
                         add(
-                            ExhaleGlassMenuItem(
+                            AuraMusicGlassMenuItem(
                                 label = "More options",
                                 icon = Icons.Rounded.MoreHoriz,
                                 dismissOnClick = false,
@@ -3455,7 +3455,7 @@ fun AppleMusicShell(
                     }
                     isSongQuickMenu -> buildList {
                         add(
-                            ExhaleGlassMenuItem(
+                            AuraMusicGlassMenuItem(
                                 label = if (isLiked) "Remove from Favorites" else "Add to Favorites",
                                 icon = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                                 selected = isLiked,
@@ -3464,7 +3464,7 @@ fun AppleMusicShell(
                         )
                         if (!isCollectionTrackMenu) {
                             add(
-                                ExhaleGlassMenuItem(
+                                AuraMusicGlassMenuItem(
                                     label = if (isInSongs) "Remove from Songs" else "Add to Songs",
                                     icon = if (isInSongs) Icons.Rounded.LibraryAddCheck else Icons.Rounded.LibraryAdd,
                                     selected = isInSongs,
@@ -3473,28 +3473,28 @@ fun AppleMusicShell(
                             )
                         }
                         add(
-                            ExhaleGlassMenuItem(
+                            AuraMusicGlassMenuItem(
                                 label = "Play Next",
                                 icon = Icons.AutoMirrored.Rounded.PlaylistPlay,
                                 onClick = { enqueueTrack(true) }
                             )
                         )
                         add(
-                            ExhaleGlassMenuItem(
+                            AuraMusicGlassMenuItem(
                                 label = "Add to Queue",
                                 icon = Icons.AutoMirrored.Rounded.QueueMusic,
                                 onClick = { enqueueTrack(false) }
                             )
                         )
                         add(
-                            ExhaleGlassMenuItem(
+                            AuraMusicGlassMenuItem(
                                 label = "Add to Playlist",
                                 icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
                                 onClick = { playlistPickerSong = matchedOnline }
                             )
                         )
                         add(
-                            ExhaleGlassMenuItem(
+                            AuraMusicGlassMenuItem(
                                 label = dlLabel,
                                 icon = when (dlStatus) {
                                     com.aman.auramusic.download.DownloadStatus.COMPLETED -> Icons.Rounded.DeleteOutline
@@ -3508,7 +3508,7 @@ fun AppleMusicShell(
                         )
                         if (openArtist == null && optArtist.isNotBlank()) {
                             add(
-                                ExhaleGlassMenuItem(
+                                AuraMusicGlassMenuItem(
                                     label = "Go to Artist",
                                     icon = Icons.Rounded.Person,
                                     onClick = { navigateToArtist(optArtist) }
@@ -3516,7 +3516,7 @@ fun AppleMusicShell(
                             )
                         }
                         add(
-                            ExhaleGlassMenuItem(
+                            AuraMusicGlassMenuItem(
                                 label = "Share",
                                 icon = Icons.Rounded.Share,
                                 onClick = {
@@ -3527,11 +3527,11 @@ fun AppleMusicShell(
                     }
                     else -> buildList {
                         if (!isPlayerExpanded) {
-                            add(ExhaleGlassMenuItem("Play Next", Icons.AutoMirrored.Rounded.PlaylistPlay) { enqueueTrack(true) })
-                            add(ExhaleGlassMenuItem("Add to Queue", Icons.AutoMirrored.Rounded.QueueMusic) { enqueueTrack(false) })
+                            add(AuraMusicGlassMenuItem("Play Next", Icons.AutoMirrored.Rounded.PlaylistPlay) { enqueueTrack(true) })
+                            add(AuraMusicGlassMenuItem("Add to Queue", Icons.AutoMirrored.Rounded.QueueMusic) { enqueueTrack(false) })
                         }
                         add(
-                            ExhaleGlassMenuItem(
+                            AuraMusicGlassMenuItem(
                                 label = dlLabel,
                                 icon = when (dlStatus) {
                                     com.aman.auramusic.download.DownloadStatus.COMPLETED -> Icons.Rounded.DeleteOutline
@@ -3546,7 +3546,7 @@ fun AppleMusicShell(
                         )
                         if (openArtist == null) {
                             add(
-                                ExhaleGlassMenuItem(
+                                AuraMusicGlassMenuItem(
                                     label = "Go to Artist",
                                     icon = Icons.Rounded.Person,
                                     dividerBefore = true,
@@ -3559,7 +3559,7 @@ fun AppleMusicShell(
                         }
                         if (isPlayerExpanded) {
                             add(
-                                ExhaleGlassMenuItem(
+                                AuraMusicGlassMenuItem(
                                     label = if (sleepTimerLabel != null) "Sleep Timer · $sleepTimerLabel" else "Sleep Timer",
                                     icon = Icons.Rounded.Bedtime,
                                     selected = sleepTimerLabel != null,
@@ -3571,9 +3571,9 @@ fun AppleMusicShell(
                     }
                 }
 
-                ExhaleGlassContextMenu(
+                AuraMusicGlassContextMenu(
                     title = null,
-                    header = if (useExhaleQuick) null else menuHeader,
+                    header = if (useAuraMusicQuick) null else menuHeader,
                     quickActions = quickActions,
                     items = menuItems,
                     customContent = if (isPlayerExpanded && expandPlayerFullMenu) {
@@ -3583,7 +3583,7 @@ fun AppleMusicShell(
                     backdrop = if (isPlayerExpanded) playerBackdropState else glassBackdropState,
                     rightAlignedIcons = false,
                     showCloseButton = false,
-                    exhaleQuickStyle = useExhaleQuick,
+                    auraMusicQuickStyle = useAuraMusicQuick,
                     onDismiss = dismissOptions
                 )
             } else {
@@ -3672,7 +3672,7 @@ private fun PlaylistPickerOverlay(
     val context = LocalContext.current
     val addToPlaylistItems = buildList {
         add(
-            ExhaleGlassMenuItem(
+            AuraMusicGlassMenuItem(
                 label = "New Playlist",
                 icon = Icons.Rounded.Add,
                 onClick = onNewPlaylist
@@ -3680,7 +3680,7 @@ private fun PlaylistPickerOverlay(
         )
         libraryPlaylists.forEachIndexed { idx, (plName, _) ->
             add(
-                ExhaleGlassMenuItem(
+                AuraMusicGlassMenuItem(
                     label = plName,
                     icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
                     dividerBefore = idx == 0,
@@ -3702,7 +3702,7 @@ private fun PlaylistPickerOverlay(
             )
         }
     }
-    ExhaleGlassContextMenu(
+    AuraMusicGlassContextMenu(
         title = "ADD TO PLAYLIST",
         items = addToPlaylistItems,
         rightAlignedIcons = true,
@@ -3768,10 +3768,10 @@ private fun ArtistPickerOverlay(
     onDismiss: () -> Unit
 ) {
     if (useGlassMenu) {
-        ExhaleGlassContextMenu(
+        AuraMusicGlassContextMenu(
             title = "Select Artist",
             items = choices.map { singleArtist ->
-                ExhaleGlassMenuItem(
+                AuraMusicGlassMenuItem(
                     label = singleArtist,
                     icon = Icons.Rounded.Person,
                     onClick = { onSelectArtist(singleArtist) }

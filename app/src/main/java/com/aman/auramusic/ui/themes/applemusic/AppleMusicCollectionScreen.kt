@@ -1,4 +1,4 @@
-// Adapted from Levyra DeepSound, skins/apple-music-style (GPL-3.0).
+// Third-party adaptation; see NOTICE and LICENSE.
 package com.aman.auramusic.ui.themes.applemusic
 
 import androidx.compose.foundation.*
@@ -86,7 +86,7 @@ internal fun AppleCollection(
     val showTrackArt = studio.flag("c.showTrackArt", true)
     val showTrackNumbers = studio.flag("c.showTrackNumbers", false)
     val coverForPalette = artwork?.takeIf { it.isNotBlank() } ?: songs.firstOrNull()?.artworkUrl
-    val albumPalette = rememberExhaleAlbumPagePalette(coverForPalette, dynamicBackground = dynamicBg)
+    val albumPalette = rememberAppleMusicAlbumPagePalette(coverForPalette, dynamicBackground = dynamicBg)
     val pageBackground = albumPalette.background
     val paletteDark = pageBackground.luminance() < 0.5f
     val view = androidx.compose.ui.platform.LocalView.current
@@ -127,7 +127,7 @@ internal fun AppleCollection(
             contentPadding = PaddingValues(bottom = padding.calculateBottomPadding() + 28.dp)) {
             item(key = "hero") {
             if (artist) {
-                    ExhaleArtistHero(
+                    AppleMusicArtistHero(
                         name = title,
                         portrait = artwork,
                         audience = artistAudience,
@@ -154,7 +154,7 @@ internal fun AppleCollection(
                             if (minutes > 0) add("$minutes min")
                         }
                     }.joinToString(" · ")
-                    ExhaleCollectionDetailHeader(
+                    AppleMusicCollectionDetailHeader(
                         title = title,
                         subtitle = subtitle,
                         metadata = meta,
@@ -180,7 +180,7 @@ internal fun AppleCollection(
             }
             if (artist && (songs.isNotEmpty() || albums.isNotEmpty())) item(key = "featured") {
                 val featured = albums.firstOrNull()
-                ExhaleFeaturedReleaseCard(
+                AppleMusicFeaturedReleaseCard(
                     album = featured,
                     song = songs.firstOrNull(),
                     pageTint = pageBackground,
@@ -224,7 +224,7 @@ internal fun AppleCollection(
             }
             itemsIndexed(filteredSongs, key = { idx, song -> "song_${song.id}_$idx" }) { index, song ->
                 Box(Modifier.padding(horizontal = 20.dp)) {
-                    ExhaleCollectionTrackRow(
+                    AppleMusicCollectionTrackRow(
                         track = song,
                         palette = albumPalette,
                         current = currentArtistSong?.id == song.id && artistPlaying,
@@ -294,7 +294,7 @@ internal fun AppleCollection(
                     )
                 }
                 items(similarArtists.take(5), key = { "similar_${it.id}_${it.name}" }) { related ->
-                    ExhaleRelatedArtistRow(
+                    AppleMusicRelatedArtistRow(
                         artist = related,
                         onClick = { openArtist?.invoke(related.name) },
                         dark = paletteDark
@@ -352,7 +352,7 @@ internal fun AppleCollection(
             if (artist) {
                 item(key = "biography") {
                     if (hasBioSection) {
-                        ExhaleArtistBiographySection(
+                        AppleMusicArtistBiographySection(
                             artistName = title,
                             bio = artistBio,
                             audience = artistAudience,
@@ -509,7 +509,7 @@ internal fun AppleMusicNavigationBar(
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (glassBack && !collapsed) {
-                ExhaleGlassCircleButton(
+                AuraMusicGlassCircleButton(
                     onClick = onBack,
                     contentDescription = "Back",
                     dark = true
@@ -545,9 +545,9 @@ internal fun AppleMusicNavigationBar(
 }
 
 @Composable
-internal fun ExhaleCollectionTrackRow(
+internal fun AppleMusicCollectionTrackRow(
     track: OnlineSong,
-    palette: ExhaleAlbumPagePalette,
+    palette: AppleMusicAlbumPagePalette,
     current: Boolean,
     divider: Boolean,
     onPlay: () -> Unit,
@@ -632,11 +632,11 @@ internal fun ExhaleCollectionTrackRow(
 }
 
 
-// Adapted from Exhale Android ArtistScreen and ArtistHero (GPL-3.0).
+// GPL-3.0. Copyright and license notices preserved; see NOTICE.
 @Composable
-private fun ExhaleArtistHero(
+private fun AppleMusicArtistHero(
     name: String, portrait: String?, audience: String?, list: LazyListState, animated: Boolean,
-    playing: Boolean, playable: Boolean, saved: Boolean, palette: ExhaleAlbumPagePalette, info: () -> Unit,
+    playing: Boolean, playable: Boolean, saved: Boolean, palette: AppleMusicAlbumPagePalette, info: () -> Unit,
     play: () -> Unit, save: () -> Unit
 ) {
     val background = palette.background
@@ -687,7 +687,7 @@ private fun ExhaleArtistHero(
                 )
             }
             Spacer(Modifier.height(18.dp))
-            ExhaleArtistActionRow(
+            AppleMusicArtistActionRow(
                 isPlaying = playing,
                 playable = playable,
                 isSaved = saved,

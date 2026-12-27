@@ -29,9 +29,10 @@ android {
         externalNativeBuild { cmake { abiFilters += "arm64-v8a" } }
         applicationId = "com.aman.auramusic"
         minSdk = 26
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         targetSdk = 36
-        versionCode = 21
-        versionName = "1.1.0"
+        versionCode = 22
+        versionName = "1.2.0"
         // Use the deployed AuraMusic Party backend by default; allow local/CI overrides with -PpartyApiBaseUrl=...
         val partyApiBaseUrl = providers.gradleProperty("partyApiBaseUrl").orNull
             ?.trim()
@@ -205,6 +206,8 @@ dependencies {
     implementation(libs.retrofit.gson)
     implementation(libs.okhttp.logging)
 
+    androidTestImplementation("androidx.test:runner:1.5.2")
+    androidTestImplementation(libs.junit)
     testImplementation(libs.junit)
     testImplementation("org.json:json:20231013")
 }

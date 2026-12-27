@@ -1081,27 +1081,27 @@ class OnlinePlaybackManager(
         dispatchSongChanged(song)
         dispatchPlaybackStateChanged(song, false, initialPositionMs)
 
+        loadSongLyrics(song, preferCached = false)
+    }
+
+    private fun loadSongLyrics(song: OnlineSong, preferCached: Boolean) {
         lyricsJob?.cancel()
         lyricsJob = scope.launch {
-                if (localOnly) {
-                    val localLyrics = lyricsManager.getLocalLyrics(song)
-                    _playbackState.update {
-                        if (it.currentSong?.id == song.id) {
-                            it.copy(currentLyrics = localLyrics, isLoadingLyrics = false)
-                        } else it
-                    }
-                    if (localLyrics != null && _playbackState.value.currentSong?.id == song.id) {
-                        dispatchLyricsLoaded(song, localLyrics)
-                    }
-                    return@launch
-                }
-            val lyrics = lyricsManager.getOrFetchLyrics(song)
+            val cached = if (preferCached) {
+                song.syncedLyrics?.takeIf { !it.isEmpty }
+                    ?: lyricsManager.getCachedLyrics(song)?.takeIf { !it.isEmpty }
+            } else null
+            val lyrics = cached ?: if (localOnly) {
+                lyricsManager.getLocalLyrics(song)
+            } else {
+                lyricsManager.getOrFetchLyrics(song)
+            }
             _playbackState.update {
                 if (it.currentSong?.id == song.id) {
                     it.copy(currentLyrics = lyrics, isLoadingLyrics = false)
                 } else it
             }
-            if (_playbackState.value.currentSong?.id == song.id) {
+            if (lyrics != null && _playbackState.value.currentSong?.id == song.id) {
                 dispatchLyricsLoaded(song, lyrics)
             }
         }
@@ -1154,44 +1154,7 @@ class OnlinePlaybackManager(
 
             dispatchSongChanged(song)
 
-            // Cancel any pending lyrics fetching job and fetch for current track
-            lyricsJob?.cancel()
-            lyricsJob = scope.launch {
-                val cachedOrEmbedded = song.syncedLyrics?.takeIf { !it.isEmpty }
-                    ?: lyricsManager.getCachedLyrics(song)?.takeIf { !it.isEmpty }
-                if (cachedOrEmbedded != null) {
-                    _playbackState.update {
-                        if (it.currentSong?.id == song.id) {
-                            it.copy(currentLyrics = cachedOrEmbedded, isLoadingLyrics = false)
-                        } else it
-                    }
-                    if (_playbackState.value.currentSong?.id == song.id) {
-                        dispatchLyricsLoaded(song, cachedOrEmbedded)
-                    }
-                    return@launch
-                }
-                if (localOnly) {
-                    val localLyrics = lyricsManager.getLocalLyrics(song)
-                    _playbackState.update {
-                        if (it.currentSong?.id == song.id) {
-                            it.copy(currentLyrics = localLyrics, isLoadingLyrics = false)
-                        } else it
-                    }
-                    if (localLyrics != null && _playbackState.value.currentSong?.id == song.id) {
-                        dispatchLyricsLoaded(song, localLyrics)
-                    }
-                    return@launch
-                }
-                val lyrics = lyricsManager.getOrFetchLyrics(song)
-                _playbackState.update {
-                    if (it.currentSong?.id == song.id) {
-                        it.copy(currentLyrics = lyrics, isLoadingLyrics = false)
-                    } else it
-                }
-                if (_playbackState.value.currentSong?.id == song.id) {
-                    dispatchLyricsLoaded(song, lyrics)
-                }
-            }
+            loadSongLyrics(song, preferCached = true)
 
             val currentQueue = _playbackState.value.queue
             val index = currentQueue.indexOfFirst { it.id == song.id }
@@ -1813,7 +1776,7 @@ class OnlinePlaybackManager(
     }
 
     internal companion object {
-        const val HTTP_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AuraMusicPlayer/1.0.2"
+        val HTTP_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AuraMusicPlayer/${com.aman.auramusic.BuildConfig.VERSION_NAME}"
         private val EXO_LOCAL_EXTENSIONS = setOf("mp3", "m4a", "aac", "flac", "wav", "ogg", "opus")
         private val VLC_ONLY_EXTENSIONS = setOf("wma", "ape", "dsf", "dff", "alac", "mkv", "avi")
 

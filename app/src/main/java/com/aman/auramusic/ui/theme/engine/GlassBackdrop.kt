@@ -94,15 +94,15 @@ data class AuraGlassStyle(
     val refraction: Boolean = true,
     /** Exact frosted blur radius in dp (null derives from [blur] scale). */
     val blurDp: Float? = null,
-    /** Exhale vibrancy dial (0f..2f); 1f leaves backdrop saturation unchanged. */
+    /** AuraMusic vibrancy dial (0f..2f); 1f leaves backdrop saturation unchanged. */
     val vibrancy: Float = 1f,
-    /** Exhale refraction band height along rounded capsule edges in dp. */
+    /** AuraMusic refraction band height along rounded capsule edges in dp. */
     val lensHeightDp: Float = 14f,
-    /** Exhale lens refraction strength in dp. */
+    /** AuraMusic lens refraction strength in dp. */
     val lensAmountDp: Float = 18f,
-    /** Exhale curved radial corner depth bend. */
+    /** AuraMusic curved radial corner depth bend. */
     val depthEffect: Boolean = true,
-    /** Exhale RGB prism dispersion along refracted rims. */
+    /** AuraMusic RGB prism dispersion along refracted rims. */
     val chromaticAberration: Boolean = true,
     /** Specular bevel rim opacity multiplier (0f..1f). */
     val rimOpacity: Float = 0.55f,
@@ -674,7 +674,7 @@ private fun glassFrostEffect(
     marginPx: Float,
     resolutionScale: Float
 ): androidx.compose.ui.graphics.RenderEffect {
-    // Blur first, then refract with the lens shader so edges stay crisply glassy (Exhale pipeline).
+    // Blur first, then refract with the lens shader so edges stay crisply glassy (AuraMusic pipeline).
     val blurEffect = if (blurPx > 0f) {
         AndroidRenderEffect.createBlurEffect(blurPx, blurPx, AndroidShader.TileMode.CLAMP)
     } else {

@@ -1,5 +1,9 @@
 package com.aman.auramusic.ui.themes
 
+import com.aman.auramusic.ui.applemusic.AuraMusicExplorePage
+import com.aman.auramusic.ui.auramusic.tabs.AuraMusicHomeTab
+import com.aman.auramusic.ui.auramusic.tabs.AuraMusicLibraryTab
+import com.aman.auramusic.ui.auramusic.tabs.AuraMusicSearchTab
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -17,18 +21,10 @@ import com.aman.auramusic.ui.themes.applemusic.AppleMusicExploreScreen
 import com.aman.auramusic.ui.themes.applemusic.AppleMusicHomeScreen
 import com.aman.auramusic.ui.themes.applemusic.AppleMusicLibraryScreen
 import com.aman.auramusic.ui.themes.applemusic.AppleMusicSearchScreen
-import com.aman.auramusic.ui.themes.atelier.AtelierExploreScreen
-import com.aman.auramusic.ui.themes.atelier.AtelierHomeScreen
-import com.aman.auramusic.ui.themes.atelier.AtelierLibraryScreen
-import com.aman.auramusic.ui.themes.atelier.AtelierSearchScreen
 import com.aman.auramusic.ui.themes.spotify.SpotifyExploreScreen
 import com.aman.auramusic.ui.themes.spotify.SpotifyHomeScreen
 import com.aman.auramusic.ui.themes.spotify.SpotifyLibraryScreen
 import com.aman.auramusic.ui.themes.spotify.SpotifySearchScreen
-import com.aman.auramusic.ui.themes.youtubemusic.YouTubeMusicExploreScreen
-import com.aman.auramusic.ui.themes.youtubemusic.YouTubeMusicHomeScreen
-import com.aman.auramusic.ui.themes.youtubemusic.YouTubeMusicLibraryScreen
-import com.aman.auramusic.ui.themes.youtubemusic.YouTubeMusicSearchScreen
 
 data class ThemeNavBinding(
     val navBarStyle: NavBarStyle,
@@ -136,23 +132,7 @@ fun ThemedHomeScreen(
         listState = listState,
         modifier = modifier
     )
-    ThemePreset.YOUTUBE_MUSIC -> YouTubeMusicHomeScreen(
-        contentPadding = contentPadding,
-        onHeroClick = onHeroClick,
-        onCardClick = onCardClick,
-        liveSongs = liveSongs,
-        recentlyPlayedSongs = recentlyPlayedSongs,
-        liveArtists = liveArtists,
-        homeFeed = homeFeed,
-        onOnlineSongClick = onOnlineSongClick,
-        onArtistClick = onArtistClick,
-        onSectionClick = onSectionClick,
-        onScrollMinimizeChange = onScrollMinimizeChange,
-        onProfileClick = onProfileClick,
-        listState = listState,
-        modifier = modifier
-    )
-    ThemePreset.AURA_DEFAULT -> AtelierHomeScreen(
+    ThemePreset.YOUTUBE_MUSIC, ThemePreset.AURA_DEFAULT -> AuraMusicHomeTab(
         contentPadding = contentPadding,
         onHeroClick = onHeroClick,
         onCardClick = onCardClick,
@@ -234,24 +214,7 @@ fun ThemedExploreScreen(
         listState = listState,
         modifier = modifier
     )
-    ThemePreset.YOUTUBE_MUSIC -> YouTubeMusicExploreScreen(
-        contentPadding = contentPadding,
-        onSongClick = onSongClick,
-        onPlaylistClick = onPlaylistClick,
-        liveSongs = liveSongs,
-        featuredSongs = featuredSongs,
-        latestReleaseSongs = latestReleaseSongs,
-        musicVideoSongs = musicVideoSongs,
-        exploreFeed = exploreFeed,
-        onOnlineSongClick = onOnlineSongClick,
-        onMoreClick = onMoreClick,
-        onSectionClick = onSectionClick,
-        onScrollMinimizeChange = onScrollMinimizeChange,
-        onProfileClick = onProfileClick,
-        listState = listState,
-        modifier = modifier
-    )
-    ThemePreset.AURA_DEFAULT -> AtelierExploreScreen(
+    ThemePreset.YOUTUBE_MUSIC, ThemePreset.AURA_DEFAULT -> AuraMusicExplorePage(
         contentPadding = contentPadding,
         onSongClick = onSongClick,
         onPlaylistClick = onPlaylistClick,
@@ -316,22 +279,7 @@ fun ThemedLibraryScreen(
         listState = listState,
         modifier = modifier
     )
-    ThemePreset.YOUTUBE_MUSIC -> YouTubeMusicLibraryScreen(
-        contentPadding = contentPadding,
-        onPlaylistClick = onPlaylistClick,
-        onCategoryClick = onCategoryClick,
-        likedSongs = likedSongs,
-        onOpenLikedSongs = onOpenLikedSongs,
-        recentlyAddedItems = recentlyAddedItems,
-        onRemoveRecentlyAdded = onRemoveRecentlyAdded,
-        recommendedItems = recommendedItems,
-        onAddRecommended = onAddRecommended,
-        onImportSmartLink = onImportSmartLink,
-        onProfileClick = onProfileClick,
-        listState = listState,
-        modifier = modifier
-    )
-    ThemePreset.AURA_DEFAULT -> AtelierLibraryScreen(
+    ThemePreset.YOUTUBE_MUSIC, ThemePreset.AURA_DEFAULT -> AuraMusicLibraryTab(
         contentPadding = contentPadding,
         onPlaylistClick = onPlaylistClick,
         onCategoryClick = onCategoryClick,
@@ -419,25 +367,7 @@ fun ThemedSearchScreen(
         listState = listState,
         modifier = modifier
     )
-    ThemePreset.YOUTUBE_MUSIC -> YouTubeMusicSearchScreen(
-        contentPadding = contentPadding,
-        onCategoryClick = onCategoryClick,
-        searchQuery = searchQuery,
-        onSearchQueryChange = onSearchQueryChange,
-        searchResults = searchResults,
-        searchFilter = searchFilter,
-        onSearchFilterChange = onSearchFilterChange,
-        isSearching = isSearching,
-        liveSongs = liveSongs,
-        onOnlineSongClick = onOnlineSongClick,
-        onMoreClick = onMoreClick,
-        onArtistClick = onArtistClick,
-        onScrollMinimizeChange = onScrollMinimizeChange,
-        onProfileClick = onProfileClick,
-        listState = listState,
-        modifier = modifier
-    )
-    ThemePreset.AURA_DEFAULT -> AtelierSearchScreen(
+    ThemePreset.YOUTUBE_MUSIC, ThemePreset.AURA_DEFAULT -> AuraMusicSearchTab(
         contentPadding = contentPadding,
         onCategoryClick = onCategoryClick,
         searchQuery = searchQuery,

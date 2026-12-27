@@ -38,7 +38,7 @@ import com.aman.auramusic.ui.theme.engine.ThemeProvider
 
 /**
  * Dedicated YouTube Music–style UI components (no shared Apple Music glass/card components).
- * Proportions match Levyra's YouTubeMusicDesign (165.dp cards, 4.dp corners, 2.dp song thumbs).
+ * Proportions (see NOTICE).
  */
 @Composable
 fun YtmSectionHeader(

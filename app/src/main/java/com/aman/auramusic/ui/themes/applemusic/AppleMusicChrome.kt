@@ -1,4 +1,4 @@
-// Adapted from Levyra DeepSound, skins/apple-music-style (GPL-3.0).
+// Third-party adaptation; see NOTICE and LICENSE.
 package com.aman.auramusic.ui.themes.applemusic
 
 import androidx.compose.foundation.*
@@ -61,7 +61,7 @@ internal fun AppleMusicBottomTabs(
                         Modifier.background(fallback)
                     }
                 )
-                .exhaleSpecularRim(pill, strength = if (dark) 0.60f else 0.48f, width = 0.85.dp)
+                .auraMusicSpecularRim(pill, strength = if (dark) 0.60f else 0.48f, width = 0.85.dp)
                 .selectableGroup()
                 .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically

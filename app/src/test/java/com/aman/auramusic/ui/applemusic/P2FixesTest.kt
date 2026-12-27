@@ -83,13 +83,13 @@ class P2FixesTest {
             puck = OrbitPosition(-0.42f, 0.65f)
         )
         val shape = OrbitEqMath.shape(layout.puck, layout.poleAngles)
-        val orbitPreset = ExhaleEqPreset(
+        val orbitPreset = AuraMusicEqPreset(
             name = "Warm;Late=Night",
             bands = shape.bandGains10,
             orbitLayout = layout,
             preampDb = shape.preampDb
         )
-        val sliderPreset = ExhaleEqPreset(
+        val sliderPreset = AuraMusicEqPreset(
             name = "My Sliders",
             bands = listOf(2, 1, 0, -1, 0, 1, 2, 3, 2, 1)
         )

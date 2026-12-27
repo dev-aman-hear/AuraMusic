@@ -1,5 +1,5 @@
 /*
- * Adapted from Exhale (GPL-3.0). Copyright and license notices preserved.
+ * GPL-3.0. Copyright and license notices preserved; see NOTICE.
  * Thread-safe bigram similarity + duration scoring for mapping Spotify tracks to Aura Music catalog.
  */
 package com.aman.auramusic.spotify

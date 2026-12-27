@@ -117,10 +117,10 @@ class NavigationStudioModelTest {
     }
 
     @Test
-    fun exhaleGlassDefaultsAndOpticsRoundTripAndClampCleanly() {
-        val exhale = NavigationStudioSettings().withStyle(AuraNavStyle.ExhaleGlass)
-        val defaults = exhale.activeTuning()
-        assertTrue(exhale.style.floating)
+    fun auraMusicGlassDefaultsAndOpticsRoundTripAndClampCleanly() {
+        val auraMusic = NavigationStudioSettings().withStyle(AuraNavStyle.AuraMusicGlass)
+        val defaults = auraMusic.activeTuning()
+        assertTrue(auraMusic.style.floating)
         assertTrue(defaults.liftedPill)
         assertTrue(defaults.separateSearchOrb)
         assertTrue(defaults.scrollCollapse)
@@ -128,7 +128,7 @@ class NavigationStudioModelTest {
         assertEquals(9, defaults.blurDp)
         assertEquals(180, defaults.vibrancy)
 
-        val customized = exhale.updateTuning(AuraNavStyle.ExhaleGlass) {
+        val customized = auraMusic.updateTuning(AuraNavStyle.AuraMusicGlass) {
             it.copy(
                 blurDp = 16,
                 vibrancy = 195,
@@ -144,7 +144,7 @@ class NavigationStudioModelTest {
             )
         }
         val roundTripped = NavigationStudioSettings.decode(customized.encode())
-        assertEquals(AuraNavStyle.ExhaleGlass, roundTripped.style)
+        assertEquals(AuraNavStyle.AuraMusicGlass, roundTripped.style)
         val t = roundTripped.activeTuning()
         assertEquals(16, t.blurDp)
         assertEquals(195, t.vibrancy)
@@ -179,7 +179,7 @@ class NavigationStudioModelTest {
     }
 
     @Test
-    fun legacyJsonWithoutExhaleFieldsDecodesWithDefaults() {
+    fun legacyJsonWithoutAuraMusicFieldsDecodesWithDefaults() {
         val legacyJson = """{"version":1,"style":"liquid_glass","tunings":{"liquid_glass":{"height":68,"corner":32}}}"""
         val decoded = NavigationStudioSettings.decode(legacyJson)
         assertEquals(AuraNavStyle.LiquidGlass, decoded.style)

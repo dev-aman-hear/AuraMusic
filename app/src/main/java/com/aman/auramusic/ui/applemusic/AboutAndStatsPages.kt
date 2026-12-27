@@ -176,10 +176,10 @@ internal fun StatsSettingsPage(
 
         if (topArtists.isNotEmpty()) {
             item("stats_top_label") {
-                ExhaleSectionLabel("TOP ARTISTS", tokens)
+                AuraMusicSectionLabel("TOP ARTISTS", tokens)
             }
             item("stats_top_artists") {
-                ExhaleSettingsCard(tokens) {
+                AuraMusicSettingsCard(tokens) {
                     topArtists.forEachIndexed { index, (artist, count) ->
                         if (index > 0) HorizontalDivider(Modifier.padding(start = 52.dp), color = tokens.divider)
                         Row(
@@ -247,13 +247,13 @@ internal fun StatsSettingsPage(
             }
         } else {
             item("stats_empty") {
-                ExhaleSettingsCard(tokens) {
+                AuraMusicSettingsCard(tokens) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(18.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        ExhaleSettingsGlyph(Icons.Rounded.BarChart, Color(0xFFFF9500))
+                        AuraMusicSettingsGlyph(Icons.Rounded.BarChart, Color(0xFFFF9500))
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text("No listening history yet", color = tokens.primaryText, fontSize = 15.5.sp, fontWeight = FontWeight.Medium)
                             Text("Play a few tracks to see your top artists here.", color = tokens.secondaryText, fontSize = 13.sp)
@@ -284,7 +284,7 @@ private fun StatsKpiTile(
             .padding(16.dp),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        ExhaleSettingsGlyph(icon, tint)
+        AuraMusicSettingsGlyph(icon, tint)
         Column(modifier = Modifier.padding(top = 12.dp)) {
             Text(
                 text = value,
@@ -482,10 +482,10 @@ internal fun AboutSettingsPage(
         }
 
         item("about_engines_label") {
-            ExhaleSectionLabel("AUDIO & STREAMING", tokens)
+            AuraMusicSectionLabel("AUDIO & STREAMING", tokens)
         }
         item("about_engines") {
-            ExhaleSettingsCard(tokens) {
+            AuraMusicSettingsCard(tokens) {
                 AboutSpecRow("Media3 ExoPlayer", "1.7.1 · Direct online streams & caching", tokens)
                 HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = tokens.divider)
                 AboutSpecRow("LibVLC", "4.0.0-eap29 · Local playback & codec fallback", tokens)
@@ -497,10 +497,10 @@ internal fun AboutSettingsPage(
         }
 
         item("about_device_label") {
-            ExhaleSectionLabel("APP & DEVICE", tokens)
+            AuraMusicSectionLabel("APP & DEVICE", tokens)
         }
         item("about_device") {
-            ExhaleSettingsCard(tokens) {
+            AuraMusicSettingsCard(tokens) {
                 AboutSpecRow("App Name", "Aura Music", tokens)
                 HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = tokens.divider)
                 AboutSpecRow("Package Name", context.packageName, tokens)
@@ -528,10 +528,10 @@ internal fun AboutSettingsPage(
         }
 
         item("about_project_label") {
-            ExhaleSectionLabel("PROJECT & DEVELOPER", tokens)
+            AuraMusicSectionLabel("PROJECT & DEVELOPER", tokens)
         }
         item("about_project") {
-            ExhaleSettingsCard(tokens) {
+            AuraMusicSettingsCard(tokens) {
                 AboutLinkRow(
                     icon = Icons.Rounded.Person,
                     tint = Color(0xFF007AFF),
@@ -762,7 +762,7 @@ private fun AboutLinkRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        ExhaleSettingsGlyph(icon, tint)
+        AuraMusicSettingsGlyph(icon, tint)
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, color = tokens.primaryText, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
             Text(subtitle, color = tokens.secondaryText, fontSize = 12.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -885,11 +885,11 @@ internal fun SleepTimerOverlay(
     }
 
     if (useGlassMenu) {
-        ExhaleGlassContextMenu(
+        AuraMusicGlassContextMenu(
             title = if (snapshot.label != null) "SLEEP TIMER · ${snapshot.label.uppercase(Locale.getDefault())}" else "SLEEP TIMER",
             items = presets.mapIndexed { idx, (minutes, label) ->
                 val isSelected = isPresetSelected(minutes)
-                ExhaleGlassMenuItem(
+                AuraMusicGlassMenuItem(
                     label = label,
                     icon = if (isSelected) Icons.Rounded.Check else if (minutes == -1) Icons.Rounded.MusicNote else Icons.Rounded.Bedtime,
                     selected = isSelected,

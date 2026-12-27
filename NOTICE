@@ -1,0 +1,123 @@
+Aura Music — third-party source notices
+The following adaptations retain their original attribution. See LICENSE for GPL-3.0 terms.
+
+app/src/test/java/com/aman/auramusic/ui/applemusic/AppleMusicLyricsModelTest.kt
+Adapted from Levyra DeepSound, skins/apple-music-style (GPL-3.0).
+
+app/src/main/java/com/aman/auramusic/spotify/SpotifyOfflineMode.kt
+Adapted from Exhale (GPL-3.0). Copyright and license notices preserved.
+
+app/src/main/java/com/aman/auramusic/spotify/SpotifyTrackMapper.kt
+Adapted from Exhale (GPL-3.0). Copyright and license notices preserved.
+
+app/src/main/java/com/aman/auramusic/ui/applemusic/AppleMusicLyricsBackdrop.kt
+Adapted from Levyra DeepSound, skins/apple-music-style (GPL-3.0).
+
+app/src/main/java/com/aman/auramusic/ui/applemusic/AppleMusicLyricsModel.kt
+Adapted from Levyra DeepSound, skins/apple-music-style (GPL-3.0).
+
+app/src/main/java/com/aman/auramusic/ui/applemusic/AppleMusicLyricsScreen.kt
+Adapted from Levyra DeepSound, skins/apple-music-style (GPL-3.0).
+
+app/src/main/java/com/aman/auramusic/ui/applemusic/AppleMusicLyricsText.kt
+Adapted from Levyra DeepSound, skins/apple-music-style (GPL-3.0).
+
+app/src/main/java/com/aman/auramusic/ui/applemusic/AppleMusicLyricsTokens.kt
+Adapted from Levyra DeepSound, skins/apple-music-style (GPL-3.0).
+
+app/src/main/java/com/aman/auramusic/ui/applemusic/AppleMusicDeck.kt
+Apple theme adaptation of Exhale Android Player_v2 (Hero).
+
+app/src/main/java/com/aman/auramusic/ui/applemusic/AppleMusicTimedLyrics.kt
+Adapted from Levyra DeepSound, skins/apple-music-style (GPL-3.0).
+
+app/src/main/java/com/aman/auramusic/ui/applemusic/AuraMusicControls.kt
+Adapted from Exhale's PlayerControls and AudioQualityBadge (GPL-3.0).
+
+app/src/main/java/com/aman/auramusic/ui/applemusic/AuraMusicGlassNavPill.kt
+Exhale-ported lifted selection pill physics (adapted from `GlassPillTabGroup.kt`):
+
+app/src/main/java/com/aman/auramusic/ui/applemusic/AuraMusicGlassPopup.kt
+Apple player popovers, adapted from Exhale AudioQualityCard and ExhaleSoundOutputPopup.
+
+app/src/main/java/com/aman/auramusic/ui/applemusic/AuraMusicIcons.kt
+Player vectors from Exhale, PlayerIcons.kt.
+
+app/src/main/java/com/aman/auramusic/ui/applemusic/AppleMusicLyrics.kt
+Adapted from Exhale's Android player for Aura Music's Apple theme.
+
+app/src/main/java/com/aman/auramusic/ui/applemusic/AppleMusicQueue.kt
+Adapted from Exhale's Android player for Aura Music's Apple theme.
+
+app/src/main/java/com/aman/auramusic/ui/applemusic/AppleMusicTransport.kt
+Adapted from Exhale Android PlayerControls.kt and ControlsSupport.kt (GPL-3.0).
+
+app/src/main/java/com/aman/auramusic/ui/applemusic/YouTubeMusicComponents.kt
+Proportions match Levyra's YouTubeMusicDesign (165.dp cards, 4.dp corners, 2.dp song thumbs).
+
+app/src/main/java/com/aman/auramusic/ui/themes/applemusic/AppleMusicArtistGlass.kt
+Adapted from Exhale Android (GPL-3.0): ArtistScreen, GlassCircleButton,
+SeededHeroChrome, SpecularRim, ArtworkColors, and ExpandableText.
+Multi-step diagonal bevel highlight from Exhale's `SpecularRim.kt`.
+Soft chrome surface fill + specular rim + subtle vertical sheen matching Exhale's
+Elastic spring scale press modifier adapted from Exhale's `bounceClick`.
+Frosted glass About Artist popover dialog (adapted from Exhale's `ExhaleGlassPopup`),
+Dominant artwork color matching Exhale's `DominantArtworkColor.kt`:
+Exhale-style Album / Playlist Detail Header adapted from `AppleDetailHeader.kt`,
+
+app/src/main/java/com/aman/auramusic/ui/themes/applemusic/AppleMusicChartsUi.kt
+Adapted from Levyra DeepSound (GPL-3.0): ExploreDailyTop100 and ExploreCityCharts.
+
+app/src/main/java/com/aman/auramusic/ui/themes/applemusic/AppleMusicHomeEnhancements.kt
+Adapted from Exhale Android (GPL-3.0): HomeAmbientArtwork, HomeFeedFilter, and chipFeedContent.
+
+app/src/main/java/com/aman/auramusic/ui/themes/applemusic/AppleMusicChrome.kt
+Adapted from Levyra DeepSound, skins/apple-music-style (GPL-3.0).
+
+app/src/main/java/com/aman/auramusic/ui/themes/applemusic/AppleMusicCollectionScreen.kt
+Adapted from Levyra DeepSound, skins/apple-music-style (GPL-3.0).
+Adapted from Exhale Android ArtistScreen and ArtistHero (GPL-3.0).
+
+app/src/main/java/com/aman/auramusic/ui/themes/applemusic/AppleMusicShelfScreen.kt
+Adapted from Levyra DeepSound, skins/apple-music-style (GPL-3.0).
+
+app/src/main/java/com/aman/auramusic/ui/themes/spotify/SpotifyMusicChrome.kt
+Adapted from Levyra DeepSound's Spotify skin (GPL-3.0).
+
+app/src/main/java/com/aman/auramusic/ui/themes/spotify/SpotifyMusicCollections.kt
+Adapted from Levyra DeepSound's Spotify skin (GPL-3.0).
+
+app/src/main/java/com/aman/auramusic/ui/themes/spotify/SpotifyMusicComponents.kt
+Adapted from Levyra DeepSound's Spotify skin (GPL-3.0).
+
+app/src/main/java/com/aman/auramusic/ui/themes/spotify/SpotifyMusicDesign.kt
+Adapted from Levyra DeepSound's Spotify skin (GPL-3.0).
+
+app/src/main/java/com/aman/auramusic/ui/themes/spotify/SpotifyMusicLyrics.kt
+Adapted from Levyra DeepSound's Spotify skin (GPL-3.0).
+
+app/src/main/java/com/aman/auramusic/ui/themes/spotify/SpotifyMusicPlayer.kt
+Adapted from Levyra DeepSound's Spotify skin (GPL-3.0).
+
+app/src/main/java/com/aman/auramusic/ui/themes/spotify/SpotifyMusicThemeScreens.kt
+Adapted from Levyra DeepSound's Spotify skin (GPL-3.0).
+
+app/src/main/java/com/aman/auramusic/spotify/auth/EncryptedSpotifyCredentialStore.kt
+Adapted from Exhale (GPL-3.0). Copyright and license notices preserved.
+
+app/src/main/java/com/aman/auramusic/spotify/auth/SpotifyAuthModels.kt
+Adapted from Exhale (GPL-3.0). Copyright and license notices preserved.
+
+app/src/main/java/com/aman/auramusic/spotify/auth/SpotifyCredentialStore.kt
+Adapted from Exhale (GPL-3.0). Copyright and license notices preserved.
+
+app/src/main/java/com/aman/auramusic/spotify/auth/SpotifyOAuthApi.kt
+Adapted from Exhale (GPL-3.0). Copyright and license notices preserved.
+
+app/src/main/java/com/aman/auramusic/spotify/auth/SpotifyTokenSession.kt
+Adapted from Exhale (GPL-3.0). Copyright and license notices preserved.
+
+app/src/main/java/com/aman/auramusic/online/network/apple/AppleChartsRepository.kt
+Adapted from Levyra DeepSound (GPL-3.0): AppleMusicEditorialRepository,
+AppleMusicCatalogPage, AppleMusicHomeShelves, and ChartsRepository.
+Fallback to Apple's public RSS top songs feed (adapted from Levyra ChartsRepository)

@@ -28,7 +28,7 @@ import com.aman.auramusic.ui.theme.engine.GlassBackdropState
 import com.aman.auramusic.ui.theme.engine.LocalAuraGlassStyle
 import com.aman.auramusic.ui.theme.engine.LocalGlassBackdrop
 import com.aman.auramusic.ui.theme.engine.glassFrost
-import com.aman.auramusic.ui.themes.applemusic.exhaleSpecularRim
+import com.aman.auramusic.ui.themes.applemusic.auraMusicSpecularRim
 
 @Composable
 fun AuraGlassSurface(
@@ -160,10 +160,10 @@ fun Modifier.auraGlassSurface(
         )
 }
 
-internal enum class ExhaleDockGlassTone { AUTO, LIGHT, DARK }
+internal enum class AuraMusicDockGlassTone { AUTO, LIGHT, DARK }
 
 @Composable
-internal fun rememberExhaleDockGlassStyle(
+internal fun rememberAuraMusicDockGlassStyle(
     config: AuraGlassConfig = LocalAuraGlassConfig.current,
     transparentMode: Boolean = false,
     refractEnabled: Boolean = true,
@@ -200,11 +200,11 @@ internal fun rememberExhaleDockGlassStyle(
 }
 
 @Composable
-internal fun Modifier.exhaleDockGlass(
+internal fun Modifier.auraMusicDockGlass(
     shape: Shape,
     backdrop: GlassBackdropState?,
     isDark: Boolean,
-    tone: ExhaleDockGlassTone = ExhaleDockGlassTone.AUTO,
+    tone: AuraMusicDockGlassTone = AuraMusicDockGlassTone.AUTO,
     config: AuraGlassConfig = LocalAuraGlassConfig.current,
     shadowElevation: Dp = 10.dp,
     transparentMode: Boolean = false,
@@ -224,17 +224,17 @@ internal fun Modifier.exhaleDockGlass(
     }
 
     val effectiveDark = when (tone) {
-        ExhaleDockGlassTone.DARK -> true
-        ExhaleDockGlassTone.LIGHT -> false
-        ExhaleDockGlassTone.AUTO -> isDark
+        AuraMusicDockGlassTone.DARK -> true
+        AuraMusicDockGlassTone.LIGHT -> false
+        AuraMusicDockGlassTone.AUTO -> isDark
     }
     val blurDp = if (transparentMode) 0.dp else config.blurRadius.coerceIn(0.dp, 32.dp)
     val isChromaticTint = (maxOf(config.customTint.red, config.customTint.green, config.customTint.blue) -
         minOf(config.customTint.red, config.customTint.green, config.customTint.blue)) > 0.08f
     val baseTint = when (tone) {
-        ExhaleDockGlassTone.DARK -> Color(0xFF121212)
-        ExhaleDockGlassTone.LIGHT -> Color(0xFFFAFAFA)
-        ExhaleDockGlassTone.AUTO -> when {
+        AuraMusicDockGlassTone.DARK -> Color(0xFF121212)
+        AuraMusicDockGlassTone.LIGHT -> Color(0xFFFAFAFA)
+        AuraMusicDockGlassTone.AUTO -> when {
             isChromaticTint -> config.customTint
             effectiveDark -> Color(0xFF121212)
             else -> Color(0xFFFAFAFA)
@@ -294,25 +294,25 @@ internal fun Modifier.exhaleDockGlass(
         .then(frostLayer)
         .then(
             if (rimStrength > 0.01f) {
-                Modifier.exhaleSpecularRim(shape = shape, strength = rimStrength, width = 0.8.dp)
+                Modifier.auraMusicSpecularRim(shape = shape, strength = rimStrength, width = 0.8.dp)
             } else Modifier
         )
 }
 
 @Composable
-internal fun ExhaleDockGlassBox(
+internal fun AuraMusicDockGlassBox(
     shape: Shape,
     backdrop: GlassBackdropState?,
     isDark: Boolean,
     modifier: Modifier = Modifier,
-    tone: ExhaleDockGlassTone = ExhaleDockGlassTone.AUTO,
+    tone: AuraMusicDockGlassTone = AuraMusicDockGlassTone.AUTO,
     config: AuraGlassConfig = LocalAuraGlassConfig.current,
     shadowElevation: Dp = 14.dp,
     transparentMode: Boolean = false,
     refractEnabled: Boolean = true,
     enabled: Boolean = true
 ) {
-    val dockStyle = rememberExhaleDockGlassStyle(
+    val dockStyle = rememberAuraMusicDockGlassStyle(
         config = config,
         transparentMode = transparentMode,
         refractEnabled = refractEnabled,
@@ -320,7 +320,7 @@ internal fun ExhaleDockGlassBox(
     )
     androidx.compose.runtime.CompositionLocalProvider(LocalAuraGlassStyle provides dockStyle) {
         Box(
-            modifier = modifier.exhaleDockGlass(
+            modifier = modifier.auraMusicDockGlass(
                 shape = shape,
                 backdrop = backdrop,
                 isDark = isDark,

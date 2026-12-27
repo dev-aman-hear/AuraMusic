@@ -180,7 +180,7 @@ internal fun PlayerSkipGlyph(
     modifier: Modifier = Modifier,
     previous: Boolean = false,
 ) {
-    val resource = if (previous) R.drawable.exhale_player_ic_player_previous else R.drawable.exhale_player_ic_player_next
+    val resource = if (previous) R.drawable.aura_music_player_ic_player_previous else R.drawable.aura_music_player_ic_player_next
     val vector = ImageVector.vectorResource(resource)
     // Compose resources can return an empty vector while their asynchronous
     // resource state loads. Keep the original painter, rather than index root[0].

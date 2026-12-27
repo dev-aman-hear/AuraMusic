@@ -259,13 +259,6 @@ class VlcPlayerManager(context: Context) {
         return pcm != null
     }
 
-    fun setPreferredAudioDevice(deviceId: Int?): Boolean {
-        val target = deviceId?.takeIf { it >= 0 }?.let { id ->
-            audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { it.id == id }
-        }
-        return setPreferredAudioDevice(target)
-    }
-
     private var activePfd: android.os.ParcelFileDescriptor? = null
     private val mediaSession = MediaSession(context, "AuraMusicSession")
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager

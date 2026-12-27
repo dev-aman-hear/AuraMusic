@@ -150,14 +150,6 @@ class PlaybackService : Service() {
         }
     }
 
-    fun setPreferredAudioDevice(deviceId: Int?) {
-        if (::onlinePlaybackManager.isInitialized) {
-            onlinePlaybackManager.setPreferredAudioDevice(deviceId)
-        } else if (::playerManager.isInitialized) {
-            playerManager.setPreferredAudioDevice(deviceId)
-        }
-    }
-
     fun isAnyPlaybackActive(): Boolean {
         val isLocalActive = !isOnlinePlaybackActive && ::playerManager.isInitialized && (playerManager.isPlaying() || playerManager.isTransitioning)
         val isOnlineActive = isOnlinePlaybackActive && (isOnlinePlaying || (::onlinePlaybackManager.isInitialized && (onlinePlaybackManager.playbackState.value.isBuffering || onlinePlaybackManager.isTransitioning)))

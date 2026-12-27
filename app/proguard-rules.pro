@@ -16,7 +16,6 @@
 -keep class com.aman.auramusic.data.model.** { *; }
 -keep class com.aman.auramusic.party.** { *; }
 -keep class com.aman.auramusic.download.data.** { *; }
--keep class com.aman.auramusic.util.ArtistHelper** { *; }
 
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;

@@ -107,8 +107,8 @@ private const val ORBIT_NUDGE = 0.1f
 private const val ORBIT_LABEL_GAP_DEGREES = 24f
 private val ORBIT_GRAB_RADIUS = 40.dp
 private val ORBIT_FIELD_INSET = 36.dp
-private val LevyraOrbitPink = Color(0xFFFF4D8D)
-private val LevyraOrbitCyan = Color(0xFF28D6F0)
+private val AuraMusicOrbitPink = Color(0xFFFF4D8D)
+private val AuraMusicOrbitCyan = Color(0xFF28D6F0)
 
 internal data class OrbitPosition(val tilt: Float, val contour: Float) {
     val radius: Float get() = hypot(tilt, contour)
@@ -474,7 +474,7 @@ internal fun OrbitEqualizerControl(
     val live = orbit.positionNow()
     val poleAngles = orbit.poleAngles
     val shape = remember(live, poleAngles) { OrbitEqMath.shape(live, poleAngles) }
-    val accent = lerp(LevyraOrbitPink, LevyraOrbitCyan, ((live.tilt + 1f) / 2f).coerceIn(0f, 1f))
+    val accent = lerp(AuraMusicOrbitPink, AuraMusicOrbitCyan, ((live.tilt + 1f) / 2f).coerceIn(0f, 1f))
     val shaped = live != OrbitPosition.Center
 
     Column(

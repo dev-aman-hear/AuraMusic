@@ -23,7 +23,7 @@ import kotlin.math.exp
 import kotlin.math.sin
 
 /*
- * The hero cover is never quite still, as on Exhale master's player: a slow breath of zoom and a
+ * The hero cover is never quite still, with a slow breath of zoom and a
  * drift across the picture while the song plays, and paused, it sinks back and dims.
  */
 

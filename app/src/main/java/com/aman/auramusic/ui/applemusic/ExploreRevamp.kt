@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -57,19 +58,21 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.aman.auramusic.online.model.AuraExploreFeed
 import com.aman.auramusic.online.model.OnlineSong
-import com.aman.auramusic.ui.applemusic.atelier.AtelierChip
-import com.aman.auramusic.ui.applemusic.atelier.AtelierSectionLabel
-import com.aman.auramusic.ui.applemusic.atelier.AtelierTokens
-import com.aman.auramusic.ui.applemusic.atelier.atelierPanelSegment
-import com.aman.auramusic.ui.applemusic.levyra.LevyraArtworkImage
-import com.aman.auramusic.ui.applemusic.levyra.LevyraEditorialCard
-import com.aman.auramusic.ui.applemusic.levyra.LevyraIconCircleButton
+import com.aman.auramusic.ui.auramusic.turntable.AuraMusicChip
+import com.aman.auramusic.ui.auramusic.turntable.AuraMusicTurntableLabel
+import com.aman.auramusic.ui.auramusic.turntable.AuraMusicTokens
+import com.aman.auramusic.ui.auramusic.turntable.auraMusicPanelSegment
+import com.aman.auramusic.ui.auramusic.tabs.AuraMusicTabWash
+import com.aman.auramusic.ui.auramusic.tabs.AuraMusicTabTitle
+import com.aman.auramusic.ui.auramusic.tabs.AuraMusicArtworkImage
+import com.aman.auramusic.ui.auramusic.tabs.AuraMusicEditorialCard
+import com.aman.auramusic.ui.auramusic.tabs.AuraMusicIconCircleButton
 import com.aman.auramusic.ui.theme.engine.ThemePreset
 import com.aman.auramusic.ui.theme.engine.ThemeProvider
 import com.aman.auramusic.ui.theme.engine.ThemeTokens
 
 @Composable
-fun LevyraExplorePage(
+fun AuraMusicExplorePage(
     contentPadding: PaddingValues,
     onSongClick: (title: String, artist: String) -> Unit,
     onPlaylistClick: (title: String, subtitle: String) -> Unit,
@@ -98,19 +101,19 @@ fun LevyraExplorePage(
 
     val tokens = ThemeProvider.tokens
     val preset = tokens.preset
-    val isAtelier = preset == ThemePreset.AURA_DEFAULT
+    val isAuraMusic = preset == ThemePreset.AURA_DEFAULT
     val isSpotify = preset == ThemePreset.SPOTIFY
     val isYtm = preset == ThemePreset.YOUTUBE_MUSIC
 
     val cardCorner: Dp = when {
-        isAtelier -> 4.dp
+        isAuraMusic -> 4.dp
         isSpotify -> 6.dp
         isYtm -> 4.dp
         else -> 10.dp
     }
     val screenTitle = when {
         isSpotify -> "Browse"
-        isYtm || isAtelier -> "Explore"
+        isYtm || isAuraMusic -> "Explore"
         else -> "New"
     }
 
@@ -150,21 +153,7 @@ fun LevyraExplorePage(
             .fillMaxSize()
             .background(tokens.background)
     ) {
-        if (isAtelier && tokens.isDark) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(220.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                tokens.accent.copy(alpha = 0.14f),
-                                Color.Transparent
-                            )
-                        )
-                    )
-            )
-        }
+        AuraMusicTabWash(tokens)
 
         LazyColumn(
             state = listState,
@@ -186,31 +175,16 @@ fun LevyraExplorePage(
                             .padding(horizontal = 20.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        if (isAtelier) {
-                            AtelierSectionLabel(text = "ATELIER · DISCOVERY")
+                        if (isAuraMusic) {
+                            AuraMusicTurntableLabel(text = "AURA MUSIC · DISCOVERY")
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = screenTitle,
-                                color = tokens.primaryText,
-                                fontSize = when {
-                                    isYtm -> 24.sp
-                                    isSpotify -> 24.sp
-                                    isAtelier -> 30.sp
-                                    else -> 34.sp
-                                },
-                                fontWeight = when {
-                                    isSpotify -> FontWeight.ExtraBold
-                                    isAtelier -> FontWeight.Medium
-                                    else -> FontWeight.Bold
-                                },
-                                letterSpacing = (-0.6).sp
-                            )
-                            LevyraIconCircleButton(
+                            AuraMusicTabTitle(screenTitle, tokens)
+                            AuraMusicIconCircleButton(
                                 icon = Icons.Rounded.Person,
                                 contentDescription = "Profile",
                                 onClick = onProfileClick,
@@ -368,7 +342,7 @@ fun LevyraExplorePage(
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             items(podcastsPool.take(10), key = { "exp_pod_${it.id}" }) { ep ->
-                                LevyraEditorialCard(
+                                AuraMusicEditorialCard(
                                     title = ep.title,
                                     subtitle = ep.artist.ifBlank { "Podcast" },
                                     artworkUrl = ep.artworkUrl,
@@ -395,7 +369,7 @@ fun LevyraExplorePage(
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             items(freshPool.take(10), key = { "exp_fresh_${it.id}" }) { song ->
-                                LevyraEditorialCard(
+                                AuraMusicEditorialCard(
                                     title = song.title,
                                     subtitle = song.artist,
                                     artworkUrl = song.artworkUrl,
@@ -431,7 +405,7 @@ fun LevyraExplorePage(
                             ) {
                                 Text(stop.phase, color = Color.White.copy(alpha = 0.8f), fontSize = 10.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, modifier = Modifier.align(Alignment.TopStart))
                                 Column(Modifier.align(Alignment.BottomStart)) {
-                                    Text(if (isAtelier) stop.title.uppercase() else stop.title, color = Color.White, fontSize = if (isAtelier) 14.sp else 17.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                    Text(if (isAuraMusic) stop.title.uppercase() else stop.title, color = Color.White, fontSize = if (isAuraMusic) 14.sp else 17.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                                     Text(stop.subtitle, color = Color.White.copy(alpha = 0.85f), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
@@ -456,7 +430,7 @@ fun LevyraExplorePage(
                             val art = ArtworkSmartCache.get("playlist:$title")
                                 ?: ArtworkSmartCache.get(title)
                                 ?: liveSongs.getOrNull(idx)?.artworkUrl
-                            LevyraEditorialCard(
+                            AuraMusicEditorialCard(
                                 title = title,
                                 subtitle = subtitle,
                                 artworkUrl = art,
@@ -490,7 +464,7 @@ private fun ExploreShortcutStrip(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             items(items) { (label, section, _) ->
-                AtelierChip(
+                AuraMusicChip(
                     label = label,
                     active = false,
                     onClick = { onSectionClick(section) }
@@ -588,7 +562,7 @@ private fun ExploreSectionHeader(
     tokens: ThemeTokens,
     onClick: () -> Unit
 ) {
-    val isAtelier = tokens.preset == ThemePreset.AURA_DEFAULT
+    val isAuraMusic = tokens.preset == ThemePreset.AURA_DEFAULT
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -597,8 +571,8 @@ private fun ExploreSectionHeader(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (isAtelier) {
-            AtelierSectionLabel(text = title)
+        if (isAuraMusic) {
+            AuraMusicTurntableLabel(text = title)
         } else {
             Text(
                 text = title,
@@ -609,7 +583,7 @@ private fun ExploreSectionHeader(
             )
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            if (isAtelier) {
+            if (isAuraMusic) {
                 Text(
                     text = "SEE ALL",
                     color = tokens.accentSecondary,
@@ -621,7 +595,7 @@ private fun ExploreSectionHeader(
             Icon(
                 imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                 contentDescription = null,
-                tint = if (isAtelier) tokens.accentSecondary else tokens.tertiaryText,
+                tint = if (isAuraMusic) tokens.accentSecondary else tokens.tertiaryText,
                 modifier = Modifier.size(20.dp)
             )
         }
@@ -636,7 +610,7 @@ private fun ExploreHeroCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val isAtelier = tokens.preset == ThemePreset.AURA_DEFAULT
+    val isAuraMusic = tokens.preset == ThemePreset.AURA_DEFAULT
     val shape = RoundedCornerShape(cornerRadius)
     Box(
         modifier = modifier
@@ -652,8 +626,8 @@ private fun ExploreHeroCard(
                 )
             )
             .border(
-                width = if (isAtelier) 1.dp else 0.7.dp,
-                color = if (isAtelier) AtelierTokens.HairlineStrong else tokens.cardBorder,
+                width = if (isAuraMusic) 1.dp else 0.7.dp,
+                color = if (isAuraMusic) AuraMusicTokens.HairlineStrong else tokens.cardBorder,
                 shape = shape
             )
             .clickable(onClick = onClick)
@@ -687,7 +661,7 @@ private fun ExploreHeroCard(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = if (isAtelier) "TRACK OF THE MOMENT · PRESSING" else "TRACK OF THE MOMENT",
+                    text = if (isAuraMusic) "TRACK OF THE MOMENT · PRESSING" else "TRACK OF THE MOMENT",
                     color = tokens.accentSecondary,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
@@ -698,7 +672,7 @@ private fun ExploreHeroCard(
                     text = song?.title ?: "New Music Friday",
                     color = Color.White,
                     fontSize = 22.sp,
-                    fontWeight = if (isAtelier) FontWeight.Medium else FontWeight.Bold,
+                    fontWeight = if (isAuraMusic) FontWeight.Medium else FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -714,7 +688,7 @@ private fun ExploreHeroCard(
             Box(
                 modifier = Modifier
                     .size(44.dp)
-                    .clip(if (isAtelier) RoundedCornerShape(4.dp) else CircleShape)
+                    .clip(if (isAuraMusic) RoundedCornerShape(4.dp) else CircleShape)
                     .background(tokens.accent),
                 contentAlignment = Alignment.Center
             ) {
@@ -739,18 +713,18 @@ private fun ExploreDailyChartsSection(
     onMoreClick: (String, String) -> Unit,
     onSeeAll: () -> Unit
 ) {
-    val isAtelier = tokens.preset == ThemePreset.AURA_DEFAULT
+    val isAuraMusic = tokens.preset == ThemePreset.AURA_DEFAULT
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         ExploreSectionHeader(
             title = "Daily Top 100",
             tokens = tokens,
             onClick = onSeeAll
         )
-        val containerMod = if (isAtelier && tokens.isDark) {
+        val containerMod = if (isAuraMusic && tokens.isDark) {
             Modifier
                 .padding(horizontal = 20.dp)
                 .fillMaxWidth()
-                .atelierPanelSegment(top = true, bottom = true)
+                .auraMusicPanelSegment(top = true, bottom = true)
         } else {
             Modifier
                 .padding(horizontal = 20.dp)
@@ -776,40 +750,14 @@ private fun ExploreDailyChartsSection(
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.width(28.dp)
                         )
-                        LevyraArtworkImage(
+                        AuraMusicArtworkImage(
                             artworkUrl = song.artworkUrl,
                             contentDescription = song.title,
-                            shape = RoundedCornerShape(if (isAtelier) 3.dp else 8.dp),
-                            showBorder = isAtelier,
+                            shape = RoundedCornerShape(if (isAuraMusic) 3.dp else 8.dp),
+                            showBorder = isAuraMusic,
                             modifier = Modifier.size(44.dp)
                         )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = song.title,
-                                color = tokens.primaryText,
-                                fontSize = 14.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = song.artist,
-                                color = tokens.secondaryText,
-                                fontSize = 12.5.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        LevyraIconCircleButton(
-                            icon = Icons.Rounded.MoreHoriz,
-                            contentDescription = "More",
-                            onClick = { onMoreClick(song.title, song.artist) },
-                            size = 34.dp,
-                            iconSize = 18.dp,
-                            tint = tokens.secondaryText,
-                            showSurface = false
-                        )
+                        ExploreSongDetails(song, tokens, onMoreClick)
                     }
                     if (idx < songs.lastIndex) {
                         HorizontalDivider(
@@ -852,7 +800,7 @@ private fun ExploreFreshReleasesShelf(
     onMoreClick: (String, String) -> Unit,
     onSeeAll: () -> Unit
 ) {
-    val isAtelier = tokens.preset == ThemePreset.AURA_DEFAULT
+    val isAuraMusic = tokens.preset == ThemePreset.AURA_DEFAULT
     val columns = remember(songs) { songs.chunked(2) }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         ExploreSectionHeader(
@@ -878,40 +826,14 @@ private fun ExploreFreshReleasesShelf(
                                 .padding(vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            LevyraArtworkImage(
+                            AuraMusicArtworkImage(
                                 artworkUrl = song.artworkUrl,
                                 contentDescription = song.title,
-                                shape = RoundedCornerShape(if (isAtelier) 3.dp else 8.dp),
-                                showBorder = isAtelier,
+                                shape = RoundedCornerShape(if (isAuraMusic) 3.dp else 8.dp),
+                                showBorder = isAuraMusic,
                                 modifier = Modifier.size(56.dp)
                             )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = song.title,
-                                    color = tokens.primaryText,
-                                    fontSize = 14.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = song.artist,
-                                    color = tokens.secondaryText,
-                                    fontSize = 12.5.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            LevyraIconCircleButton(
-                                icon = Icons.Rounded.MoreHoriz,
-                                contentDescription = "More",
-                                onClick = { onMoreClick(song.title, song.artist) },
-                                size = 34.dp,
-                                iconSize = 18.dp,
-                                tint = tokens.secondaryText,
-                                showSurface = false
-                            )
+                            ExploreSongDetails(song, tokens, onMoreClick)
                         }
                     }
                 }
@@ -929,7 +851,7 @@ private fun ExploreMoodsSection(
     onMoodClick: (String) -> Unit,
     onSeeAll: () -> Unit
 ) {
-    val isAtelier = tokens.preset == ThemePreset.AURA_DEFAULT
+    val isAuraMusic = tokens.preset == ThemePreset.AURA_DEFAULT
     val isSpotify = tokens.preset == ThemePreset.SPOTIFY
     val rows = remember(moods) { moods.chunked(2) }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -958,8 +880,8 @@ private fun ExploreMoodsSection(
                                 .clip(RoundedCornerShape(cornerRadius))
                                 .background(Brush.linearGradient(colors))
                                 .border(
-                                    width = if (isAtelier) 0.8.dp else 0.dp,
-                                    color = if (isAtelier) AtelierTokens.Hairline else Color.Transparent,
+                                    width = if (isAuraMusic) 0.8.dp else 0.dp,
+                                    color = if (isAuraMusic) AuraMusicTokens.Hairline else Color.Transparent,
                                     shape = RoundedCornerShape(cornerRadius)
                                 )
                                 .clickable { onMoodClick(label) }
@@ -978,11 +900,11 @@ private fun ExploreMoodsSection(
                                 )
                             }
                             Text(
-                                text = if (isAtelier) label.uppercase() else label,
+                                text = if (isAuraMusic) label.uppercase() else label,
                                 color = Color.White,
-                                fontSize = if (isAtelier) 12.sp else 15.5.sp,
+                                fontSize = if (isAuraMusic) 12.sp else 15.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                letterSpacing = if (isAtelier) 1.4.sp else 0.sp,
+                                letterSpacing = if (isAuraMusic) 1.4.sp else 0.sp,
                                 modifier = Modifier
                                     .align(Alignment.BottomStart)
                                     .padding(12.dp)
@@ -1027,7 +949,7 @@ private fun ExploreVideosShelf(
                             .clip(RoundedCornerShape(cornerRadius))
                             .background(tokens.elevatedSurface)
                     ) {
-                        LevyraArtworkImage(
+                        AuraMusicArtworkImage(
                             artworkUrl = video.artworkUrl,
                             contentDescription = video.title,
                             shape = RoundedCornerShape(cornerRadius),
@@ -1070,4 +992,39 @@ private fun ExploreVideosShelf(
             }
         }
     }
+}
+
+@Composable
+private fun RowScope.ExploreSongDetails(
+    song: OnlineSong,
+    tokens: ThemeTokens,
+    onMoreClick: (String, String) -> Unit
+) {
+    Spacer(modifier = Modifier.width(12.dp))
+    Column(modifier = Modifier.weight(1f)) {
+        Text(
+            text = song.title,
+            color = tokens.primaryText,
+            fontSize = 14.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = song.artist,
+            color = tokens.secondaryText,
+            fontSize = 12.5.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+    AuraMusicIconCircleButton(
+        icon = Icons.Rounded.MoreHoriz,
+        contentDescription = "More",
+        onClick = { onMoreClick(song.title, song.artist) },
+        size = 34.dp,
+        iconSize = 18.dp,
+        tint = tokens.secondaryText,
+        showSurface = false
+    )
 }

@@ -33,9 +33,9 @@ enum class ThemePreset(
 ) {
     AURA_DEFAULT(
         legacySkin = AuraAppSkin.AURA,
-        title = "Aura (Atelier)",
+        title = "Aura Music",
         tagline = "Editorial Darkroom & Iris Glass",
-        description = "Levyra Atelier-inspired charcoal room canvas with soft lavender-iris accents and floating glass controls."
+        description = "Charcoal room canvas with soft lavender-iris accents and floating glass controls."
     ),
     APPLE_MUSIC(
         legacySkin = AuraAppSkin.APPLE_MUSIC,

@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -675,21 +676,10 @@ fun PlaylistDetailPage(
                             )
                         )
                 )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(horizontal = 20.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                PageBackRow(
+                    onBack = onBack,
+                    modifier = Modifier.statusBarsPadding().padding(horizontal = 20.dp, vertical = 10.dp)
                 ) {
-                    GlassIconButton(
-                        icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "Back",
-                        onClick = onBack,
-                        size = 40.dp,
-                        iconSize = 22.dp
-                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         if (onToggleSaveInLibrary != null) {
                             GlassIconButton(
@@ -1018,21 +1008,10 @@ fun ArtistDetailPage(
                 )
 
                 // Top Floating Glass Bar (< Back | Star & ...)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(horizontal = 20.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                PageBackRow(
+                    onBack = onBack,
+                    modifier = Modifier.statusBarsPadding().padding(horizontal = 20.dp, vertical = 10.dp)
                 ) {
-                    GlassIconButton(
-                        icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "Back",
-                        onClick = onBack,
-                        size = 40.dp,
-                        iconSize = 22.dp
-                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         GlassIconButton(
                             icon = if (isSavedArtist) Icons.Rounded.Star else Icons.Rounded.StarBorder,
@@ -1055,17 +1034,17 @@ fun ArtistDetailPage(
                 // Centered Artist Name + Stats + Theme-Aware Controls
                 val artistTokens = com.aman.auramusic.ui.theme.engine.ThemeProvider.tokens
                 val artistPreset = artistTokens.preset
-                val isAtelierArtist = artistPreset == com.aman.auramusic.ui.theme.engine.ThemePreset.AURA_DEFAULT
+                val isAuraMusicArtist = artistPreset == com.aman.auramusic.ui.theme.engine.ThemePreset.AURA_DEFAULT
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .padding(horizontal = 20.dp, vertical = 14.dp),
-                    horizontalAlignment = if (artistTokens.usesDockedChrome || isAtelierArtist) Alignment.Start else Alignment.CenterHorizontally
+                    horizontalAlignment = if (artistTokens.usesDockedChrome || isAuraMusicArtist) Alignment.Start else Alignment.CenterHorizontally
                 ) {
-                    if (isAtelierArtist) {
-                        com.aman.auramusic.ui.applemusic.atelier.AtelierSectionLabel(
-                            text = "ATELIER · ARTIST"
+                    if (isAuraMusicArtist) {
+                        com.aman.auramusic.ui.auramusic.turntable.AuraMusicTurntableLabel(
+                            text = "AURA MUSIC · ARTIST"
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                     }
@@ -1073,7 +1052,7 @@ fun ArtistDetailPage(
                         text = artistName,
                         color = artistTokens.primaryText,
                         fontSize = 32.sp,
-                        fontWeight = if (isAtelierArtist) FontWeight.Medium else FontWeight.Bold,
+                        fontWeight = if (isAuraMusicArtist) FontWeight.Medium else FontWeight.Bold,
                         letterSpacing = (-0.6).sp,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
@@ -1085,11 +1064,11 @@ fun ArtistDetailPage(
                             if (displayAlbums.isNotEmpty()) add("${displayAlbums.size} Releases")
                         }.joinToString(" • ")
                         Text(
-                            text = if (isAtelierArtist) metaParts.uppercase() else metaParts,
+                            text = if (isAuraMusicArtist) metaParts.uppercase() else metaParts,
                             color = artistTokens.secondaryText,
-                            fontSize = if (isAtelierArtist) 10.5.sp else 12.5.sp,
+                            fontSize = if (isAuraMusicArtist) 10.5.sp else 12.5.sp,
                             fontWeight = FontWeight.Medium,
-                            letterSpacing = if (isAtelierArtist) 1.4.sp else 0.sp
+                            letterSpacing = if (isAuraMusicArtist) 1.4.sp else 0.sp
                         )
                     }
                     Spacer(modifier = Modifier.height(14.dp))
@@ -1134,7 +1113,7 @@ fun ArtistDetailPage(
                                         .height(42.dp)
                                         .clip(RoundedCornerShape(4.dp))
                                         .background(artistTokens.elevatedSurface)
-                                        .border(1.dp, com.aman.auramusic.ui.applemusic.atelier.AtelierTokens.HairlineStrong, RoundedCornerShape(4.dp))
+                                        .border(1.dp, com.aman.auramusic.ui.auramusic.turntable.AuraMusicTokens.HairlineStrong, RoundedCornerShape(4.dp))
                                         .clickable { playTracks(true) }
                                         .padding(horizontal = 16.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -1413,9 +1392,9 @@ fun ArtistDetailPage(
         }
     }
 
-        // Exhale-style frosted glass Artist Info Dialog
+        // AuraMusic-style frosted glass Artist Info Dialog
         if (showArtistInfo) {
-            com.aman.auramusic.ui.themes.applemusic.ExhaleGlassAboutArtistDialog(
+            com.aman.auramusic.ui.themes.applemusic.AuraMusicGlassAboutArtistDialog(
                 artistName = artistName,
                 portraitUrl = heroPortrait,
                 bio = artistBio,
@@ -1470,18 +1449,7 @@ fun LibraryCollectionPage(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                GlassIconButton(
-                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Back",
-                    onClick = onBack,
-                    size = 40.dp,
-                    iconSize = 22.dp
-                )
+            PageBackRow(onBack) {
                 if (onImportLink != null) {
                     LiquidGlassSurface(
                         shape = RoundedCornerShape(20.dp),
@@ -1746,19 +1714,7 @@ fun SectionSeeAllPage(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                GlassIconButton(
-                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Back",
-                    onClick = onBack,
-                    size = 40.dp,
-                    iconSize = 22.dp
-                )
-            }
+            PageBackRow(onBack)
         }
 
         item {
@@ -1885,29 +1841,17 @@ fun AppleMusicSettingsPage(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                GlassIconButton(
-                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Back",
-                    onClick = onBack,
-                    size = 40.dp,
-                    iconSize = 22.dp
-                )
-            }
+            PageBackRow(onBack)
         }
 
         item {
-            val isAtelierSettings = themeTokens.preset == com.aman.auramusic.ui.theme.engine.ThemePreset.AURA_DEFAULT
+            val isAuraMusicSettings = themeTokens.preset == com.aman.auramusic.ui.theme.engine.ThemePreset.AURA_DEFAULT
             val isSpotifySettings = themeTokens.preset == com.aman.auramusic.ui.theme.engine.ThemePreset.SPOTIFY
             val isYtmSettings = themeTokens.preset == com.aman.auramusic.ui.theme.engine.ThemePreset.YOUTUBE_MUSIC
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                if (isAtelierSettings) {
-                    com.aman.auramusic.ui.applemusic.atelier.AtelierSectionLabel(
-                        text = "ATELIER · CONSOLE"
+                if (isAuraMusicSettings) {
+                    com.aman.auramusic.ui.auramusic.turntable.AuraMusicTurntableLabel(
+                        text = "AURA MUSIC · CONSOLE"
                     )
                 }
                 Text(
@@ -1916,15 +1860,15 @@ fun AppleMusicSettingsPage(
                     fontSize = when {
                         isYtmSettings -> 24.sp
                         isSpotifySettings -> 28.sp
-                        isAtelierSettings -> 30.sp
+                        isAuraMusicSettings -> 30.sp
                         else -> 34.sp
                     },
                     fontWeight = when {
                         isSpotifySettings -> FontWeight.ExtraBold
-                        isAtelierSettings -> FontWeight.Medium
+                        isAuraMusicSettings -> FontWeight.Medium
                         else -> FontWeight.Bold
                     },
-                    letterSpacing = if (isAtelierSettings) (-0.4).sp else (-0.5).sp
+                    letterSpacing = if (isAuraMusicSettings) (-0.4).sp else (-0.5).sp
                 )
             }
         }
@@ -1933,7 +1877,7 @@ fun AppleMusicSettingsPage(
 
 
         item {
-            val isAtelierSettings = themeTokens.preset == com.aman.auramusic.ui.theme.engine.ThemePreset.AURA_DEFAULT
+            val isAuraMusicSettings = themeTokens.preset == com.aman.auramusic.ui.theme.engine.ThemePreset.AURA_DEFAULT
             ThemeSettingsCard(
                 tokens = themeTokens,
                 modifier = Modifier.fillMaxWidth()
@@ -1943,12 +1887,12 @@ fun AppleMusicSettingsPage(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        if (isAtelierSettings) {
-                            com.aman.auramusic.ui.applemusic.atelier.AtelierSettingsKey(
+                        if (isAuraMusicSettings) {
+                            com.aman.auramusic.ui.auramusic.turntable.AuraMusicSettingsKey(
                                 icon = Icons.Rounded.Person,
                                 size = 34.dp
                             )
-                            com.aman.auramusic.ui.applemusic.atelier.AtelierSectionLabel(text = "Account")
+                            com.aman.auramusic.ui.auramusic.turntable.AuraMusicTurntableLabel(text = "Account")
                         } else {
                             Text(
                                 text = "Account",
@@ -1968,7 +1912,7 @@ fun AppleMusicSettingsPage(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(46.dp)
-                                .clip(RoundedCornerShape(if (isAtelierSettings) 6.dp else 23.dp))
+                                .clip(RoundedCornerShape(if (isAuraMusicSettings) 6.dp else 23.dp))
                                 .background(themeTokens.buttonBackground)
                                 .clickable(enabled = !authState.isLoading) { onContinueWithGoogle() },
                             horizontalArrangement = Arrangement.Center,
@@ -2025,9 +1969,9 @@ fun AppleMusicSettingsPage(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(46.dp)
-                                .clip(RoundedCornerShape(if (isAtelierSettings) 6.dp else 23.dp))
+                                .clip(RoundedCornerShape(if (isAuraMusicSettings) 6.dp else 23.dp))
                                 .background(themeTokens.accentSecondary.copy(alpha = 0.16f))
-                                .border(0.8.dp, themeTokens.accentSecondary.copy(alpha = 0.45f), RoundedCornerShape(if (isAtelierSettings) 6.dp else 23.dp))
+                                .border(0.8.dp, themeTokens.accentSecondary.copy(alpha = 0.45f), RoundedCornerShape(if (isAuraMusicSettings) 6.dp else 23.dp))
                                 .clickable { onSignOut() },
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
@@ -2075,12 +2019,12 @@ fun AppleMusicSettingsPage(
                         } else {
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(if (isAtelierSettings) 6.dp else 16.dp))
+                                    .clip(RoundedCornerShape(if (isAuraMusicSettings) 6.dp else 16.dp))
                                     .background(themeTokens.accentSecondary.copy(alpha = 0.14f))
                                     .border(
                                         0.7.dp,
                                         themeTokens.accentSecondary.copy(alpha = 0.35f),
-                                        RoundedCornerShape(if (isAtelierSettings) 6.dp else 16.dp)
+                                        RoundedCornerShape(if (isAuraMusicSettings) 6.dp else 16.dp)
                                     )
                                     .clickable(enabled = !authState.isLoading) { onConnectYouTube() }
                             ) {
@@ -2375,7 +2319,7 @@ private fun ThemeSettingsCard(
                 Box(
                     modifier = modifier
                         .let { m ->
-                            with(com.aman.auramusic.ui.applemusic.atelier.AtelierTokens) {
+                            with(com.aman.auramusic.ui.auramusic.turntable.AuraMusicTokens) {
                                 m
                                     .clip(RoundedCornerShape(PanelCorner))
                                     .background(Panel)
@@ -2427,5 +2371,27 @@ private fun ThemeSettingsCard(
                 content()
             }
         }
+    }
+}
+
+@Composable
+private fun PageBackRow(
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    actions: @Composable RowScope.() -> Unit = {}
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().then(modifier),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        GlassIconButton(
+            icon = Icons.AutoMirrored.Rounded.ArrowBack,
+            contentDescription = "Back",
+            onClick = onBack,
+            size = 40.dp,
+            iconSize = 22.dp
+        )
+        actions()
     }
 }

@@ -735,7 +735,7 @@ class PipedService(
     }
 
     /**
-     * Exhale-style normalized album matcher: strips edition noise, punctuation, and diacritics,
+     * AuraMusic-style normalized album matcher: strips edition noise, punctuation, and diacritics,
      * scores title and artist overlap, and prefers official YouTube Music `MPRE` album IDs.
      */
     internal fun bestAlbumMatch(

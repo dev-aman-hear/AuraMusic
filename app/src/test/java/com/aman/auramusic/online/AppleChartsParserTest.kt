@@ -5,10 +5,10 @@ import com.aman.auramusic.online.network.apple.AppleCatalogPageParser
 import com.aman.auramusic.online.network.apple.AppleChartFeedParser
 import com.aman.auramusic.online.network.apple.AppleCityCharts
 import com.aman.auramusic.online.network.apple.AppleDailyTop100
-import com.aman.auramusic.ui.themes.applemusic.ExhaleArtistColors
+import com.aman.auramusic.ui.themes.applemusic.AppleMusicArtistColors
 import com.aman.auramusic.ui.themes.applemusic.dailyTop100HueSlots
-import com.aman.auramusic.ui.themes.applemusic.exhaleAlbumPagePalette
-import com.aman.auramusic.ui.themes.applemusic.exhaleToHsl
+import com.aman.auramusic.ui.themes.applemusic.appleMusicAlbumPagePalette
+import com.aman.auramusic.ui.themes.applemusic.auraMusicToHsl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -125,22 +125,22 @@ class AppleChartsParserTest {
     }
 
     @Test
-    fun hueSlotsAndExhaleColorsProduceValidValues() {
+    fun hueSlotsAndAuraMusicColorsProduceValidValues() {
         val slots = dailyTop100HueSlots(listOf("a", "b", "c", "d", "e"))
         assertEquals(5, slots.toSet().size)
-        val darkened = ExhaleArtistColors.pageBackground(0xF0F0F0)
-        assertTrue(ExhaleArtistColors.luminance(darkened) < ExhaleArtistColors.luminance(0xF0F0F0))
-        val alpha = ExhaleArtistColors.cardFillAlpha(darkened)
+        val darkened = AppleMusicArtistColors.pageBackground(0xF0F0F0)
+        assertTrue(AppleMusicArtistColors.luminance(darkened) < AppleMusicArtistColors.luminance(0xF0F0F0))
+        val alpha = AppleMusicArtistColors.cardFillAlpha(darkened)
         assertTrue(alpha in 0.08f..0.14f)
     }
 
     @Test
-    fun exhaleAlbumPagePalettePreservesChromaticHueAndNeutralGreys() {
-        val purple = exhaleAlbumPagePalette(0x7B2CBF)
-        val (bgH, bgS, bgL) = purple.background.exhaleToHsl()
-        val (_, elevS, elevL) = purple.elevated.exhaleToHsl()
-        val (_, varS, varL) = purple.onBackgroundVariant.exhaleToHsl()
-        val (accH, accS, accL) = purple.accent.exhaleToHsl()
+    fun appleMusicAlbumPagePalettePreservesChromaticHueAndNeutralGreys() {
+        val purple = appleMusicAlbumPagePalette(0x7B2CBF)
+        val (bgH, bgS, bgL) = purple.background.auraMusicToHsl()
+        val (_, elevS, elevL) = purple.elevated.auraMusicToHsl()
+        val (_, varS, varL) = purple.onBackgroundVariant.auraMusicToHsl()
+        val (accH, accS, accL) = purple.accent.auraMusicToHsl()
         assertTrue("Purple bg hue should stay violet, got $bgH", bgH in 255f..290f)
         assertTrue("Purple accent hue should stay violet, got $accH", accH in 255f..290f)
         assertEquals(0.13f, bgL, 0.02f)
@@ -152,11 +152,11 @@ class AppleChartsParserTest {
         assertTrue(accS >= 0.53f)
         assertTrue(accL in 0.60f..0.80f)
 
-        val grey = exhaleAlbumPagePalette(0x808080)
-        assertTrue("Neutral grey bg should stay neutral", grey.background.exhaleToHsl().second < 0.01f)
-        assertTrue("Neutral grey variant should stay neutral", grey.onBackgroundVariant.exhaleToHsl().second < 0.01f)
-        assertTrue("Neutral grey accent should stay neutral", grey.accent.exhaleToHsl().second < 0.01f)
-        assertEquals(0.13f, grey.background.exhaleToHsl().third, 0.02f)
-        assertEquals(0.22f, grey.elevated.exhaleToHsl().third, 0.02f)
+        val grey = appleMusicAlbumPagePalette(0x808080)
+        assertTrue("Neutral grey bg should stay neutral", grey.background.auraMusicToHsl().second < 0.01f)
+        assertTrue("Neutral grey variant should stay neutral", grey.onBackgroundVariant.auraMusicToHsl().second < 0.01f)
+        assertTrue("Neutral grey accent should stay neutral", grey.accent.auraMusicToHsl().second < 0.01f)
+        assertEquals(0.13f, grey.background.auraMusicToHsl().third, 0.02f)
+        assertEquals(0.22f, grey.elevated.auraMusicToHsl().third, 0.02f)
     }
 }

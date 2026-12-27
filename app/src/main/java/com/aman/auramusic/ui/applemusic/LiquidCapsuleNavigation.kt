@@ -88,15 +88,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aman.auramusic.ui.theme.engine.GlassBackdropState
 import com.aman.auramusic.ui.theme.LocalAuraGlassConfig
-import com.aman.auramusic.ui.theme.exhaleDockGlass
-import com.aman.auramusic.ui.theme.rememberExhaleDockGlassStyle
+import com.aman.auramusic.ui.theme.auraMusicDockGlass
+import com.aman.auramusic.ui.theme.rememberAuraMusicDockGlassStyle
 import com.aman.auramusic.ui.theme.engine.LocalAuraGlassStyle
 import com.aman.auramusic.ui.theme.engine.LocalGlassBackdrop
 import com.aman.auramusic.ui.theme.engine.ThemePreset
 import com.aman.auramusic.ui.theme.engine.ThemeProvider
 import com.aman.auramusic.ui.theme.engine.ThemeTokens
 import com.aman.auramusic.ui.theme.engine.glassFrost
-import com.aman.auramusic.ui.themes.applemusic.exhaleSpecularRim
+import com.aman.auramusic.ui.themes.applemusic.auraMusicSpecularRim
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -243,7 +243,7 @@ internal fun Modifier.liquidCapsuleGlass(
         )
         .clip(shape)
         .then(baseGlass)
-        .exhaleSpecularRim(shape, strength = studio.get("g.highlight",55)/100f, width = 0.85.dp)
+        .auraMusicSpecularRim(shape, strength = studio.get("g.highlight",55)/100f, width = 0.85.dp)
 }
 
 @Composable
@@ -544,54 +544,30 @@ private fun androidx.compose.foundation.layout.RowScope.LiquidCapsuleTabButton(
     val iconSize = if (compaction > 0.5f) 24.dp else 22.dp
     val showLabel = compaction < 0.65f
 
-    Box(
-        modifier = Modifier
-            .weight(1f)
-            .fillMaxHeight()
-            .semantics(mergeDescendants = true) {
-                role = Role.Tab
-                selected = isSelected
-                contentDescription = entry.label
-            }
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-            modifier = Modifier.graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
+    NavigationTabContent(entry.label, isSelected, interactionSource, scale, onClick) {
+        Icon(
+            imageVector = if (isSelected) entry.selectedIcon else entry.unselectedIcon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(iconSize)
+        )
+        AnimatedVisibility(
+            visible = showLabel,
+            enter = fadeIn(tween(150)) + expandVertically(tween(160)),
+            exit = fadeOut(tween(110)) + shrinkVertically(tween(140))
         ) {
-            Icon(
-                imageVector = if (isSelected) entry.selectedIcon else entry.unselectedIcon,
-                contentDescription = null,
-                tint = tint,
-                modifier = Modifier.size(iconSize)
+            Text(
+                text = entry.label,
+                color = tint,
+                fontSize = 10.5.sp,
+                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                letterSpacing = 0.1.sp,
+                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                modifier = Modifier.padding(top = 2.dp)
             )
-            AnimatedVisibility(
-                visible = showLabel,
-                enter = fadeIn(tween(150)) + expandVertically(tween(160)),
-                exit = fadeOut(tween(110)) + shrinkVertically(tween(140))
-            ) {
-                Text(
-                    text = entry.label,
-                    color = tint,
-                    fontSize = 10.5.sp,
-                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                    letterSpacing = 0.1.sp,
-                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                    modifier = Modifier.padding(top = 2.dp)
-                )
-            }
         }
     }
 }
@@ -711,7 +687,6 @@ fun LiquidCapsuleMiniPlayer(
     val tokens = ThemeProvider.tokens
     val glass = LocalGlassBackdrop.current
     val colors = rememberLiquidCapsuleColors(tokens)
-    val haptics = LocalHapticFeedback.current
     val studio = LocalPlayerStudio.current
     val morph = morphFraction().coerceIn(0f, 1f)
     val isCollapsed = morph > 0.5f
@@ -736,7 +711,7 @@ fun LiquidCapsuleMiniPlayer(
     val showPlayPause = if (isCollapsed) studio.flag("mini.compact.playPause", true) else studio.flag("mini.playPause", true)
     val showProgress = studio.flag("mini.progress", false)
 
-    val miniGlassStyle = rememberExhaleDockGlassStyle(
+    val miniGlassStyle = rememberAuraMusicDockGlassStyle(
         transparentMode = studio.get("g.style") == 2,
         refractEnabled = studio.get("g.style") == 0 && studio.flag("g.refraction", true),
         enabled = studio.flag("g.mini", true)
@@ -747,7 +722,7 @@ fun LiquidCapsuleMiniPlayer(
             .fillMaxWidth()
             .padding(horizontal = horizontalPad)
             .height(playerHeight)
-            .exhaleDockGlass(
+            .auraMusicDockGlass(
                 shape = capsuleShape,
                 backdrop = glass,
                 isDark = colors.isDark,
@@ -755,28 +730,7 @@ fun LiquidCapsuleMiniPlayer(
                 transparentMode = studio.get("g.style") == 2,
                 enabled = studio.flag("g.mini", true)
             )
-            .pointerInput(track.title) {
-                detectHorizontalDragGestures(
-                    onHorizontalDrag = { change, dragAmount ->
-                        change.consume()
-                        dragOffsetX = (dragOffsetX + dragAmount).coerceIn(-120f, 120f)
-                    },
-                    onDragEnd = {
-                        when {
-                            dragOffsetX <= -56f -> {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onNext()
-                            }
-                            dragOffsetX >= 56f -> {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onPrevious()
-                            }
-                        }
-                        dragOffsetX = 0f
-                    },
-                    onDragCancel = { dragOffsetX = 0f }
-                )
-            }
+            .miniPlayerSwipe(track.title, onNext, onPrevious) { dragOffsetX = it }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -792,7 +746,7 @@ fun LiquidCapsuleMiniPlayer(
         ) {
             if (showArtwork) {
             if (tokens.preset == ThemePreset.AURA_DEFAULT) {
-                com.aman.auramusic.ui.applemusic.atelier.AtelierMiniVinylSleeve(
+                com.aman.auramusic.ui.auramusic.turntable.AuraMusicMiniVinylSleeve(
                     artworkUrl = track.artworkUrl,
                     isPlaying = track.isPlaying,
                     size = artSize
@@ -871,8 +825,8 @@ fun LiquidCapsuleMiniPlayer(
                 ) {
                     Icon(
                         painter = painterResource(
-                            if (track.isPlaying) R.drawable.exhale_player_ic_player_pause
-                            else R.drawable.exhale_player_ic_player_play
+                            if (track.isPlaying) R.drawable.aura_music_player_ic_player_pause
+                            else R.drawable.aura_music_player_ic_player_play
                         ),
                         contentDescription = if (track.isPlaying) "Pause" else "Play",
                         tint = if (colors.isDark) Color.White else Color(0xFF141418),
