@@ -1,6 +1,7 @@
 package com.aman.auramusic.di
 
 import android.content.Context
+import com.aman.auramusic.BuildConfig
 import com.aman.auramusic.data.repository.LyricsRepository
 import com.aman.auramusic.data.repository.MusicRepository
 import com.aman.auramusic.data.repository.UserPreferencesRepository
@@ -12,6 +13,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
+import java.util.concurrent.TimeUnit
 import javax.inject.Singleton
 
 @Module
@@ -22,8 +24,14 @@ object AppModule {
     @Singleton
     fun provideOkHttpClient(): OkHttpClient {
         return OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
             .addInterceptor(HttpLoggingInterceptor().apply {
-                level = HttpLoggingInterceptor.Level.BODY
+                level = if (BuildConfig.DEBUG) {
+                    HttpLoggingInterceptor.Level.BASIC
+                } else {
+                    HttpLoggingInterceptor.Level.NONE
+                }
             })
             .build()
     }
@@ -48,17 +56,20 @@ object AppModule {
 
     @Provides
     @Singleton
-    fun provideOnlineMusicRepository(): OnlineMusicRepository {
-        return OnlineMusicRepository()
+    fun provideOnlineMusicRepository(
+        okHttpClient: OkHttpClient
+    ): OnlineMusicRepository {
+        return OnlineMusicRepository(sharedClient = okHttpClient)
     }
 
     @Provides
     @Singleton
     fun provideYouTubeArtistRepository(
+        okHttpClient: OkHttpClient,
         onlineRepository: OnlineMusicRepository
     ): com.aman.auramusic.online.network.repository.YouTubeArtistRepository {
         return com.aman.auramusic.online.network.repository.YouTubeArtistRepositoryImpl(
-            pipedService = com.aman.auramusic.online.network.piped.PipedService(),
+            pipedService = com.aman.auramusic.online.network.piped.PipedService(okHttpClient),
             onlineRepository = onlineRepository
         )
     }

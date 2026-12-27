@@ -17,7 +17,8 @@ data class LyricsLine(
     val lineText: String,
     val startMs: Long,
     val endMs: Long = 0L,
-    val words: List<LyricsWord> = emptyList()
+    val words: List<LyricsWord> = emptyList(),
+    val singerPrefix: String? = null
 ) {
     val isWordSynced: Boolean
         get() = words.isNotEmpty()

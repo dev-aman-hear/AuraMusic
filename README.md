@@ -11,8 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/dev-aman-hear/AuraMusic/tree/feature/online-party-mode"><img src="https://img.shields.io/badge/Branch-Party%20Mode-blue?style=flat-square" alt="Party Mode branch" /></a>
-  <img src="https://img.shields.io/badge/Version-1.0.8-informational?style=flat-square" alt="Version 1.0.8" />
+  <img src="https://img.shields.io/badge/Version-1.2.0-informational?style=flat-square" alt="Version 1.2.0" />
   <img src="https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-success?style=flat-square" alt="Android 8.0 and newer" />
   <img src="https://img.shields.io/badge/Kotlin-2.0.21-blueviolet?style=flat-square" alt="Kotlin 2.0.21" />
   <img src="https://img.shields.io/badge/UI-Jetpack%20Compose-4285F4?style=flat-square" alt="Jetpack Compose" />
@@ -23,9 +22,14 @@
 
 ## Overview
 
-Aura Music brings device-stored music and supported online music sources into one Android player. This `feature/online-party-mode` branch builds on Aura Music playback and lyric support and adds Party Mode for synchronizing supported online songs between a host and guests.
+Aura Music plays your local library and supported online tracks in one Android app. Choose an Aura Music, Apple Music, Spotify or YouTube Music layout, customize the player and navigation bar, and follow synchronized lyrics while you listen. The layouts change how the app looks; they do not provide access to a streaming subscription.
 
-The app uses the `com.aman.auramusic` code namespace. Its normal Aura Music build uses the `com.aman.auramusic` application ID. An optional Gradle property, `useHeyTap=true` (disabled by default; Aura Music identity is default), changes the application ID and display identity to `com.heytap.music` for testing OEM integration. This identity mode is a compatibility experiment, not a guarantee that every ColorOS build will accept the app as the preinstalled HeyTap Music application.
+## What's new in 1.2.0
+
+- **Audio output:** Choose a phone speaker, wired output or Bluetooth device, or select Automatic to follow Android. The checkmark shows your preference; the highlight shows the detected route. Device policies and playback engines can limit switching.
+- **Equalizer:** Preview changes while dragging in Orbit, Circular or Sliders mode. Orbit presets store the puck position, pole angles and headroom. Hold Compare to hear the flat curve without overwriting the saved settings.
+- **Player design:** Adjust glass surfaces for the output popup, menus and live lyric strip. The live strip is off by default.
+- **Playback and lyrics:** Local and online playback share a VLC player and media session. The app remembers the streaming engine and supports timed duet lyrics.
 
 > **Compatibility note:** Native lock-screen lyric behavior depends on firmware, SystemUI implementation, package identity, privileges, and ROM whitelists. The integration can send lyric metadata through Android media-session metadata, but cannot guarantee that a device will display it. Test on the exact target ROM before relying on this feature.
 
@@ -48,7 +52,7 @@ The app uses the `com.aman.auramusic` code namespace. Its normal Aura Music buil
 - Includes lyric payload generation and tests for timestamp sorting, metadata fields, invalid timestamps, and empty lyric results.
 
 ### ColorOS / realme UI / OPlus lyrics bridge
-This branch includes a ColorOS-focused lyric metadata path:
+How the ColorOS lyric integration works:
 
 1. The playback service obtains local or online lyric lines.
 2. `ColorOSLyricPayload` formats valid lines as timestamped LRC, sorted by playback time.
@@ -68,7 +72,7 @@ Line-timed LRC is not sent as `rawLyric`; that field is reserved for word-timed 
 
 ### Party Mode (online songs only)
 
-Party Mode lets a host share playback state with guests. It supports supported YouTube Music/InnerTube and JioSaavn tracks; each device resolves and plays the song independently.
+Party Mode lets a host share playback state with guests. It supports YouTube Music/InnerTube and JioSaavn tracks; each device resolves and plays the song independently.
 
 - **Local Wi-Fi:** The host runs an embedded WebSocket relay on port `8765`. Guests can discover nearby parties using Android NSD/mDNS or enter the host's local IPv4 address and party code manually. Devices must be on the same reachable Wi-Fi network or hotspot.
 - **Internet:** Uses an HTTPS REST API and WSS WebSocket backend. The default build endpoint is configured in Gradle; override it with `-PpartyApiBaseUrl=https://your-host.example` when building.
@@ -77,8 +81,6 @@ Party Mode lets a host share playback state with guests. It supports supported Y
 - **Background behavior:** Keep Aura Music running on the host during a local party. Android and OEM battery/network policies may affect long-running connections.
 
 **Security note:** Internet mode must use HTTPS/WSS. Local Wi-Fi mode uses a plain `ws://` connection and a party code; it is not end-to-end encrypted. Use local mode only on trusted networks.
-
-**Verification status:** GitHub Actions successfully compiled the Aura and HeyTap debug variants and validated the party-server syntax/package metadata on the current branch. This is not a substitute for end-to-end tests on physical devices. Before relying on Party Mode, test pairing, host playback changes, background navigation, song requests, network interruption/reconnection, and both online providers. Do not consider it production-verified until these checks pass.
 
 See [PARTY_MODE.md](PARTY_MODE.md) for the protocol, backend contract, configuration, and acceptance-test checklist.
 
@@ -93,80 +95,47 @@ See [PARTY_MODE.md](PARTY_MODE.md) for the protocol, backend contract, configura
 - Online services and lyric providers may receive search metadata needed to resolve a track or find lyrics.
 - This README does not claim that every piece of state is backed up or synchronized between devices.
 
-## Version 1.0.8
-
-- Application version name: `1.0.8`
-- Application version code: `21` for the normal Aura Music package.
-- Namespace: `com.aman.auramusic`
-- Normal application ID: `com.aman.auramusic`
-- Minimum Android version: Android 8.0 (API 26)
-- Compile / target SDK: API 36
-
-The optional HeyTap identity build retains its separately configured versioning so that its package identity behavior is not silently changed by the Aura Music version bump.
-
 ## Build and install
+
+The `auraRelease` variant is **1.2.0** (version code **22**), package `com.aman.auramusic`. It supports Android 8.0 (API 26) and newer and targets API 36. The debug package adds `.debug`, so it can coexist with the release app.
 
 ### Requirements
 
-- Android Studio with support for the project's Android Gradle Plugin.
-- JDK compatible with the configured Gradle / AGP versions (JDK 17 is a suitable baseline for AGP 8.x).
-- Android SDK Platform 36.
-- Network access to download Gradle and Maven dependencies.
+- JDK 17 or a compatible newer JDK, Android SDK Platform 36 and platform-tools.
+- Android NDK `28.2.13676358` and CMake `3.22.1` for the native PCM bridge.
+- Network access for the first dependency download. Use the included Gradle wrapper.
 
-### Clone this branch
+### Build from the repository root
 
-```bash
-git clone --branch feature/online-party-mode --single-branch https://github.com/dev-aman-hear/AuraMusic.git
-cd AuraMusic
-```
-
-### Build a debug APK
-
-**Windows PowerShell / Command Prompt**
+On Windows:
 
 ```powershell
-.\gradlew.bat assembleDebug
+.\gradlew.bat :app:testAuraDebugUnitTest
+.\gradlew.bat :app:assembleAuraDebug
+.\gradlew.bat :app:connectedAuraDebugAndroidTest
+.\gradlew.bat :app:assembleAuraRelease -PrequireReleaseSigning=true --max-workers=1
 ```
 
-**macOS / Linux**
+On macOS or Linux, replace `.\gradlew.bat` with `./gradlew`. The connected test task requires an authorized Android device with a built-in speaker. It checks the actual speaker and uses sample accessory labels and types to test icon selection, not physical audio transfers.
+
+The release command requires local signing configuration. Keep `signing.properties`, keystores and passwords out of Git. An in-place update requires the same package name and signing certificate as the installed app.
+
+### Choose an APK
+
+| Build | Output under `app/build/outputs/apk/` |
+|---|---|
+| ARM64 release | `aura/release/app-aura-arm64-v8a-release.apk` |
+| Universal release | `aura/release/app-aura-universal-release.apk` |
+| ARM64 debug | `aura/debug/app-aura-arm64-v8a-debug.apk` |
+
+Use the ARM64 release on compatible phones. The universal APK includes other architectures, but the custom PCM bridge is currently built only for `arm64-v8a`.
+
+To update an ARM64 phone with USB debugging enabled:
 
 ```bash
-./gradlew assembleDebug
+adb devices -l
+adb install -r app/build/outputs/apk/aura/release/app-aura-arm64-v8a-release.apk
 ```
-
-ABI splits are configured in `app/build.gradle.kts`, including a universal APK. Look under:
-
-```text
-app/build/outputs/apk/debug/
-```
-
-Exact generated filenames can vary with the Gradle configuration and build variant.
-
-### Install with ADB
-
-Connect an Android device with USB debugging enabled, then use the APK path produced by your build. For example:
-
-```bash
-adb install -r app/build/outputs/apk/debug/app-universal-debug.apk
-```
-
-If the APK filename differs, use the matching file from the output directory.
-
-## Build identity options
-
-This branch defines the Gradle property `useHeyTap`.
-
-- **Aura Music identity (default):** `useHeyTap=false` sets application ID `com.aman.auramusic`, display name `Aura Music`, version name `1.0.8`, and version code `21`.
-- **HeyTap identity experiment:** `useHeyTap=true` sets application ID `com.heytap.music` and uses the separate OEM-style version values defined in Gradle. This may conflict with an installed system app or trigger package/signature restrictions. Use it only on a test device and understand the consequences before installing.
-
-Gradle property examples:
-
-```powershell
-.\gradlew.bat assembleDebug -PuseHeyTap=false
-.\gradlew.bat assembleRelease -PuseHeyTap=false
-```
-
-The second command builds a release variant; signing depends on the local `signing.properties` configuration. Do not commit keystores, signing properties, passwords, or private keys.
 
 ## Testing the lock-screen lyric path
 
@@ -217,7 +186,7 @@ app/src/main/java/com/aman/auramusic/
 
 The project uses libraries including Kotlin, Jetpack Compose / Material 3, AndroidX Media3, LibVLC, Hilt, Coil, OkHttp, Retrofit, DataStore, and AndroidX Palette. See `app/build.gradle.kts` and `gradle/libs.versions.toml` for the exact configured dependencies.
 
-Aura Music is distributed under the GNU General Public License v3.0. See [LICENSE](LICENSE) for the full license text. Third-party libraries remain subject to their respective licenses.
+Aura Music is distributed under the GNU General Public License v3.0. See [LICENSE](LICENSE) for the full license text. See [NOTICE](NOTICE) for source credits. Third-party libraries remain subject to their respective licenses.
 
 ## Privacy and network behavior
 
@@ -228,7 +197,7 @@ Local playback and local `.lrc` reading operate on files available to the app. O
 Bug reports and improvements are welcome. When reporting an issue, include:
 
 - Device and Android / OEM ROM version.
-- Branch and build variant (`useHeyTap=true` or `false`).
+- App version, branch and build variant (for example, `auraRelease`).
 - Relevant steps to reproduce and expected versus actual behavior.
 - Sanitized logs or a small sample LRC file when relevant.
 
@@ -237,5 +206,5 @@ Please remove personal information, access tokens, signing credentials, and priv
 ---
 
 <p align="center">
-  <sub>Aura Music · Party Mode · Version 1.0.8</sub>
+  <sub>Aura Music · Version 1.2.0</sub>
 </p>

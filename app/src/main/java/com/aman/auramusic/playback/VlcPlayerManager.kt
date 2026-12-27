@@ -1,8 +1,18 @@
 package com.aman.auramusic.playback
 
 import android.util.Log
+import com.aman.auramusic.online.player.EqPreviewState
+import com.aman.auramusic.online.player.eqPreamp
+import com.aman.auramusic.online.player.losslessAudio
+import com.aman.auramusic.online.player.resolveEffectiveEq
+import com.aman.auramusic.online.player.useEq
+import com.aman.auramusic.online.player.playbackOptions
+import com.aman.auramusic.online.player.loadEqBands
+import com.aman.auramusic.online.player.equalizerGainAt
+import kotlinx.coroutines.launch
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.session.MediaSession
@@ -12,27 +22,244 @@ import com.aman.auramusic.R
 import org.videolan.libvlc.LibVLC
 import org.videolan.libvlc.Media
 import org.videolan.libvlc.MediaPlayer
+import java.util.concurrent.CopyOnWriteArrayList
+
+internal fun shouldUseVlcPcm(
+    normalize: Boolean,
+    rotate: Boolean,
+    auto8: Boolean,
+    skipSilence: Boolean,
+    hasPreferredDevice: Boolean,
+    pcmAvailable: Boolean,
+    pcmFailed: Boolean
+): Boolean = pcmAvailable && !pcmFailed &&
+    (hasPreferredDevice || normalize || rotate || auto8 || skipSilence)
 
 class VlcPlayerManager(context: Context) {
+
+    enum class Owner { ONLINE, LOCAL }
 
     interface PlayerListener {
         fun onProgress(position: Long, duration: Long)
         fun onPlaybackState(isPlaying: Boolean)
+        fun onFailure() {}
         fun onEnd()
     }
 
-    private val listeners = mutableListOf<PlayerListener>()
-    
-    fun addListener(listener: PlayerListener) {
-        if (!listeners.contains(listener)) listeners.add(listener)
+    private data class ScopedListener(val owner: Owner, val listener: PlayerListener)
+
+    private val listeners = CopyOnWriteArrayList<ScopedListener>()
+    @Volatile var activeOwner: Owner = Owner.LOCAL
+        private set
+
+    fun addListener(listener: PlayerListener) = addListener(Owner.LOCAL, listener)
+
+    fun addListener(owner: Owner, listener: PlayerListener) {
+        if (listeners.none { it.owner == owner && it.listener === listener }) {
+            listeners.add(ScopedListener(owner, listener))
+        }
     }
 
     fun removeListener(listener: PlayerListener) {
-        listeners.remove(listener)
+        listeners.removeAll { it.listener === listener }
     }
 
-    private val libVLC = LibVLC(context)
-    private val mediaPlayer = MediaPlayer(libVLC)
+    private inline fun dispatchToActive(block: (PlayerListener) -> Unit) {
+        val owner = activeOwner
+        listeners.forEach { if (it.owner == owner) block(it.listener) }
+    }
+
+    private val appContext = context.applicationContext
+    @Volatile private var _libVLC: LibVLC? = null
+    @Volatile private var _mediaPlayer: MediaPlayer? = null
+    @Volatile private var isReleasedFlag = false
+    @Volatile private var preferredDevice: AudioDeviceInfo? = null
+    @Volatile private var pcmFailedForMedia = false
+    @Volatile private var currentVolume = 100
+    private val playerLock = Any()
+
+    private val options = appContext.playbackOptions()
+    @Volatile private var pcm: VlcPcm? = null
+    private var mediaPath = ""
+
+    private fun needsPcm(hasDevice: Boolean = preferredDevice != null): Boolean = shouldUseVlcPcm(
+        normalize = options.getBoolean("normalize", false),
+        rotate = options.getBoolean("rotate", false),
+        auto8 = options.getBoolean("auto8", false),
+        skipSilence = options.getBoolean("skip_silence", false),
+        hasPreferredDevice = hasDevice,
+        pcmAvailable = VlcPcm.available,
+        pcmFailed = pcmFailedForMedia
+    )
+
+    private fun reopenForPcmIfNeeded(wantPcm: Boolean): Boolean {
+        if (mediaPath.isBlank() || isReleasedFlag) return false
+        val hasPcm = pcm != null
+        if (wantPcm == hasPcm) return false
+        if (wantPcm && pcmFailedForMedia) return false
+        val resumePos = position()
+        val wasPlaying = isPlaying()
+        val owner = activeOwner
+        val lossless = losslessTrack
+        if (wasPlaying) {
+            play(mediaPath, resumePos, lossless, owner)
+            return true
+        }
+        return false
+    }
+
+    private fun enableProcessing(): Boolean = reopenForPcmIfNeeded(needsPcm())
+
+    private var losslessTrack = false
+    private var equalizer: MediaPlayer.Equalizer? = null
+    private var appliedCurve: Pair<List<Int>, Float>? = null
+    @Volatile private var eqPreview: EqPreviewState? = null
+    private val eqHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val refreshEq = Runnable {
+        synchronized(playerLock) {
+            if (!isReleasedFlag) _mediaPlayer?.let { applyEqualizer(it) }
+        }
+    }
+
+    internal fun setEqPreview(preview: EqPreviewState?) {
+        val normalized = preview?.let { EqPreviewState(it.normalizedBands, it.normalizedPreampDb) }
+        if (eqPreview == normalized) return
+        eqPreview = normalized
+        eqHandler.removeCallbacks(refreshEq)
+        eqHandler.postDelayed(refreshEq, if (normalized == null) 0L else 50L)
+    }
+    private val eqListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key in listOf("normalize", "rotate", "auto8", "skip_silence")) {
+            eqHandler.post {
+                if (isReleasedFlag) return@post
+                val wantPcm = needsPcm()
+                if (wantPcm && pcm == null && isPlaying()) {
+                    reopenForPcmIfNeeded(true)
+                } else if (!wantPcm && pcm != null && !isPlaying() && mediaPath.isNotBlank()) {
+                    prepare(mediaPath, position(), losslessTrack, activeOwner)
+                }
+            }
+        }
+        if (key == null || key == "equalizer" || key == "eq_bands" || key == "eq_view_mode" || key == "eq_bypass_lossless" || key?.startsWith("eq_preamp_") == true ||
+            (key in listOf("bass", "middle", "treble") && !options.contains("eq_bands"))) {
+            // Each VLC filter replacement restarts its audio output. Coalesce drag events.
+            eqHandler.removeCallbacks(refreshEq)
+            eqHandler.postDelayed(refreshEq, 75L)
+        }
+    }
+
+    init {
+        options.registerOnSharedPreferenceChangeListener(eqListener)
+    }
+
+    private fun applyEqualizer(mp: MediaPlayer) {
+        val (effectiveBands, effectivePreamp) = resolveEffectiveEq(
+            useEq = options.useEq(losslessTrack),
+            preview = eqPreview,
+            storedBands = loadEqBands(options),
+            storedPreampDb = options.eqPreamp()
+        )
+        val bands = effectiveBands.takeIf { curve -> curve.any { it != 0 } }
+        val target = bands?.let { it to effectivePreamp }
+        if (target == appliedCurve) return
+        runCatching {
+            val filter = if (bands == null) {
+                if (equalizer == null) return
+                null
+            } else {
+                val eq = equalizer ?: checkNotNull(MediaPlayer.Equalizer.create()).also { equalizer = it }
+                check(eq.setPreAmp(effectivePreamp))
+                for (i in 0 until MediaPlayer.Equalizer.getBandCount()) {
+                    check(eq.setAmp(i, equalizerGainAt(bands, MediaPlayer.Equalizer.getBandFrequency(i))))
+                }
+                eq
+            }
+            check(mp.setEqualizer(filter))
+            appliedCurve = target
+            Log.d("AuraEQ", if (filter == null) "VLC bypass" else "VLC curve applied")
+        }.onFailure { Log.w("AuraEQ", "VLC equalizer unavailable", it) }
+    }
+
+    // VLC 4 nativeStop can wait for the decoder. A retired player must never
+    // block the UI, the next player, or close a descriptor still in native use.
+    private val cleanup = kotlinx.coroutines.SupervisorJob()
+    private val releaseScope = kotlinx.coroutines.CoroutineScope(cleanup + kotlinx.coroutines.Dispatchers.IO)
+
+    private fun retirePlayer(mp: MediaPlayer?, descriptor: android.os.ParcelFileDescriptor?) {
+        appliedCurve = null
+        val retiredPcm = pcm
+        pcm = null
+        retiredPcm?.retire()
+        if (mp == null && descriptor == null && retiredPcm == null) return
+        releaseScope.launch {
+            try {
+                if (mp != null && !mp.isReleased) {
+                    runCatching { mp.setEventListener(null) }
+                    runCatching { mp.stop() }.onFailure { Log.w("AuraPlaybackDebug", "VLC stop failed", it) }
+                    runCatching { mp.release() }.onFailure { Log.w("AuraPlaybackDebug", "VLC release failed", it) }
+                }
+            } finally {
+                runCatching { retiredPcm?.release() }
+                runCatching { descriptor?.close() }
+            }
+        }
+    }
+
+    private fun ensureLibVlc(): LibVLC = synchronized(playerLock) {
+        _libVLC?.takeIf { !isReleasedFlag } ?: // Avoid AAudio teardown hangs on the A059P when replacing a lossless stream.
+            LibVLC(appContext, arrayListOf("--aout=android_audiotrack,any")).also { _libVLC = it }
+    }
+
+    private fun ensurePlayer(): MediaPlayer = synchronized(playerLock) {
+        val existing = _mediaPlayer
+        if (existing != null && !existing.isReleased) return existing
+        val vlc = ensureLibVlc()
+        MediaPlayer(vlc).also { mp ->
+            applyEqualizer(mp)
+            attachEventListener(mp)
+            _mediaPlayer = mp
+        }
+    }
+
+    private fun openPcmIfNeeded(mp: MediaPlayer): VlcPcm? {
+        if (!needsPcm()) return null
+        val failedPath = mediaPath
+        val sink = VlcPcm.open(appContext, mp, preferredDevice) {
+            if (mediaPath == failedPath) pcmFailedForMedia = true
+        }
+        if (sink == null) {
+            pcmFailedForMedia = true
+            return null
+        }
+        sink.volume = currentVolume
+        return sink
+    }
+
+    fun routedAudioDevice(): AudioDeviceInfo? = pcm?.routedDevice()
+
+    fun isUsingPcm(): Boolean = pcm != null
+
+    fun setPreferredAudioDevice(device: AudioDeviceInfo?, reopenIfNeeded: Boolean = true): Boolean {
+        preferredDevice = device
+        val currentPcm = pcm
+        if (currentPcm != null) {
+            return currentPcm.setPreferredDevice(device)
+        }
+        if (!reopenIfNeeded || device == null || isReleasedFlag || mediaPath.isBlank()) return true
+        if (!needsPcm(hasDevice = true)) return false
+        val resumePos = position()
+        val wasPlaying = isPlaying()
+        val owner = activeOwner
+        val lossless = losslessTrack
+        if (wasPlaying) {
+            play(mediaPath, resumePos, lossless, owner)
+        } else {
+            prepare(mediaPath, resumePos, lossless, owner)
+        }
+        return pcm != null
+    }
+
+    private var activePfd: android.os.ParcelFileDescriptor? = null
     private val mediaSession = MediaSession(context, "AuraMusicSession")
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private var audioFocusRequest: AudioFocusRequest? = null
@@ -41,28 +268,30 @@ class VlcPlayerManager(context: Context) {
     private var shouldResumeOnFocusGain = false
     var smartAudioFocusEnabled = true
     var isLyricActive: Boolean = true
-    var isTransitioning: Boolean = false
+    @Volatile var isTransitioning: Boolean = false
         private set
+    @Volatile private var hasStartedCurrentMedia: Boolean = false
 
     private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         Log.d("AuraPlaybackDebug", "Audio focus changed: $focusChange")
-        if (!smartAudioFocusEnabled || mediaPlayer.isReleased) return@OnAudioFocusChangeListener
+        val mp = _mediaPlayer ?: return@OnAudioFocusChangeListener
+        if (!smartAudioFocusEnabled || isReleasedFlag || mp.isReleased) return@OnAudioFocusChangeListener
         
         try {
             when (focusChange) {
                 AudioManager.AUDIOFOCUS_GAIN -> {
                     Log.d("AuraPlaybackDebug", "Audio focus gained, shouldResume: $shouldResumeOnFocusGain")
                     if (shouldResumeOnFocusGain) {
-                        mediaPlayer.play()
+                        mp.play()
                         shouldResumeOnFocusGain = false
                     }
-                    mediaPlayer.volume = 100
+                    setVolume(100)
                 }
                 AudioManager.AUDIOFOCUS_LOSS -> {
                     Log.d("AuraPlaybackDebug", "Audio focus lost permanently")
                     shouldResumeOnFocusGain = false
-                    if (mediaPlayer.isPlaying) {
-                        mediaPlayer.pause()
+                    if (mp.isPlaying) {
+                        mp.pause()
                     }
                     abandonAudioFocus()
                 }
@@ -70,12 +299,12 @@ class VlcPlayerManager(context: Context) {
                 AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK,
                 -> {
                     Log.d("AuraPlaybackDebug", "Audio focus lost transiently")
-                    if (mediaPlayer.isPlaying) {
+                    if (mp.isPlaying) {
                         shouldResumeOnFocusGain = true
                         if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
-                            mediaPlayer.pause()
+                            mp.pause()
                         } else {
-                            mediaPlayer.volume = 20
+                            setVolume(20)
                         }
                     }
                 }
@@ -99,23 +328,28 @@ class VlcPlayerManager(context: Context) {
             }
         })
         mediaSession.isActive = true
+    }
 
-        mediaPlayer.setEventListener { event ->
+    private fun attachEventListener(mp: MediaPlayer) {
+        pcm = openPcmIfNeeded(mp)
+        mp.setEventListener { event ->
+            if (_mediaPlayer !== mp || mp.isReleased) return@setEventListener
             when (event.type) {
                 MediaPlayer.Event.PositionChanged -> {
                     val pos = position()
                     val dur = duration()
-                    listeners.forEach { it.onProgress(pos, dur) }
+                    dispatchToActive { it.onProgress(pos, dur) }
                     updatePlaybackState()
                 }
                 MediaPlayer.Event.Playing -> {
                     Log.d("AuraPlaybackDebug", "VLC Event.Playing (was transitioning: $isTransitioning)")
                     isTransitioning = false
-                    listeners.forEach { it.onPlaybackState(true) }
+                    hasStartedCurrentMedia = true
+                    dispatchToActive { it.onPlaybackState(true) }
                     updatePlaybackState()
                     // Apply pending seek if any
                     pendingSeekMs?.let {
-                        mediaPlayer.time = it
+                        mp.time = it
                         pendingSeekMs = null
                     }
                 }
@@ -123,21 +357,27 @@ class VlcPlayerManager(context: Context) {
                     val eventName = if (event.type == MediaPlayer.Event.Paused) "Paused" else "Stopped"
                     Log.d("AuraPlaybackDebug", "VLC Event.$eventName (isTransitioning: $isTransitioning)")
                     if (!isTransitioning) {
-                        listeners.forEach { it.onPlaybackState(false) }
+                        dispatchToActive { it.onPlaybackState(false) }
                         updatePlaybackState()
                     } else {
                         Log.d("AuraPlaybackDebug", "Suppressing $eventName callback during track transition")
                     }
                 }
                 MediaPlayer.Event.EndReached -> {
+                    if (isTransitioning || !hasStartedCurrentMedia) {
+                        Log.d("AuraPlaybackDebug", "Suppressing stale VLC Event.EndReached (transitioning=$isTransitioning, started=$hasStartedCurrentMedia)")
+                        return@setEventListener
+                    }
                     Log.d("AuraPlaybackDebug", "VLC Event.EndReached")
+                    hasStartedCurrentMedia = false
                     isTransitioning = true
-                    listeners.forEach { it.onEnd() }
+                    dispatchToActive { it.onEnd() }
                 }
                 MediaPlayer.Event.EncounteredError -> {
                     Log.e("AuraPlaybackDebug", "VLC Error encountered")
+                    dispatchToActive { it.onFailure() }
                     isTransitioning = false
-                    listeners.forEach { it.onPlaybackState(false) }
+                    dispatchToActive { it.onPlaybackState(false) }
                 }
             }
         }
@@ -147,8 +387,9 @@ class VlcPlayerManager(context: Context) {
 
     fun updatePlaybackState() {
         val state = try {
-            if (mediaPlayer.isReleased) PlaybackState.STATE_NONE
-            else if (mediaPlayer.isPlaying) PlaybackState.STATE_PLAYING 
+            val mp = _mediaPlayer
+            if (mp == null || mp.isReleased) PlaybackState.STATE_NONE
+            else if (mp.isPlaying) PlaybackState.STATE_PLAYING 
             else PlaybackState.STATE_PAUSED
         } catch (_: Exception) {
             PlaybackState.STATE_NONE
@@ -233,43 +474,114 @@ class VlcPlayerManager(context: Context) {
         mediaSession.setMetadata(metadata)
     }
 
-    fun prepare(path: String, positionMs: Long = 0L) {
-        val media = createMedia(path)
-        mediaPlayer.media = media
-        media.release()
-        pendingSeekMs = if (positionMs > 0) positionMs else null
+    fun prepare(path: String, positionMs: Long = 0L, lossless: Boolean = losslessAudio(path), owner: Owner = Owner.LOCAL) {
+        if (isReleasedFlag) return
+        try {
+            if (mediaPath != path) pcmFailedForMedia = false
+            activeOwner = owner
+            mediaPath = path
+            losslessTrack = lossless
+            hasStartedCurrentMedia = false
+            synchronized(playerLock) {
+                if (isReleasedFlag) return
+                val oldMp = _mediaPlayer
+                _mediaPlayer = null
+                val oldPfd = activePfd
+                activePfd = null
+                retirePlayer(oldMp, oldPfd)
+            }
+            val mp = synchronized(playerLock) {
+                if (isReleasedFlag) return
+                val vlc = ensureLibVlc()
+                MediaPlayer(vlc).also { fresh ->
+                    _mediaPlayer = fresh
+                    applyEqualizer(fresh)
+                    attachEventListener(fresh)
+                }
+            }
+            val media = createMedia(path)
+            try { mp.media = media } finally { media.release() }
+            setVolume(currentVolume)
+            pendingSeekMs = if (positionMs > 0) positionMs else null
+        } catch (t: Throwable) {
+            Log.e("AuraPlaybackDebug", "VLC prepare failed for $path", t)
+            dispatchToActive { it.onFailure() }
+        }
     }
 
-    fun play(path: String) {
-        Log.d("AuraPlaybackDebug", "VlcPlayerManager.play() called: $path")
+    fun play(path: String, startMs: Long = 0L, lossless: Boolean = losslessAudio(path), owner: Owner = Owner.LOCAL) {
+        if (isReleasedFlag) return
+        if (mediaPath != path) pcmFailedForMedia = false
+        activeOwner = owner
+        mediaPath = path
+        losslessTrack = lossless
+        Log.d("AuraPlaybackDebug", "VlcPlayerManager.play() called: $path (owner=$owner)")
         isTransitioning = true
-        pendingSeekMs = null
+        hasStartedCurrentMedia = false
+        pendingSeekMs = startMs.takeIf { it > 0L }
         shouldResumeOnFocusGain = false
 
         if (smartAudioFocusEnabled) {
-            requestAudioFocus()
+            runCatching { requestAudioFocus() }
+        }
+
+        synchronized(playerLock) {
+            if (isReleasedFlag) return
+            val oldMp = _mediaPlayer
+            _mediaPlayer = null
+            val oldPfd = activePfd
+            activePfd = null
+            retirePlayer(oldMp, oldPfd)
+        }
+
+        val mp = try {
+            synchronized(playerLock) {
+                if (isReleasedFlag) return
+                val vlc = ensureLibVlc()
+                MediaPlayer(vlc).also { fresh ->
+                    _mediaPlayer = fresh
+                    applyEqualizer(fresh)
+                    attachEventListener(fresh)
+                }
+            }
+        } catch (t: Throwable) {
+            isTransitioning = false
+            hasStartedCurrentMedia = false
+            Log.e("AuraPlaybackDebug", "VLC initialization failed", t)
+            dispatchToActive { it.onFailure() }
+            return
         }
 
         try {
-            if (mediaPlayer.isPlaying) {
-                mediaPlayer.stop()
-            }
-        } catch (e: Exception) {
-            Log.e("AuraPlaybackDebug", "Error stopping active media before transition", e)
+            val media = createMedia(path)
+            try { mp.media = media } finally { media.release() }
+            setVolume(100)
+            mp.play()
+        } catch (t: Throwable) {
+            isTransitioning = false
+            hasStartedCurrentMedia = false
+            Log.e("AuraPlaybackDebug", "VLC could not open media", t)
+            dispatchToActive { it.onFailure() }
         }
-
-        val media = createMedia(path)
-        mediaPlayer.media = media
-        media.release()
-
-        mediaPlayer.play()
     }
 
     private fun createMedia(path: String): Media {
-        return if (path.startsWith("content://")) {
-            Media(libVLC, path.toUri())
-        } else {
-            Media(libVLC, path)
+        val vlc = ensureLibVlc()
+        return when {
+            path.startsWith("content://") -> {
+                val pfd = appContext.contentResolver.openFileDescriptor(path.toUri(), "r")
+                if (pfd != null) {
+                    activePfd = pfd
+                    Media(vlc, pfd.fileDescriptor)
+                } else {
+                    Media(vlc, path.toUri())
+                }
+            }
+            path.startsWith("file://") -> {
+                val localPath = path.toUri().path ?: path.removePrefix("file://")
+                Media(vlc, localPath)
+            }
+            else -> Media(vlc, path)
         }
     }
 
@@ -290,37 +602,55 @@ class VlcPlayerManager(context: Context) {
         audioFocusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
     }
 
+    fun pauseIfOwner(owner: Owner) {
+        if (activeOwner == owner) pause()
+    }
+
     fun pause() {
         Log.d("AuraPlaybackDebug", "VlcPlayerManager.pause() called")
         isTransitioning = false
+        val mp = _mediaPlayer ?: return
         if (isPlaying()) {
             shouldResumeOnFocusGain = false
-            mediaPlayer.pause()
+            runCatching { mp.pause() }
             abandonAudioFocus()
-            listeners.forEach { it.onPlaybackState(false) }
+            dispatchToActive { it.onPlaybackState(false) }
             updatePlaybackState()
         }
     }
 
     fun togglePlayPause() {
-        Log.d("AuraPlaybackDebug", "VlcPlayerManager.togglePlayPause() called, currently isPlaying=${mediaPlayer.isPlaying}")
-        isTransitioning = false
-        if (mediaPlayer.isPlaying) {
-            shouldResumeOnFocusGain = false
-            mediaPlayer.pause()
-            abandonAudioFocus()
-            listeners.forEach { it.onPlaybackState(false) } // Notify immediately
-        } else {
-            if (smartAudioFocusEnabled) requestAudioFocus()
-            mediaPlayer.play()
-            listeners.forEach { it.onPlaybackState(true) } // Notify immediately
+        val mp = _mediaPlayer ?: return
+        try {
+            Log.d("AuraPlaybackDebug", "VlcPlayerManager.togglePlayPause() called, currently isPlaying=${mp.isPlaying}")
+            isTransitioning = false
+            if (mp.isPlaying) {
+                shouldResumeOnFocusGain = false
+                mp.pause()
+                abandonAudioFocus()
+                dispatchToActive { it.onPlaybackState(false) }
+            } else {
+                val wantPcm = needsPcm()
+                if (wantPcm != (pcm != null) && mediaPath.isNotBlank()) {
+                    play(mediaPath, position(), losslessTrack, activeOwner)
+                    return
+                }
+                if (smartAudioFocusEnabled) requestAudioFocus()
+                setVolume(100)
+                mp.play()
+                dispatchToActive { it.onPlaybackState(true) }
+            }
+            updatePlaybackState()
+        } catch (t: Throwable) {
+            Log.e("AuraPlaybackDebug", "VLC togglePlayPause failed", t)
+            dispatchToActive { it.onFailure() }
         }
-        updatePlaybackState()
     }
 
     fun isPlaying(): Boolean {
         return try {
-            if (mediaPlayer.isReleased) false else mediaPlayer.isPlaying
+            val mp = _mediaPlayer ?: return false
+            if (mp.isReleased) false else mp.isPlaying
         } catch (e: Exception) {
             false
         }
@@ -328,7 +658,8 @@ class VlcPlayerManager(context: Context) {
 
     fun position(): Long {
         return try {
-            if (mediaPlayer.isReleased) 0L else mediaPlayer.time.coerceAtLeast(0L)
+            val mp = _mediaPlayer ?: return 0L
+            if (mp.isReleased) 0L else mp.time.coerceAtLeast(0L)
         } catch (e: Exception) {
             0L
         }
@@ -336,26 +667,51 @@ class VlcPlayerManager(context: Context) {
 
     fun duration(): Long {
         return try {
-            if (mediaPlayer.isReleased) 0L else mediaPlayer.length.coerceAtLeast(0L)
+            val mp = _mediaPlayer ?: return 0L
+            if (mp.isReleased) 0L else mp.length.coerceAtLeast(0L)
         } catch (e: Exception) {
             0L
         }
     }
 
     fun seekTo(positionMs: Long) {
-        mediaPlayer.time = positionMs.coerceAtLeast(0L)
+        val mp = _mediaPlayer ?: return
+        if (isTransitioning) pendingSeekMs = positionMs.coerceAtLeast(0L)
+        else mp.time = positionMs.coerceAtLeast(0L)
     }
 
     fun setVolume(volume: Int) {
-        mediaPlayer.volume = volume.coerceIn(0, 100)
+        val clamped = volume.coerceIn(0, 100)
+        currentVolume = clamped
+        val sink = pcm
+        if (sink != null) sink.volume = clamped
+        else _mediaPlayer?.volume = clamped
     }
 
     fun release() {
         Log.d("AuraPlaybackDebug", "VlcPlayerManager.release() called")
         isTransitioning = false
-        mediaSession.release()
-        mediaPlayer.release()
-        libVLC.release()
+        val vlcToRelease = synchronized(playerLock) {
+            if (isReleasedFlag) return
+            isReleasedFlag = true
+            options.unregisterOnSharedPreferenceChangeListener(eqListener)
+            eqHandler.removeCallbacks(refreshEq)
+            equalizer = null
+            val oldMp = _mediaPlayer
+            _mediaPlayer = null
+            retirePlayer(oldMp, activePfd)
+            activePfd = null
+            _libVLC.also { _libVLC = null }
+        }
+        runCatching { mediaSession.release() }
+        // Release the shared engine only after all its native players are done.
+        if (vlcToRelease != null) {
+            cleanup.invokeOnCompletion {
+                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                    runCatching { vlcToRelease.release() }
+                }
+            }
+        }
+        cleanup.complete()
     }
-
 }

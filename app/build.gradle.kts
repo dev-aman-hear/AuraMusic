@@ -15,22 +15,34 @@ if (signingPropsFile.exists()) {
 }
 
 android {
+    ndkVersion = "28.2.13676358"
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
     namespace = "com.aman.auramusic"
     compileSdk = 36
 
     defaultConfig {
+        externalNativeBuild { cmake { abiFilters += "arm64-v8a" } }
         applicationId = "com.aman.auramusic"
         minSdk = 26
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         targetSdk = 36
-        versionCode = 21
-        versionName = "1.1.0"
+        versionCode = 22
+        versionName = "1.2.0"
         // Use the deployed AuraMusic Party backend by default; allow local/CI overrides with -PpartyApiBaseUrl=...
         val partyApiBaseUrl = providers.gradleProperty("partyApiBaseUrl").orNull
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
             ?: "https://auramusic-party-server.onrender.com"
         buildConfigField("String", "PARTY_API_BASE_URL", "\"$partyApiBaseUrl\"")
-
+        buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"322673701353-sqa00vap5dpb5r46ovdth2tq5j9i4417.apps.googleusercontent.com\"")
+        val spotifyId = providers.gradleProperty("spotifyClientId").orNull?.trim()?.takeIf { it.isNotEmpty() }
+            ?: "729b9eedc1be4579be5b0da073194463"
+        buildConfigField("String", "SPOTIFY_CLIENT_ID", "\"" + spotifyId + "\"")
         manifestPlaceholders["appName"] = "Aura Music"
     }
 
@@ -73,8 +85,19 @@ android {
         }
 
         release {
-            isMinifyEnabled = false
-            signingConfig = if (signingPropsFile.exists() && signingProps["STORE_FILE"] != null) {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            val hasReleaseSigning = signingPropsFile.exists() && signingProps["STORE_FILE"] != null
+            val requireReleaseSigning =
+                providers.gradleProperty("requireReleaseSigning").orNull?.equals("true", ignoreCase = true) == true ||
+                    System.getenv("CI")?.equals("true", ignoreCase = true) == true
+            if (!hasReleaseSigning && requireReleaseSigning) {
+                throw GradleException("Release signing is required but signing.properties is missing or incomplete.")
+            }
+            if (!hasReleaseSigning) {
+                logger.warn("Aura Music release build is falling back to debug signing because signing.properties is missing.")
+            }
+            signingConfig = if (hasReleaseSigning) {
                 signingConfigs.getByName("release")
             } else {
                 signingConfigs.getByName("debug")
@@ -116,7 +139,12 @@ android {
 
 dependencies {
     implementation("androidx.compose.material:material-icons-extended")
-    implementation("org.videolan.android:libvlc-all:3.6.0-eap14")
+    implementation("androidx.graphics:graphics-path:1.0.1")
+    implementation("org.videolan.android:libvlc-all:4.0.0-eap29") {
+        exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib")
+        exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib-jdk7")
+        exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib-jdk8")
+    }
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.activity.compose)
@@ -126,9 +154,12 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.palette)
-    implementation("androidx.media3:media3-exoplayer:1.2.1")
-    implementation("androidx.media3:media3-common:1.2.1")
-    implementation("androidx.media3:media3-datasource:1.2.1")
+    implementation("androidx.media3:media3-exoplayer:1.7.1")
+    implementation("androidx.media3:media3-exoplayer-hls:1.7.1")
+    implementation("androidx.media3:media3-common:1.7.1")
+    implementation("androidx.media3:media3-datasource:1.7.1")
+    implementation("androidx.media3:media3-datasource-okhttp:1.7.1")
+    implementation("androidx.media3:media3-session:1.7.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.nanohttpd:nanohttpd-websocket:2.3.1")
     implementation("com.pierfrancescosoffritti.androidyoutubeplayer:core:13.0.0")
@@ -139,12 +170,22 @@ dependencies {
 
     // Navigation & Storage
     implementation("androidx.navigation:navigation-compose:2.9.0")
-    implementation("androidx.datastore:datastore-preferences:1.1.1")
+    implementation("androidx.datastore:datastore-preferences:1.1.7")
     implementation("androidx.media:media:1.7.0")
+    implementation("androidx.browser:browser:1.8.0")
+    implementation(files("libs/spotify-app-remote-release-0.8.0.aar"))
+
+    // Credential Manager, Google ID & Firebase Auth
+    implementation("androidx.credentials:credentials:1.3.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.3.0")
+    implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
+    implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
+    implementation("com.google.firebase:firebase-auth")
 
     // Coil & ViewModel
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.1")
+    implementation("com.google.android.gms:play-services-auth:21.3.0")
 
     // Permissions
     implementation("com.google.accompanist:accompanist-permissions:0.37.3")
@@ -154,11 +195,23 @@ dependencies {
     ksp(libs.hilt.compiler)
     implementation(libs.hilt.navigation.compose)
 
+    // Room & WorkManager
+    implementation(libs.room.runtime)
+    implementation(libs.room.ktx)
+    ksp(libs.room.compiler)
+    implementation(libs.androidx.work.runtime.ktx)
+
     // Retrofit & Network
     implementation(libs.retrofit)
     implementation(libs.retrofit.gson)
     implementation(libs.okhttp.logging)
 
+    androidTestImplementation("androidx.test:runner:1.5.2")
+    androidTestImplementation(libs.junit)
     testImplementation(libs.junit)
     testImplementation("org.json:json:20231013")
+}
+
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
 }

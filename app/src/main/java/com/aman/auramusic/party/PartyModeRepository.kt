@@ -147,10 +147,10 @@ class PartyModeRepository(
     }
 
     suspend fun joinLocalParty(hostAddress: String, pairingCode: String, displayName: String) {
-        val address = hostAddress.trim().removePrefix("ws://").removePrefix("http://").substringBefore(':').trim()
+        val address = normalizeLocalPartyHost(hostAddress)
         val code = pairingCode.trim().uppercase().replace(" ", "")
-        if (address.isBlank() || code.length !in 4..12) {
-            mutableState.value = mutableState.value.copy(error = "Enter the host's local IP address and valid party code.")
+        if (!isValidLocalPartyHost(address) || code.length !in 4..12) {
+            mutableState.value = mutableState.value.copy(error = "Enter a valid local Wi-Fi IPv4 address and party code.")
             return
         }
         mutableState.value = mutableState.value.copy(connecting = true, error = null, status = "Joining local Wi-Fi party…")
@@ -429,5 +429,36 @@ class PartyModeRepository(
             "member_count" -> mutableState.value = mutableState.value.copy(members = message.optInt("members", 1).coerceAtLeast(1))
             "error" -> mutableState.value = mutableState.value.copy(error = message.optString("message", "Party server error."))
         }
+    }
+}
+
+internal fun normalizeLocalPartyHost(raw: String): String =
+    raw.trim()
+        .removePrefix("ws://")
+        .removePrefix("http://")
+        .substringBefore('/')
+        .substringBefore(':')
+        .trim()
+
+internal fun isValidLocalPartyHost(raw: String): Boolean {
+    val host = normalizeLocalPartyHost(raw)
+    if (host.equals("localhost", ignoreCase = true)) return true
+    val parts = host.split('.')
+    if (parts.size != 4) return false
+    val octets = parts.map { part ->
+        if (part.isEmpty() || part.length > 3 || !part.all(Char::isDigit)) return false
+        if (part.length > 1 && part.startsWith('0')) return false
+        val value = part.toIntOrNull() ?: return false
+        if (value !in 0..255) return false
+        value
+    }
+    val (a, b) = octets[0] to octets[1]
+    return when {
+        a == 127 -> true
+        a == 10 -> true
+        a == 172 && b in 16..31 -> true
+        a == 192 && b == 168 -> true
+        a == 169 && b == 254 -> true
+        else -> false
     }
 }

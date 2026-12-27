@@ -22,12 +22,11 @@ class MusicRepository(private val context: Context) {
             MediaStore.Audio.Media.DATA
         )
 
-        val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND ${MediaStore.Audio.Media.DURATION} >= 15000"
 
         context.contentResolver.query(
             MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
             projection,
-            selection,
+            null,
             null,
             "${MediaStore.Audio.Media.TITLE} ASC"
         )?.use { cursor ->
@@ -47,7 +46,6 @@ class MusicRepository(private val context: Context) {
                 val artist = cursor.getString(artistCol).orUnknown("Unknown Artist")
                 val album = cursor.getString(albumCol).orUnknown("Unknown Album")
 
-                if (isCallRecording(title, artist, album, path)) continue
 
                 songs.add(
                     Song(
@@ -185,44 +183,4 @@ class MusicRepository(private val context: Context) {
     private fun String?.orUnknown(fallback: String): String {
         return if ((this.isNullOrBlank()) || this == "<unknown>") fallback else this
     }
-
-    private fun isCallRecording(
-        title: String,
-        artist: String,
-        album: String,
-        filePath: String?
-    ): Boolean {
-        // Quick folder check first
-        if (filePath != null) {
-            val lowerPath = filePath.lowercase()
-            if (folderExclusionMarkers.any { lowerPath.contains(it) }) return true
-        }
-
-        // Then check searchable text
-        val searchableText = (title + artist + album + (filePath ?: "")).lowercase()
-
-        return callRecordingMarkers.any { searchableText.contains(it) }
-    }
-
-    private companion object {
-        val folderExclusionMarkers = listOf(
-            "/recordings/",
-            "/voicerecorder/",
-            "/voice recorder/",
-            "/call recorder/",
-            "/callrecorder/",
-            "/miui/sound_recorder/",
-            "/standardrecorder/",
-            "/recordings/voice/"
-        )
-
-        val callRecordingMarkers = listOf(
-            "call recording",
-            "call recordings",
-            "callrecorder",
-            "phone recording",
-            "recorded call"
-        )
-    }
-
 }
