@@ -33,12 +33,53 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+
+internal enum class ActiveAudioBackend { EXO, VLC_ONLINE, VLC_LOCAL, IFRAME }
+
+internal data class AudioRouteCandidate(val id: String, val name: String, val type: Int)
+internal data class AudioDeviceCandidate(val id: Int, val name: String, val address: String, val type: Int)
+
+internal fun resolveActiveAudioBackend(
+    isUsingIFramePlayer: Boolean,
+    isUsingVlcPlayer: Boolean,
+    isServiceLocalActive: Boolean,
+    isVlcOwnerLocal: Boolean,
+    isVlcPlaying: Boolean
+): ActiveAudioBackend = when {
+    isUsingIFramePlayer -> ActiveAudioBackend.IFRAME
+    isVlcOwnerLocal && (isServiceLocalActive || isVlcPlaying) -> ActiveAudioBackend.VLC_LOCAL
+    isUsingVlcPlayer -> ActiveAudioBackend.VLC_ONLINE
+    else -> ActiveAudioBackend.EXO
+}
+
+internal fun matchRouteForDevice(
+    routes: List<AudioRouteCandidate>,
+    device: AudioDeviceCandidate
+): AudioRouteCandidate? {
+    val byType = routes.filter { it.type == device.type }
+    if (byType.size == 1) return byType.first()
+    if (byType.isEmpty() || device.name.isBlank()) return null
+    val byName = byType.filter { it.name.equals(device.name, ignoreCase = true) }
+    return byName.singleOrNull()
+}
+
+internal fun matchAudioDeviceForRoute(
+    devices: List<AudioDeviceCandidate>,
+    route: AudioRouteCandidate
+): AudioDeviceCandidate? {
+    val byType = devices.filter { it.type == route.type }
+    if (byType.size == 1) return byType.first()
+    if (byType.isEmpty() || route.name.isBlank()) return null
+    val byName = byType.filter { it.name.equals(route.name, ignoreCase = true) }
+    return byName.singleOrNull()
+}
 
 /**
  * Unified Online Audio Playback Engine orchestrating ExoPlayer and RiPlay IFrame Player.
@@ -132,14 +173,24 @@ class OnlinePlaybackManager(
     }
 
     private var isUsingIFramePlayer = false
+    val isUsingIFramePlayerNow: Boolean get() = isUsingIFramePlayer
     private var isUsingVlcPlayer = false
-    private val vlcPlayerManager = com.aman.auramusic.playback.VlcPlayerManager(context)
+    internal val vlcPlayerManager = com.aman.auramusic.playback.VlcPlayerManager(context)
+    internal var localPlaybackActiveProvider: () -> Boolean = { false }
     private val localMediaResolver = com.aman.auramusic.download.LocalMediaResolver(context)
     private var hasStartedPlaybackForCurrentSong = false
     @Volatile var isTransitioning: Boolean = false
         private set
     private var lastEndHandledTimeMs: Long = 0L
     private var lastRecoveredSongId: String? = null
+    private var muteMonitorJob: Job? = null
+    private var routeRequestToken: Long = 0L
+    private val engineSyncListener: (List<com.aman.auramusic.playback.QueueTrack>) -> Unit = { tracks ->
+        val onlineTracks = tracks.mapNotNull { it.onlineSong ?: it.song.toOnlineSong() }
+        val curId = _playbackState.value.currentSong?.id
+        val newIdx = if (curId != null) onlineTracks.indexOfFirst { it.id == curId } else -1
+        _playbackState.update { it.copy(queue = onlineTracks, queueIndex = newIdx) }
+    }
 
     // 1. AndroidX Media3 ExoPlayer for direct CDN streams via OkHttp (HTTP/2 + pooling)
     private val mediaOkHttpClient = OkHttpClient.Builder()
@@ -166,22 +217,32 @@ class OnlinePlaybackManager(
     private val options = context.playbackOptions()
     private val stereo = StereoProcessor()
     private val audioRoutes = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private var losslessTrack = false
+    @Volatile private var eqPreview: EqPreviewState? = null
+    private fun OnlineSong.lossless() = losslessAudio(streamUrl, listOf(format, audioCodec, bitrate)
+        .filterNot { it.equals("AAC / ALAC", true) }.joinToString(" "))
+
+    internal fun setEqPreview(preview: EqPreviewState?) {
+        val normalized = preview?.let { EqPreviewState(it.normalizedBands, it.normalizedPreampDb) }
+        if (eqPreview == normalized) return
+        eqPreview = normalized
+        applyEqOnly()
+        vlcPlayerManager.setEqPreview(normalized)
+    }
+
+    private fun applyEqOnly() {
+        val (bands, preamp) = resolveEffectiveEq(
+            useEq = options.useEq(losslessTrack),
+            preview = eqPreview,
+            storedBands = loadEqBands(options),
+            storedPreampDb = options.eqPreamp()
+        )
+        stereo.preampDb = preamp
+        stereo.setBands(bands.toIntArray())
+    }
+
     private fun applyEffects() {
-        val eq = options.getBoolean("equalizer",false)
-        stereo.bass = if (eq) options.getInt("bass",0) else 0
-        stereo.middle = if (eq) options.getInt("middle",0) else 0
-        stereo.treble = if (eq) options.getInt("treble",0) else 0
-        if (eq) {
-            val rawBands = options.getString("eq_bands", null)
-            if (!rawBands.isNullOrBlank()) {
-                val parsed = rawBands.split(",").mapNotNull { it.trim().toIntOrNull() }
-                if (parsed.size == EQ_BAND_FREQUENCIES_HZ.size) {
-                    stereo.setBands(parsed.toIntArray())
-                }
-            }
-        } else {
-            stereo.setBands(IntArray(EQ_BAND_FREQUENCIES_HZ.size))
-        }
+        applyEqOnly()
         stereo.normalize = options.getBoolean("normalize",false)
         stereo.rotate = options.getBoolean("rotate",false) ||
             (options.getBoolean("auto8",false) && audioRoutes.headphones())
@@ -197,6 +258,7 @@ class OnlinePlaybackManager(
     private val preferenceListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         applyEffects()
         if (key == "remember" && options.getBoolean("remember",false)) saveModes()
+        if (key == "mute") refreshMuteMonitor()
     }
     private fun saveModes() {
         if (options.getBoolean("remember",false)) options.edit()
@@ -218,47 +280,229 @@ class OnlinePlaybackManager(
         }
     }
 
-    private fun applyOutputRoute() {
-        val targetId = _preferredDeviceId.value
-        val chosen = if (targetId != null) {
-            audioRoutes.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { it.id == targetId }
-        } else null
-        if (targetId != null && chosen == null) {
-            _preferredDeviceId.value = null
-        }
-        Log.d("AuraAudioRoute", "applyOutputRoute target=$targetId chosen=${chosen?.id}/${chosen?.type}/${chosen?.productName} isVlc=$isUsingVlcPlayer isIFrame=$isUsingIFramePlayer")
-        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
-            exoPlayer.setPreferredAudioDevice(chosen)
-        } else {
-            android.os.Handler(android.os.Looper.getMainLooper()).post {
-                exoPlayer.setPreferredAudioDevice(chosen)
+    @Volatile private var outputTrack = java.lang.ref.WeakReference<android.media.AudioTrack>(null)
+    private var transferJob: Job? = null
+
+    private fun activeBackend(): ActiveAudioBackend = resolveActiveAudioBackend(
+        isUsingIFramePlayer = isUsingIFramePlayer,
+        isUsingVlcPlayer = isUsingVlcPlayer,
+        isServiceLocalActive = localPlaybackActiveProvider(),
+        isVlcOwnerLocal = vlcPlayerManager.activeOwner == com.aman.auramusic.playback.VlcPlayerManager.Owner.LOCAL,
+        isVlcPlaying = vlcPlayerManager.isPlaying()
+    )
+
+    internal fun activeOutput(): AudioDeviceInfo? {
+        val backend = activeBackend()
+        if (backend == ActiveAudioBackend.EXO) {
+            val track = outputTrack.get()
+            val routed = runCatching { track?.routedDevice }.getOrNull()
+            if (routed != null && exoPlayer.isPlaying) return routed
+            if (!exoPlayer.isPlaying) {
+                preferredDeviceId?.let { id ->
+                    audioRoutes.getDevices(AudioManager.GET_DEVICES_OUTPUTS).find { it.id == id }?.let { return it }
+                }
+            }
+        } else if (backend == ActiveAudioBackend.VLC_ONLINE || backend == ActiveAudioBackend.VLC_LOCAL) {
+            val routed = vlcPlayerManager.routedAudioDevice()
+            if (routed != null && vlcPlayerManager.isPlaying()) return routed
+            if (!vlcPlayerManager.isPlaying()) {
+                preferredDeviceId?.let { id ->
+                    audioRoutes.getDevices(AudioManager.GET_DEVICES_OUTPUTS).find { it.id == id }?.let { return it }
+                }
             }
         }
-        vlcPlayerManager.setPreferredAudioDevice(chosen?.id)
-        com.aman.auramusic.playback.PlaybackService.currentInstance?.setPreferredAudioDevice(chosen?.id)
+        return systemOutput()
     }
 
-    fun setPreferredAudioDevice(deviceId: Int?) {
-        val chosen = if (deviceId != null) {
-            audioRoutes.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { it.id == deviceId }
-        } else null
-        _preferredDeviceId.value = chosen?.id
-        Log.d("AuraAudioRoute", "setPreferredAudioDevice id=$deviceId chosen=${chosen?.id}/${chosen?.type}/${chosen?.productName} isVlc=$isUsingVlcPlayer isIFrame=$isUsingIFramePlayer")
-        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
-            exoPlayer.setPreferredAudioDevice(chosen)
+    private fun AudioDeviceInfo.toCandidate(): AudioDeviceCandidate = AudioDeviceCandidate(
+        id = id,
+        name = productName?.toString()?.trim().orEmpty(),
+        address = if (android.os.Build.VERSION.SDK_INT >= 28) runCatching { address }.getOrDefault("") else "",
+        type = type
+    )
+
+    private fun selectedSystemRouteCandidate(): AudioRouteCandidate? {
+        if (android.os.Build.VERSION.SDK_INT < 30) return null
+        return runCatching {
+            val route = android.media.MediaRouter2.getInstance(context).systemController.selectedRoutes.firstOrNull()
+                ?: return null
+            AudioRouteCandidate(route.id, route.name.toString().trim(), route.type)
+        }.getOrNull()
+    }
+
+    private fun systemOutput(): AudioDeviceInfo? {
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            runCatching {
+                audioRoutes.getAudioDevicesForAttributes(android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build()).firstOrNull()
+            }.getOrNull()?.let { return it }
+        }
+        val selectedRoute = selectedSystemRouteCandidate() ?: return null
+        val outputs = audioRoutes.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        val matched = matchAudioDeviceForRoute(outputs.map { it.toCandidate() }, selectedRoute) ?: return null
+        return outputs.firstOrNull { it.id == matched.id }
+    }
+
+    private fun matchesSelectedSystemRoute(device: AudioDeviceInfo): Boolean {
+        if (systemOutput()?.id == device.id) return true
+        val selected = selectedSystemRouteCandidate() ?: return false
+        if (selected.type != device.type) return false
+        val targetName = device.productName?.toString()?.trim().orEmpty()
+        return if (targetName.isNotBlank() && selected.name.isNotBlank()) {
+            selected.name.equals(targetName, ignoreCase = true)
         } else {
-            android.os.Handler(android.os.Looper.getMainLooper()).post {
-                exoPlayer.setPreferredAudioDevice(chosen)
+            audioRoutes.getDevices(AudioManager.GET_DEVICES_OUTPUTS).count { it.type == device.type } == 1
+        }
+    }
+
+    private fun applyOutputRoute() {
+        val targetId = preferredDeviceId
+        val chosen = targetId?.let { id ->
+            audioRoutes.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { it.id == id }
+        }
+        if (targetId != null && chosen == null) _preferredDeviceId.value = null
+        exoPlayer.setPreferredAudioDevice(chosen)
+        vlcPlayerManager.setPreferredAudioDevice(chosen)
+    }
+
+    private suspend fun transferSystemOutput(device: AudioDeviceInfo, requestToken: Long): Boolean {
+        if (android.os.Build.VERSION.SDK_INT < 30) return false
+        val router = android.media.MediaRouter2.getInstance(context)
+        val callback = object : android.media.MediaRouter2.RouteCallback() {}
+        val preference = android.media.RouteDiscoveryPreference.Builder(
+            listOf(android.media.MediaRoute2Info.FEATURE_LIVE_AUDIO), false
+        ).build()
+        return try {
+            router.registerRouteCallback(context.mainExecutor, callback, preference)
+            repeat(6) {
+                delay(150)
+                if (requestToken != routeRequestToken) return false
+                if (transferAvailableRoute(device)) return true
+            }
+            false
+        } catch (e: SecurityException) {
+            false
+        } finally {
+            runCatching { router.unregisterRouteCallback(callback) }
+        }
+    }
+
+    private fun transferAvailableRoute(device: AudioDeviceInfo): Boolean {
+        if (android.os.Build.VERSION.SDK_INT < 30) return false
+        return runCatching {
+            val router = android.media.MediaRouter2.getInstance(context)
+            val routes = router.systemController.transferableRoutes
+            val match = matchRouteForDevice(
+                routes.map { AudioRouteCandidate(it.id, it.name.toString().trim(), it.type) },
+                device.toCandidate()
+            ) ?: return false
+            val route = routes.firstOrNull { it.id == match.id } ?: return false
+            router.transferTo(route)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun setPreferredAudioDevice(deviceId: Int?, unavailable: () -> Unit = {}) {
+        transferJob?.cancel()
+        val requestToken = ++routeRequestToken
+        val target = deviceId?.let { id ->
+            audioRoutes.getDevices(AudioManager.GET_DEVICES_OUTPUTS).find { it.id == id }
+        }
+        if (deviceId != null && target == null) {
+            _preferredDeviceId.value = null
+            applyOutputRoute()
+            unavailable()
+            return
+        }
+        val backend = activeBackend()
+        _preferredDeviceId.value = target?.id
+        exoPlayer.setPreferredAudioDevice(target)
+        val vlcReopen = backend == ActiveAudioBackend.VLC_ONLINE || backend == ActiveAudioBackend.VLC_LOCAL
+        val vlcApplied = vlcPlayerManager.setPreferredAudioDevice(target, reopenIfNeeded = vlcReopen)
+        if (target == null) return
+        transferJob = scope.launch {
+            when (backend) {
+                ActiveAudioBackend.EXO -> {
+                    if (!exoPlayer.isPlaying) return@launch
+                    delay(450)
+                    if (requestToken != routeRequestToken || activeBackend() != backend) return@launch
+                    if (outputTrack.get()?.routedDevice?.id == target.id) return@launch
+                    if (exoPlayer.isPlaying && exoPlayer.mediaItemCount > 0) {
+                        val position = exoPlayer.currentPosition
+                        val index = exoPlayer.currentMediaItemIndex
+                        val resume = exoPlayer.playWhenReady
+                        exoPlayer.stop()
+                        exoPlayer.seekTo(index, position)
+                        exoPlayer.prepare()
+                        exoPlayer.playWhenReady = resume
+                        repeat(16) {
+                            delay(150)
+                            if (requestToken != routeRequestToken || activeBackend() != backend) return@launch
+                            if (outputTrack.get()?.routedDevice?.id == target.id && exoPlayer.isPlaying) return@launch
+                        }
+                    }
+                    if (!exoPlayer.isPlaying) return@launch
+                    if (transferSystemOutput(target, requestToken)) {
+                        repeat(12) {
+                            delay(150)
+                            if (requestToken != routeRequestToken) return@launch
+                            if (matchesSelectedSystemRoute(target)) return@launch
+                        }
+                    }
+                    if (requestToken != routeRequestToken) return@launch
+                    _preferredDeviceId.value = null
+                    applyOutputRoute()
+                    unavailable()
+                }
+                ActiveAudioBackend.VLC_ONLINE, ActiveAudioBackend.VLC_LOCAL -> {
+                    if (!vlcPlayerManager.isPlaying()) return@launch
+                    if (vlcApplied && vlcPlayerManager.isUsingPcm()) {
+                        repeat(12) {
+                            delay(150)
+                            if (requestToken != routeRequestToken || activeBackend() != backend) return@launch
+                            if (vlcPlayerManager.routedAudioDevice()?.id == target.id) return@launch
+                        }
+                    }
+                    if (transferSystemOutput(target, requestToken)) {
+                        repeat(12) {
+                            delay(150)
+                            if (requestToken != routeRequestToken) return@launch
+                            if (matchesSelectedSystemRoute(target)) return@launch
+                        }
+                    }
+                    if (requestToken != routeRequestToken) return@launch
+                    _preferredDeviceId.value = null
+                    applyOutputRoute()
+                    unavailable()
+                }
+                ActiveAudioBackend.IFRAME -> {
+                    if (matchesSelectedSystemRoute(target)) return@launch
+                    if (transferSystemOutput(target, requestToken)) {
+                        repeat(12) {
+                            delay(150)
+                            if (requestToken != routeRequestToken || activeBackend() != backend) return@launch
+                            if (matchesSelectedSystemRoute(target)) return@launch
+                        }
+                    }
+                    if (requestToken != routeRequestToken) return@launch
+                    _preferredDeviceId.value = null
+                    applyOutputRoute()
+                    unavailable()
+                }
             }
         }
-        vlcPlayerManager.setPreferredAudioDevice(chosen?.id)
-        com.aman.auramusic.playback.PlaybackService.currentInstance?.setPreferredAudioDevice(chosen?.id)
     }
+
     private val renderers = object : androidx.media3.exoplayer.DefaultRenderersFactory(context) {
         override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean) =
             androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
                 .setEnableFloatOutput(enableFloatOutput)
                 .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                .setAudioTrackProvider { config, attributes, session ->
+                    androidx.media3.exoplayer.audio.DefaultAudioSink.AudioTrackProvider.DEFAULT
+                        .getAudioTrack(config,attributes,session).also { outputTrack = java.lang.ref.WeakReference(it) }
+                }
                 .setAudioProcessors(arrayOf(stereo)).build()
     }
     private val exoPlayer: ExoPlayer = ExoPlayer.Builder(context, renderers)
@@ -275,7 +519,7 @@ class OnlinePlaybackManager(
         .setWakeMode(C.WAKE_MODE_NETWORK)
         .build()
         .apply {
-            vlcPlayerManager.addListener(object : com.aman.auramusic.playback.VlcPlayerManager.PlayerListener {
+            vlcPlayerManager.addListener(com.aman.auramusic.playback.VlcPlayerManager.Owner.ONLINE, object : com.aman.auramusic.playback.VlcPlayerManager.PlayerListener {
                 override fun onProgress(position: Long, duration: Long) {
                     if (!isUsingVlcPlayer) return
                     val state = _playbackState.value
@@ -294,6 +538,7 @@ class OnlinePlaybackManager(
                 }
 
                 override fun onPlaybackState(isPlaying: Boolean) {
+                    refreshMuteMonitor()
                     if (!isUsingVlcPlayer) return
                     if (isPlaying) {
                         isTransitioning = false
@@ -305,6 +550,7 @@ class OnlinePlaybackManager(
                 }
 
                 override fun onFailure() {
+                    refreshMuteMonitor()
                     if (!isUsingVlcPlayer) return
                     isTransitioning = false
                     _playbackState.update { it.copy(isPlaying = false, isBuffering = false,
@@ -332,7 +578,7 @@ class OnlinePlaybackManager(
                             runCatching { listener.onSongEnded(endedSong) }.getOrDefault(false)
                         }
                         if (!consumed) {
-                            vlcPlayerManager.play(endedSong.streamUrl, 0L)
+                            vlcPlayerManager.play(endedSong.streamUrl, 0L, endedSong.lossless(), com.aman.auramusic.playback.VlcPlayerManager.Owner.ONLINE)
                         }
                         return
                     }
@@ -404,6 +650,7 @@ class OnlinePlaybackManager(
                 }
 
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    refreshMuteMonitor()
                     if (isUsingIFramePlayer || isUsingVlcPlayer) return
                     Log.d("AuraPlaybackDebug", "ExoPlayer onIsPlayingChanged: isPlaying=$isPlaying, isTransitioning=$isTransitioning")
                     _playbackState.update { it.copy(isPlaying = isPlaying) }
@@ -515,6 +762,7 @@ class OnlinePlaybackManager(
         context = context,
         listener = object : YouTubeIFramePlayer.PlayerListener {
             override fun onPlaybackStateChanged(isPlaying: Boolean, isBuffering: Boolean) {
+                refreshMuteMonitor()
                 if (!isUsingIFramePlayer) return
                 Log.d("AuraPlaybackDebug", "YouTubeIFrame onPlaybackStateChanged: isPlaying=$isPlaying, isBuffering=$isBuffering, isTransitioning=$isTransitioning")
                 if (isPlaying) {
@@ -583,6 +831,8 @@ class OnlinePlaybackManager(
 
     init {
         applyEffects()
+        val storedEngine = StreamingEngine.fromStorage(options.getString("streaming_engine", null))
+        _playbackState.update { it.copy(selectedEngine = storedEngine) }
         audioRoutes.registerAudioDeviceCallback(routes, android.os.Handler(android.os.Looper.getMainLooper()))
         options.registerOnSharedPreferenceChangeListener(preferenceListener)
         if (options.getBoolean("remember",false)) {
@@ -614,12 +864,7 @@ class OnlinePlaybackManager(
                     Queue.addToQueue(extra.map { Queue.createTrack(it) })
             }
         }
-        com.aman.auramusic.playback.PlaybackQueueCoordinator.addEngineSyncListener { tracks ->
-            val onlineTracks = tracks.mapNotNull { it.onlineSong ?: it.song.toOnlineSong() }
-            val curId = _playbackState.value.currentSong?.id
-            val newIdx = if (curId != null) onlineTracks.indexOfFirst { it.id == curId } else -1
-            _playbackState.update { it.copy(queue = onlineTracks, queueIndex = newIdx) }
-        }
+        com.aman.auramusic.playback.PlaybackQueueCoordinator.addEngineSyncListener(engineSyncListener)
         scope.launch {
             com.aman.auramusic.playback.PlaybackQueueCoordinator.isShuffledFlow.collect { shuffled ->
                 saveModes()
@@ -644,11 +889,66 @@ class OnlinePlaybackManager(
         !(options.getBoolean("noRepeatMore",true) && Queue.repeatMode.name == "ALL")
 
     fun setStreamingEngine(engine: StreamingEngine) {
-        _playbackState.update { it.copy(selectedEngine = engine) }
+        val canonical = engine.canonical()
+        options.edit().putString("streaming_engine", canonical.name).apply()
+        _playbackState.update { it.copy(selectedEngine = canonical) }
+    }
+
+    internal fun notifyLocalPlaybackState(isPlaying: Boolean) {
+        refreshMuteMonitor()
+        if (!isPlaying) return
+    }
+
+    internal fun deactivateForLocalPlayback() {
+        routeRequestToken++
+        transferJob?.cancel()
+        playGeneration++
+        playJob?.cancel()
+        preloadJob?.cancel()
+        fadeInJob?.cancel()
+        lyricsJob?.cancel()
+        stopProgressTracker()
+        isTransitioning = false
+        isUsingIFramePlayer = false
+        isUsingVlcPlayer = false
+        runCatching { exoPlayer.pause() }
+        runCatching { youTubeIFramePlayer.pause() }
+        _playbackState.update { it.copy(isPlaying = false, isBuffering = false) }
+        refreshMuteMonitor()
+    }
+
+    private fun refreshMuteMonitor() {
+        val anyPlaying = exoPlayer.isPlaying || vlcPlayerManager.isPlaying() ||
+            (isUsingIFramePlayer && _playbackState.value.isPlaying)
+        if (!anyPlaying || !options.getBoolean("mute", false)) {
+            muteMonitorJob?.cancel()
+            muteMonitorJob = null
+            return
+        }
+        if (muteMonitorJob?.isActive == true) return
+        muteMonitorJob = scope.launch {
+            while (isActive) {
+                val playingNow = exoPlayer.isPlaying || vlcPlayerManager.isPlaying() ||
+                    (isUsingIFramePlayer && _playbackState.value.isPlaying)
+                if (!playingNow || !options.getBoolean("mute", false)) break
+                if (audioRoutes.getStreamVolume(AudioManager.STREAM_MUSIC) == 0) {
+                    if (vlcPlayerManager.activeOwner == com.aman.auramusic.playback.VlcPlayerManager.Owner.LOCAL &&
+                        vlcPlayerManager.isPlaying()
+                    ) {
+                        vlcPlayerManager.pause()
+                    } else {
+                        pause()
+                    }
+                    break
+                }
+                delay(250)
+            }
+        }
     }
 
     fun applyPlaybackSettings(skipSilence: Boolean, gapless: Boolean, crossfade: Boolean) {
         exoPlayer.skipSilenceEnabled = skipSilence
+        options.edit().putBoolean("skip_silence", skipSilence).apply()
         gaplessEnabled = gapless
         crossfadeEnabled = crossfade
         if (!crossfade) { fadeInJob?.cancel(); exoPlayer.volume = 1f }
@@ -677,7 +977,7 @@ class OnlinePlaybackManager(
                 activePlayerType = "VLC (Fallback)"
             )
         }
-        vlcPlayerManager.play(song.streamUrl, resumePosMs)
+        vlcPlayerManager.play(song.streamUrl, resumePosMs, song.lossless(), com.aman.auramusic.playback.VlcPlayerManager.Owner.ONLINE)
     }
 
     private suspend fun detectLocalAudioMime(uri: android.net.Uri): String? =
@@ -756,6 +1056,8 @@ class OnlinePlaybackManager(
 
     fun prepareSong(song: OnlineSong, initialPositionMs: Long = 0L, initialQueue: List<OnlineSong> = emptyList()) {
         if (localOnly && !song.isOfflinePlayable()) return
+        losslessTrack = song.lossless()
+        applyEffects()
         hasStartedPlaybackForCurrentSong = false
         isUsingIFramePlayer = (song.source == AudioSource.YOUTUBE && !song.isOfflinePlayable())
         val finalQueue = if (localOnly) initialQueue.filter { it.isOfflinePlayable() }.ifEmpty { listOf(song) } else if (initialQueue.isNotEmpty()) initialQueue else listOf(song)
@@ -811,6 +1113,8 @@ class OnlinePlaybackManager(
             playSong(song, newQueue.filter { it.isOfflinePlayable() }.ifEmpty { listOf(song) }, startPositionMs)
             return
         }
+        losslessTrack = song.lossless()
+        applyEffects()
         Log.d("AuraPlaybackDebug", "OnlinePlaybackManager.playSong: ${song.title} (${song.id}), source=${song.source}, startPositionMs=$startPositionMs")
         if (newQueue.isNotEmpty()) {
             com.aman.auramusic.playback.PlaybackQueueCoordinator.setQueueOnline(newQueue, current = song)
@@ -937,7 +1241,7 @@ class OnlinePlaybackManager(
             if (downloadedUri != null) {
                 isUsingIFramePlayer = false
                 isUsingVlcPlayer = false
-                vlcPlayerManager.pause()
+                vlcPlayerManager.pauseIfOwner(com.aman.auramusic.playback.VlcPlayerManager.Owner.ONLINE)
                 youTubeIFramePlayer.pause()
 
                 val offlineSong = song.copy(
@@ -987,6 +1291,8 @@ class OnlinePlaybackManager(
                 val effectiveSong = if (isAlac) {
                     song.copy(format = "ALAC", audioCodec = "Apple Lossless (ALAC)", bitrate = "Lossless")
                 } else song
+                losslessTrack = effectiveSong.lossless()
+                applyEffects()
                 val useExo = initialUseExo && !isAlac
                 Log.d("AuraPlaybackDebug", "Local track routing: title=${effectiveSong.title}, probedMime=$probedMime, useExo=$useExo")
                 isUsingIFramePlayer = false
@@ -994,7 +1300,7 @@ class OnlinePlaybackManager(
 
                 if (useExo) {
                     isUsingVlcPlayer = false
-                    vlcPlayerManager.pause()
+                    vlcPlayerManager.pauseIfOwner(com.aman.auramusic.playback.VlcPlayerManager.Owner.ONLINE)
 
                     _playbackState.update {
                         it.copy(
@@ -1039,12 +1345,12 @@ class OnlinePlaybackManager(
                         )
                     }
 
-                    vlcPlayerManager.play(effectiveSong.streamUrl, startPositionMs)
+                    vlcPlayerManager.play(effectiveSong.streamUrl, startPositionMs, effectiveSong.lossless(), com.aman.auramusic.playback.VlcPlayerManager.Owner.ONLINE)
                 }
             } else if (song.source == AudioSource.JIOSAAVN) {
                 isUsingIFramePlayer = false
                 isUsingVlcPlayer = false
-                vlcPlayerManager.pause()
+                vlcPlayerManager.pauseIfOwner(com.aman.auramusic.playback.VlcPlayerManager.Owner.ONLINE)
                 youTubeIFramePlayer.pause()
 
                 val resolvedSong = repository.resolveStream(song, _playbackState.value.selectedBitrate.replace(" kbps", ""))
@@ -1081,8 +1387,8 @@ class OnlinePlaybackManager(
 
             } else {
                 isUsingVlcPlayer = false
-                vlcPlayerManager.pause()
-                val engine = _playbackState.value.selectedEngine
+                vlcPlayerManager.pauseIfOwner(com.aman.auramusic.playback.VlcPlayerManager.Owner.ONLINE)
+                val engine = _playbackState.value.selectedEngine.canonical()
 
                 when (engine) {
                     StreamingEngine.RIPLAY -> {
@@ -1439,8 +1745,6 @@ class OnlinePlaybackManager(
         progressJob?.cancel()
         progressJob = scope.launch {
             while (isActive) {
-                if (options.getBoolean("mute",false) && playbackState.value.isPlaying &&
-                    audioRoutes.getStreamVolume(AudioManager.STREAM_MUSIC) == 0) pause()
                 if (!isUsingIFramePlayer && !isUsingVlcPlayer) {
                     val currentPos = exoPlayer.currentPosition.coerceAtLeast(0L)
                     val lyrics = _playbackState.value.currentLyrics
@@ -1483,6 +1787,14 @@ class OnlinePlaybackManager(
     }
 
     fun release() {
+        eqPreview = null
+        routeRequestToken++
+        transferJob?.cancel()
+        muteMonitorJob?.cancel()
+        muteMonitorJob = null
+        outputTrack.clear()
+        localPlaybackActiveProvider = { false }
+        com.aman.auramusic.playback.PlaybackQueueCoordinator.removeEngineSyncListener(engineSyncListener)
         options.unregisterOnSharedPreferenceChangeListener(preferenceListener)
         audioRoutes.unregisterAudioDeviceCallback(routes)
         Log.d("AuraPlaybackDebug", "OnlinePlaybackManager.release() called")
@@ -1497,6 +1809,7 @@ class OnlinePlaybackManager(
         exoPlayer.release()
         vlcPlayerManager.release()
         youTubeIFramePlayer.release()
+        scope.cancel()
     }
 
     internal companion object {
@@ -1538,10 +1851,15 @@ class OnlinePlaybackManager(
 object OnlinePlaybackManagerHolder {
     @Volatile
     private var instance: OnlinePlaybackManager? = null
+    private val _instanceFlow = MutableStateFlow<OnlinePlaybackManager?>(null)
+    val instanceFlow: StateFlow<OnlinePlaybackManager?> = _instanceFlow.asStateFlow()
 
     @Synchronized
     fun get(context: Context): OnlinePlaybackManager {
-        return instance ?: OnlinePlaybackManager(context.applicationContext).also { instance = it }
+        return instance ?: OnlinePlaybackManager(context.applicationContext).also {
+            instance = it
+            _instanceFlow.value = it
+        }
     }
 
     @Synchronized
@@ -1551,6 +1869,7 @@ object OnlinePlaybackManagerHolder {
     fun releaseIfCreated() {
         val current = instance ?: return
         instance = null
+        _instanceFlow.value = null
         current.release()
     }
 }

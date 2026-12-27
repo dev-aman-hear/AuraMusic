@@ -21,35 +21,60 @@ internal data class AppleLyricsSettings(val size: String, val appleBlurEnabled: 
     val autoScrollEnabled = true
 }
 
-// LRC vocal markers carry the same singer distinction as Exhale's v1/v2 agents.
-private val singerTag = Regex("""^(?:\[(v[12]|male|female)\]|(v[12]|male|female|m|f)\s*[:：])\s*""", RegexOption.IGNORE_CASE)
+private val singerTag = Regex(
+    """(?i)^\s*(?:\[(?:verse\s*\d*:\s*|chorus:\s*|bridge:\s*|singer:\s*)?([^\]]{1,90})\]\s*[:：]?|([^:：]{1,80})\s*[:：])\s*"""
+)
+private val voiceId = Regex("""v(\d+)""")
+private val groupId = Regex("""v\d+(?:\s*[+,&]\s*v\d+)+""")
+private val sectionTag = Regex("""(?i)^\s*\[(?:verse\s*\d*|chorus|bridge|singer):""")
 
-internal fun List<LyricLine>.withVocalLanes(): List<LyricLine> {
+internal fun List<LyricLine>.withVocalLanes(artist: String = ""): List<LyricLine> {
+    val names = artist.lowercase().split(Regex("""\s*(?:[,;&]|\s+(?:feat\.?|ft\.?|and|x)\s+)\s*"""))
+        .map { it.trim() }.filter { it.isNotEmpty() }
+    val named = mutableMapOf<String, LyricVocalRole>()
     var singer = LyricVocalRole.MAIN
     return mapNotNull { line ->
+        if (line.role != LyricVocalRole.MAIN) return@mapNotNull line
         val marker = singerTag.find(line.text)
-        if (marker == null) return@mapNotNull if (singer == LyricVocalRole.MAIN) line else line.copy(role = singer)
-        singer = when (marker.groupValues.drop(1).first { it.isNotEmpty() }.lowercase()) {
-            "v2", "female", "f" -> LyricVocalRole.DUET_RIGHT
-            else -> LyricVocalRole.DUET_LEFT
+        val key = marker?.groupValues?.drop(1)?.firstOrNull { it.isNotBlank() }?.trim()?.lowercase().orEmpty()
+        val number = voiceId.matchEntire(key)?.groupValues?.get(1)?.toIntOrNull()
+        val role = when {
+            key.isBlank() -> null
+            key in listOf("both", "all", "together", "group", "duet", "v1000", "m+f", "f+m") ||
+                groupId.matches(key) -> LyricVocalRole.SHARED
+            key in listOf("bg", "background", "backing") -> LyricVocalRole.BACKGROUND
+            number != null -> if (number % 2 == 0) LyricVocalRole.DUET_RIGHT else LyricVocalRole.DUET_LEFT
+            key in listOf("m", "male", "singer 1", "voice 1") -> LyricVocalRole.DUET_LEFT
+            key in listOf("f", "female", "singer 2", "voice 2") -> LyricVocalRole.DUET_RIGHT
+            key in names || key in named || sectionTag.containsMatchIn(line.text) -> named.getOrPut(key) {
+                if (named.size % 2 == 0) LyricVocalRole.DUET_LEFT else LyricVocalRole.DUET_RIGHT
+            }
+            else -> null
         }
+        if (marker == null || role == null) return@mapNotNull line.copy(role = singer)
         val body = line.text.drop(marker.value.length)
+        if (body.isBlank() || role == LyricVocalRole.DUET_LEFT || role == LyricVocalRole.DUET_RIGHT) singer = role
         if (body.isBlank()) return@mapNotNull null
-        val words = line.words.mapIndexedNotNull { index, word ->
-            if (index != 0) word else singerTag.replaceFirst(word.text, "").takeIf { it.isNotBlank() }?.let { word.copy(text = it) }
+        // A provider may place a label before the word timestamps or inside them.
+        var remove = if (line.words.joinToString(" ") { it.text } == line.text) marker.value.length else 0
+        val words = line.words.mapNotNull { word ->
+            if (remove == 0) return@mapNotNull word
+            val text = word.text.drop(remove)
+            remove = (remove - word.text.length - 1).coerceAtLeast(0)
+            text.takeIf { it.isNotBlank() }?.let { word.copy(text = it) }
         }
-        line.copy(text = body, role = singer, words = words)
+        line.copy(text = body, role = role, words = words)
     }
 }
 
 internal fun SongLyrics.appleLines(durationMs: Long): List<LyricLine> {
-    if (lines.isEmpty()) return plainLyrics.orEmpty().lines().map { LyricLine(0L, 0L, it) }.withVocalLanes()
+    if (lines.isEmpty()) return plainLyrics.orEmpty().lines().map { LyricLine(0L, 0L, it) }.withVocalLanes(artistName)
     return lines.mapIndexed { index, line ->
         val end = line.endMs.takeIf { it > line.startMs } ?: lines.getOrNull(index + 1)?.startMs ?: durationMs
         val prefix = line.singerPrefix?.takeIf { singerTag.matches(it) }.orEmpty()
         LyricLine(line.startMs, end.coerceAtLeast(line.startMs), prefix + line.lineText,
             words = line.words.map { LyricWord(it.startMs, it.endMs, it.text) })
-    }.withVocalLanes()
+    }.withVocalLanes(artistName)
 }
 
 @Composable

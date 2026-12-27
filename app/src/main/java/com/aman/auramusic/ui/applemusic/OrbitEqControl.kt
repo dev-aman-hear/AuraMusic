@@ -95,6 +95,8 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
@@ -365,6 +367,13 @@ private class OrbitEqState(initial: OrbitLayout) {
         return enteredCenter || reachedRim
     }
 
+    suspend fun cancelDrag() {
+        satellite.stop()
+        dragTarget = null
+        dragging = false
+        draggingPole = false
+    }
+
     suspend fun endDrag(final: OrbitPosition) {
         satellite.snapTo(Offset(final.tilt, final.contour))
         dragTarget = null
@@ -378,55 +387,87 @@ internal fun OrbitEqualizerControl(
     enabled: Boolean,
     tokens: ThemeTokens,
     onApply: (bands10: List<Int>, layout: OrbitLayout) -> Unit,
-    onAuditionFlat: (flat: Boolean, restoreBands: List<Int>) -> Unit,
+    onPreview: (bands10: List<Int>, preampDb: Float) -> Unit = { _, _ -> },
+    onClearPreview: () -> Unit = {},
+    onAuditionFlat: (flat: Boolean) -> Unit,
     onSavePreset: (bands10: List<Int>, layout: OrbitLayout) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
+    val latestEnabled by rememberUpdatedState(enabled)
     val latestApply by rememberUpdatedState(onApply)
+    val latestPreview by rememberUpdatedState(onPreview)
+    val latestClearPreview by rememberUpdatedState(onClearPreview)
     val latestAuditionFlat by rememberUpdatedState(onAuditionFlat)
     val orbit = remember { OrbitEqState(initialLayout) }
+    var glideJob by remember { mutableStateOf<Job?>(null) }
+
+    fun cancelGlide() {
+        glideJob?.cancel()
+        glideJob = null
+    }
 
     fun commit(position: OrbitPosition) {
+        if (!latestEnabled) return
         val angles = orbit.poleAngles
         val result = OrbitEqMath.shape(position, angles)
         latestApply(result.bandGains10, OrbitLayout(angles, position))
     }
 
     fun glideTo(position: OrbitPosition) {
-        scope.launch { commit(orbit.glideTo(position)) }
+        if (!latestEnabled) return
+        cancelGlide()
+        glideJob = scope.launch {
+            try {
+                val landed = orbit.glideTo(position)
+                if (latestEnabled) commit(landed)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            }
+        }
+    }
+
+    LaunchedEffect(enabled) {
+        if (!enabled) {
+            cancelGlide()
+            orbit.comparing = false
+            orbit.cancelDrag()
+            latestClearPreview()
+        }
     }
 
     LaunchedEffect(orbit) {
-        snapshotFlow { if (orbit.moving) orbit.layoutNow() else null }
+        snapshotFlow { if (latestEnabled && orbit.moving) orbit.layoutNow() else null }
             .filterNotNull()
             .distinctUntilChanged()
             .collect { layout ->
-                val result = OrbitEqMath.shape(layout.puck, layout.poleAngles)
-                latestApply(result.bandGains10, layout)
+                if (!orbit.comparing) {
+                    val result = OrbitEqMath.shape(layout.puck, layout.poleAngles)
+                    latestPreview(result.bandGains10, result.preampDb)
+                }
             }
     }
 
     var hasAuditioned by remember { mutableStateOf(false) }
-    LaunchedEffect(orbit.comparing) {
-        if (orbit.comparing) {
+    LaunchedEffect(orbit.comparing, enabled) {
+        if (enabled && orbit.comparing) {
             hasAuditioned = true
-            val currentBands = OrbitEqMath.shape(orbit.positionNow(), orbit.poleAngles).bandGains10
-            latestAuditionFlat(true, currentBands)
+            latestAuditionFlat(true)
         } else if (hasAuditioned) {
             hasAuditioned = false
-            val currentBands = OrbitEqMath.shape(orbit.positionNow(), orbit.poleAngles).bandGains10
-            latestAuditionFlat(false, currentBands)
+            latestAuditionFlat(false)
         }
     }
 
     DisposableEffect(orbit) {
         onDispose {
-            if (orbit.comparing) {
-                val currentBands = OrbitEqMath.shape(orbit.positionNow(), orbit.poleAngles).bandGains10
-                latestAuditionFlat(false, currentBands)
+            cancelGlide()
+            if (hasAuditioned || orbit.comparing) {
+                hasAuditioned = false
+                latestAuditionFlat(false)
             }
+            latestClearPreview()
         }
     }
 
@@ -444,33 +485,50 @@ internal fun OrbitEqualizerControl(
             position = live,
             poleAngles = poleAngles,
             accent = accent,
+            enabled = enabled,
             active = enabled || orbit.dragging,
             dragging = orbit.dragging,
             tokens = tokens,
             onPole = ::glideTo,
             onDragStart = {
+                if (!latestEnabled) return@OrbitField
+                cancelGlide()
                 orbit.beginDrag()
                 scope.launch { orbit.stopGlide() }
             },
             onDrag = { target ->
+                if (!latestEnabled) return@OrbitField
                 if (orbit.dragTo(target)) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             },
             onDragEnd = {
                 val final = orbit.positionNow()
-                commit(final)
+                if (latestEnabled) commit(final)
                 scope.launch { orbit.endDrag(final) }
+            },
+            onDragCancel = {
+                scope.launch { orbit.cancelDrag() }
+                latestClearPreview()
             },
             onNudge = { dx, dy -> glideTo(OrbitPosition(live.tilt + dx, live.contour + dy)) },
             onPoleDragStart = { pole ->
+                if (!latestEnabled) return@OrbitField
+                cancelGlide()
                 orbit.beginPoleDrag(pole)
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             },
-            onPoleDrag = orbit::movePole,
+            onPoleDrag = { pole, degrees ->
+                if (latestEnabled) orbit.movePole(pole, degrees)
+            },
             onPoleDragEnd = {
                 orbit.endPoleDrag()
-                commit(orbit.positionNow())
+                if (latestEnabled) commit(orbit.positionNow())
+            },
+            onPoleDragCancel = {
+                orbit.endPoleDrag()
+                latestClearPreview()
             },
             onResetPoles = {
+                if (!latestEnabled) return@OrbitField
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                 orbit.resetPoles()
                 commit(orbit.positionNow())
@@ -510,7 +568,7 @@ internal fun OrbitEqualizerControl(
                 icon = Icons.Rounded.FilterCenterFocus,
                 accent = accent,
                 tokens = tokens,
-                enabled = shaped,
+                enabled = enabled && shaped,
                 active = false,
                 modifier = Modifier.weight(1f),
                 onClick = { glideTo(OrbitPosition.Center) }
@@ -522,7 +580,7 @@ internal fun OrbitEqualizerControl(
                 enabled = enabled && shaped,
                 comparing = orbit.comparing,
                 modifier = Modifier.weight(1f),
-                onComparing = { orbit.comparing = it }
+                onComparing = { if (latestEnabled) orbit.comparing = it }
             )
         }
 
@@ -551,6 +609,7 @@ private fun OrbitField(
     position: OrbitPosition,
     poleAngles: List<Float>,
     accent: Color,
+    enabled: Boolean,
     active: Boolean,
     dragging: Boolean,
     tokens: ThemeTokens,
@@ -558,10 +617,12 @@ private fun OrbitField(
     onDragStart: () -> Unit,
     onDrag: (OrbitPosition) -> Unit,
     onDragEnd: () -> Unit,
+    onDragCancel: () -> Unit,
     onNudge: (Float, Float) -> Unit,
     onPoleDragStart: (Int) -> Unit,
     onPoleDrag: (Int, Float) -> Unit,
     onPoleDragEnd: () -> Unit,
+    onPoleDragCancel: () -> Unit,
     onResetPoles: () -> Unit
 ) {
     val halo by animateFloatAsState(
@@ -572,6 +633,7 @@ private fun OrbitField(
     val latestStart by rememberUpdatedState(onDragStart)
     val latestDrag by rememberUpdatedState(onDrag)
     val latestEnd by rememberUpdatedState(onDragEnd)
+    val latestCancel by rememberUpdatedState(onDragCancel)
     val latestTap by rememberUpdatedState(onPole)
     val latestPosition by rememberUpdatedState(position)
     val latestAngles by rememberUpdatedState(poleAngles)
@@ -594,11 +656,13 @@ private fun OrbitField(
             .fillMaxWidth()
             .aspectRatio(1f)
             .orbitPadGestures(
+                enabled = enabled,
                 position = { latestPosition },
                 onTap = { latestTap(it) },
                 onStart = { latestStart() },
                 onDrag = { latestDrag(it) },
-                onEnd = { latestEnd() }
+                onEnd = { latestEnd() },
+                onCancel = { latestCancel() }
             )
     ) {
         Canvas(
@@ -609,16 +673,18 @@ private fun OrbitField(
                 .semantics {
                     contentDescription = "Orbit equalizer field"
                     stateDescription = stateText
-                    customActions = labels.indices.map { pole ->
-                        val dir = OrbitEqMath.poleDirection(poleAngles[pole])
-                        CustomAccessibilityAction(labels[pole]) {
-                            onNudge(dir.tilt * ORBIT_NUDGE, dir.contour * ORBIT_NUDGE)
-                            true
-                        }
-                    } + listOf(
-                        CustomAccessibilityAction("Center") { onPole(OrbitPosition.Center); true },
-                        CustomAccessibilityAction("Reset poles") { onResetPoles(); true }
-                    )
+                    if (enabled) {
+                        customActions = labels.indices.map { pole ->
+                            val dir = OrbitEqMath.poleDirection(poleAngles[pole])
+                            CustomAccessibilityAction(labels[pole]) {
+                                onNudge(dir.tilt * ORBIT_NUDGE, dir.contour * ORBIT_NUDGE)
+                                true
+                            }
+                        } + listOf(
+                            CustomAccessibilityAction("Center") { onPole(OrbitPosition.Center); true },
+                            CustomAccessibilityAction("Reset poles") { onResetPoles(); true }
+                        )
+                    }
                 }
         ) {
             drawOrbitField(
@@ -636,6 +702,7 @@ private fun OrbitField(
             OrbitPoleLabel(
                 label = label,
                 color = tokens.secondaryText,
+                enabled = enabled,
                 angle = { latestAngles[pole] },
                 stack = { latestAngles.take(pole).count { orbitAngularGap(it, latestAngles[pole]) < ORBIT_LABEL_GAP_DEGREES } },
                 maxWidth = if (vertical) 150.dp else 90.dp,
@@ -644,19 +711,23 @@ private fun OrbitField(
                 onReset = onResetPoles,
                 onDragStart = { onPoleDragStart(pole) },
                 onDrag = { degrees -> onPoleDrag(pole, degrees) },
-                onDragEnd = onPoleDragEnd
+                onDragEnd = onPoleDragEnd,
+                onDragCancel = onPoleDragCancel
             )
         }
     }
 }
 
 private fun Modifier.orbitPadGestures(
+    enabled: Boolean,
     position: () -> OrbitPosition,
     onTap: (OrbitPosition) -> Unit,
     onStart: () -> Unit,
     onDrag: (OrbitPosition) -> Unit,
-    onEnd: () -> Unit
-): Modifier = pointerInput(Unit) {
+    onEnd: () -> Unit,
+    onCancel: () -> Unit
+): Modifier = pointerInput(enabled) {
+    if (!enabled) return@pointerInput
     awaitEachGesture {
         val down = awaitFirstDown()
         val inset = ORBIT_FIELD_INSET.toPx()
@@ -686,14 +757,22 @@ private fun Modifier.orbitPadGestures(
         }
         down.consume()
         onStart()
+        var cancelled = false
         while (true) {
             val event = awaitPointerEvent()
-            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-            if (!change.pressed) break
+            val change = event.changes.firstOrNull { it.id == down.id }
+            if (change == null) {
+                cancelled = true
+                break
+            }
+            if (!change.pressed) {
+                if (change.isConsumed) cancelled = true
+                break
+            }
             change.consume()
             onDrag(unit(change.position))
         }
-        onEnd()
+        if (cancelled) onCancel() else onEnd()
     }
 }
 
@@ -769,7 +848,7 @@ private fun OrbitResponseCurve(
         val fill = Path()
         for (i in responseDb.indices) {
             val x = if (responseDb.size > 1) i.toFloat() / (responseDb.size - 1) * size.width else 0f
-            val db = (responseDb[i] + preampDb * 0.2f).coerceIn(-maxDb, maxDb)
+            val db = (responseDb[i] + preampDb).coerceIn(-maxDb, maxDb)
             val y = midY - (db / maxDb) * (size.height * 0.44f)
             if (i == 0) {
                 line.moveTo(x, y)
@@ -838,6 +917,7 @@ private fun Modifier.orbitRingAnchor(angle: () -> Float, stack: () -> Int, slot:
 private fun OrbitPoleLabel(
     label: String,
     color: Color,
+    enabled: Boolean,
     angle: () -> Float,
     stack: () -> Int,
     maxWidth: Dp,
@@ -846,19 +926,22 @@ private fun OrbitPoleLabel(
     onReset: () -> Unit,
     onDragStart: () -> Unit,
     onDrag: (Float) -> Unit,
-    onDragEnd: () -> Unit
+    onDragEnd: () -> Unit,
+    onDragCancel: () -> Unit
 ) {
     val slot = remember { OrbitRingSlot() }
     val latestDragStart by rememberUpdatedState(onDragStart)
     val latestDrag by rememberUpdatedState(onDrag)
     val latestDragEnd by rememberUpdatedState(onDragEnd)
+    val latestDragCancel by rememberUpdatedState(onDragCancel)
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .fillMaxSize()
             .orbitRingAnchor(angle, stack, slot)
             .sizeIn(minWidth = 48.dp, minHeight = 48.dp, maxWidth = maxWidth)
-            .pointerInput(Unit) {
+            .pointerInput(enabled) {
+                if (!enabled) return@pointerInput
                 var startPole = 0f
                 var startFinger = Offset.Zero
                 detectDragGestures(
@@ -868,13 +951,14 @@ private fun OrbitPoleLabel(
                         latestDragStart()
                     },
                     onDragEnd = { latestDragEnd() },
-                    onDragCancel = { latestDragEnd() }
+                    onDragCancel = { latestDragCancel() }
                 ) { change, _ ->
                     change.consume()
                     latestDrag(orbitDraggedPoleAngle(startPole, startFinger, slot.fieldOffset(change.position)))
                 }
             }
             .combinedClickable(
+                enabled = enabled,
                 role = Role.Button,
                 onLongClickLabel = resetLabel,
                 onLongClick = onReset,
@@ -884,11 +968,13 @@ private fun OrbitPoleLabel(
                 val degrees = angle()
                 progressBarRangeInfo = ProgressBarRangeInfo(degrees, 0f..360f)
                 stateDescription = "${degrees.roundToInt()}°"
-                setProgress { target ->
-                    latestDragStart()
-                    latestDrag(target)
-                    latestDragEnd()
-                    true
+                if (enabled) {
+                    setProgress { target ->
+                        latestDragStart()
+                        latestDrag(target)
+                        latestDragEnd()
+                        true
+                    }
                 }
             }
     ) {

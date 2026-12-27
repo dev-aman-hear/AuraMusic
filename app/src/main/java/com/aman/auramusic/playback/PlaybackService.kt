@@ -78,6 +78,7 @@ class PlaybackService : Service() {
 
     private var isTaskRemoved = false
     private var isInForeground = false
+    private var localPlayerListener: VlcPlayerManager.PlayerListener? = null
     private var sleepTimerJob: Job? = null
     @Volatile private var sleepAtTrackEnd = false
     private val _sleepTimerEndTimeMs = MutableStateFlow<Long?>(null)
@@ -150,13 +151,15 @@ class PlaybackService : Service() {
     }
 
     fun setPreferredAudioDevice(deviceId: Int?) {
-        if (::playerManager.isInitialized) {
+        if (::onlinePlaybackManager.isInitialized) {
+            onlinePlaybackManager.setPreferredAudioDevice(deviceId)
+        } else if (::playerManager.isInitialized) {
             playerManager.setPreferredAudioDevice(deviceId)
         }
     }
 
     fun isAnyPlaybackActive(): Boolean {
-        val isLocalActive = ::playerManager.isInitialized && (playerManager.isPlaying() || playerManager.isTransitioning)
+        val isLocalActive = !isOnlinePlaybackActive && ::playerManager.isInitialized && (playerManager.isPlaying() || playerManager.isTransitioning)
         val isOnlineActive = isOnlinePlaybackActive && (isOnlinePlaying || (::onlinePlaybackManager.isInitialized && (onlinePlaybackManager.playbackState.value.isBuffering || onlinePlaybackManager.isTransitioning)))
         return isLocalActive || isOnlineActive
     }
@@ -191,7 +194,7 @@ class PlaybackService : Service() {
             currentOnlinePosition = 0L
             currentOnlineDuration = (song.durationSeconds * 1000L).coerceAtLeast(0L)
             cachedOnlineLyrics = emptyList()
-            playerManager.pause()
+            playerManager.pauseIfOwner(VlcPlayerManager.Owner.LOCAL)
             setupOnlineActions()
             updateOnlinePlaybackState(song, isPlaying = true, positionMs = 0L, durationMs = currentOnlineDuration)
         }
@@ -207,11 +210,8 @@ class PlaybackService : Service() {
             } else if (!isAnyPlaybackActive()) {
                 releaseWakeLock()
             }
-            if (!isPlaying && !playerManager.isPlaying() && isTaskRemoved) {
-                val onlineState = if (::onlinePlaybackManager.isInitialized) onlinePlaybackManager.playbackState.value else null
-                val isOnlineActive = isOnlinePlaybackActive &&
-                    (isOnlinePlaying || onlineState?.isPlaying == true || onlineState?.isBuffering == true || onlinePlaybackManager.isTransitioning)
-                if (!isOnlineActive) stopSelf()
+            if (!isPlaying && !isAnyPlaybackActive() && isTaskRemoved) {
+                stopSelf()
             }
         }
 
@@ -247,11 +247,12 @@ class PlaybackService : Service() {
     override fun onCreate() {
         super.onCreate()
         currentInstance = this
-        playerManager = VlcPlayerManager(this)
         notificationManager = PlaybackNotificationManager(this)
         userRepository = UserPreferencesRepository(this)
-        // Share the online player with the UI, but keep its lifetime tied to this service.
+        // Share the online player and its single VlcPlayerManager/MediaSession with the UI.
         onlinePlaybackManager = OnlinePlaybackManagerHolder.get(this)
+        onlinePlaybackManager.localPlaybackActiveProvider = { currentSong != null && !isOnlinePlaybackActive }
+        playerManager = onlinePlaybackManager.vlcPlayerManager
         onlinePlaybackManager.addListener(onlinePlayerListener)
         
         PlaybackQueueCoordinator.registerDispatcher(object : PlaybackDispatcher {
@@ -262,11 +263,11 @@ class PlaybackService : Service() {
                 this@PlaybackService.isOnlinePlaybackActive = true
                 this@PlaybackService.currentOnlineSong = onlineSong
                 this@PlaybackService.currentSong = null
-                this@PlaybackService.playerManager.pause()
+                this@PlaybackService.playerManager.pauseIfOwner(VlcPlayerManager.Owner.LOCAL)
                 onlinePlaybackManager.playSong(onlineSong, startPositionMs = startPositionMs)
             }
             override fun pauseLocal() {
-                this@PlaybackService.playerManager.pause()
+                this@PlaybackService.playerManager.pauseIfOwner(VlcPlayerManager.Owner.LOCAL)
             }
             override fun pauseOnline() {
                 onlinePlaybackManager.pause()
@@ -310,11 +311,12 @@ class PlaybackService : Service() {
             }
         }
 
-        playerManager.addListener(object : VlcPlayerManager.PlayerListener {
+        val listener = object : VlcPlayerManager.PlayerListener {
             override fun onProgress(position: Long, duration: Long) = Unit
 
             override fun onPlaybackState(isPlaying: Boolean) {
                 Log.d("AuraPlaybackDebug", "PlaybackService onPlaybackState: isPlaying=$isPlaying, isTransitioning=${playerManager.isTransitioning}, currentSong=${currentSong?.title}")
+                onlinePlaybackManager.notifyLocalPlaybackState(isPlaying)
                 if (isPlaying) {
                     acquireWakeLock()
                 } else if (!isAnyPlaybackActive()) {
@@ -343,7 +345,9 @@ class PlaybackService : Service() {
                 Log.d("AuraPlaybackDebug", "PlaybackService onEnd: currentSong=${currentSong?.title}")
                 handlePlaybackEnd()
             }
-        })
+        }
+        localPlayerListener = listener
+        playerManager.addListener(VlcPlayerManager.Owner.LOCAL, listener)
     }
 
     private var retryJob: Job? = null
@@ -393,20 +397,37 @@ class PlaybackService : Service() {
 
     fun play(song: Song) {
         Log.d("AuraPlaybackDebug", "play() called for: ${song.title} (${song.id})")
-        if (isOnlinePlaybackActive) {
-            isOnlinePlaybackActive = false
-            currentOnlineSong = null
+        isOnlinePlaybackActive = false
+        currentOnlineSong = null
+        isOnlinePlaying = false
+        if (::onlinePlaybackManager.isInitialized) {
+            onlinePlaybackManager.deactivateForLocalPlayback()
         }
         setupActions()
         currentSong = song
         PlaybackQueueCoordinator.setCurrentLocalSong(song)
-        playerManager.play(song.filePath)
+        playerManager.play(
+            song.filePath,
+            lossless = com.aman.auramusic.online.player.losslessAudio(song.filePath, song.mimeType),
+            owner = VlcPlayerManager.Owner.LOCAL
+        )
         startAsForeground(song, true)
     }
 
     fun prepare(song: Song, positionMs: Long) {
+        isOnlinePlaybackActive = false
+        currentOnlineSong = null
+        isOnlinePlaying = false
+        if (::onlinePlaybackManager.isInitialized) {
+            onlinePlaybackManager.deactivateForLocalPlayback()
+        }
         currentSong = song
-        playerManager.prepare(song.filePath, positionMs)
+        playerManager.prepare(
+            song.filePath,
+            positionMs,
+            com.aman.auramusic.online.player.losslessAudio(song.filePath, song.mimeType),
+            owner = VlcPlayerManager.Owner.LOCAL
+        )
     }
 
     fun startOnlinePlayback(
@@ -425,7 +446,7 @@ class PlaybackService : Service() {
         currentOnlineDuration = (song.durationSeconds * 1000L).coerceAtLeast(0L)
 
         // Stop offline player if running
-        playerManager.pause()
+        playerManager.pauseIfOwner(VlcPlayerManager.Owner.LOCAL)
 
         val displaySong = getOnlineDisplaySong(song) ?: song.toSong()
         cachedOnlineLyrics = lyricsRepository.getCachedLyrics(displaySong)
@@ -588,7 +609,7 @@ class PlaybackService : Service() {
                 updateOnlinePlaybackState(it, isPlaying = false, positionMs = currentOnlinePosition, durationMs = currentOnlineDuration)
             }
         }
-        if (playerManager.isPlaying()) {
+        if (playerManager.activeOwner == VlcPlayerManager.Owner.LOCAL && playerManager.isPlaying()) {
             playerManager.pause()
         }
         currentSong?.let { startAsForeground(it, false) }
@@ -894,11 +915,22 @@ class PlaybackService : Service() {
         notificationJob?.cancel()
         retryJob?.cancel()
         serviceScope.cancel()
+        localPlayerListener?.let {
+            if (::playerManager.isInitialized) playerManager.removeListener(it)
+            localPlayerListener = null
+        }
         if (::onlinePlaybackManager.isInitialized) {
             onlinePlaybackManager.removeListener(onlinePlayerListener)
+            onlinePlaybackManager.localPlaybackActiveProvider = { false }
             OnlinePlaybackManagerHolder.releaseIfCreated()
         }
-        playerManager.release()
+        if (currentInstance == this) {
+            PlaybackActionRegistry.onPlayPause = null
+            PlaybackActionRegistry.onNext = null
+            PlaybackActionRegistry.onPrevious = null
+            PlaybackActionRegistry.onSeekTo = null
+            PlaybackActionRegistry.onLyricToggle = null
+        }
         PlaybackQueueCoordinator.unregisterDispatcher()
         PlaybackQueueCoordinator.removeEngineSyncListener(queueSyncListener)
         if (currentInstance == this) {

@@ -66,7 +66,6 @@ internal object LocalLyricsLoader {
         song.lyrics?.takeIf { it.isNotBlank() }?.let { raw ->
             parseLyricsText(raw, song.title, song.artist, song.durationSeconds)?.let { return it }
         }
-        loadFromDiskCache(context, cacheKey)?.let { return it }
         if (context == null) return null
 
         val source = song.streamUrl.trim()
@@ -74,6 +73,7 @@ internal object LocalLyricsLoader {
         if (!resolvedPath.isNullOrBlank()) {
             readSidecarLrc(resolvedPath, song)?.let { return it }
         }
+        loadFromDiskCache(context, cacheKey)?.let { return it }
         readEmbeddedLyrics(context, source, resolvedPath, song)?.let { return it }
         return null
     }
@@ -86,6 +86,13 @@ internal object LocalLyricsLoader {
     ): SongLyrics? {
         val cleaned = raw.replace("\r\n", "\n").replace('\r', '\n').trim()
         if (cleaned.isBlank()) return null
+        if (cleaned.startsWith("<") && cleaned.contains("<tt")) {
+            return com.aman.auramusic.online.lyrics.parser.DuetTtml.parse(cleaned, title, artist, durationSeconds)
+        }
+        if (cleaned.contains('<') && cleaned.contains('>')) {
+            val enhanced = com.aman.auramusic.online.lyrics.parser.LrcParser.parse(cleaned, title, artist, durationSeconds)
+            if (enhanced.isWordSynced) return enhanced
+        }
         val lines = mutableListOf<LyricsLine>()
         for (rawLine in cleaned.lines()) {
             val matches = LRC_TIME_REGEX.findAll(rawLine).toList()
@@ -157,14 +164,18 @@ internal object LocalLyricsLoader {
             val parent = audioFile.parentFile ?: return null
             val base = audioFile.nameWithoutExtension
             val candidates = listOf(
+                File(parent, "$base.ttml"),
+                File(parent, "$base.TTML"),
                 File(parent, "$base.lrc"),
                 File(parent, "$base.LRC"),
                 File(parent, "$base.txt")
             )
-            val lyricFile = candidates.firstOrNull { it.exists() && it.isFile && it.length() in 1..MAX_LRC_BYTES }
-                ?: return null
-            val text = lyricFile.readText(Charsets.UTF_8)
-            parseLyricsText(text, song.title, song.artist, song.durationSeconds)
+            candidates.firstNotNullOfOrNull { file ->
+                if (!file.isFile || file.length() !in 1..MAX_LRC_BYTES) null
+                else runCatching {
+                    parseLyricsText(file.readText(Charsets.UTF_8), song.title, song.artist, song.durationSeconds)
+                }.getOrNull()
+            }
         }.getOrNull()
     }
 

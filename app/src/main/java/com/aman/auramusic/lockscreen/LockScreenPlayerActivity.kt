@@ -158,7 +158,8 @@ private fun LockScreenPlayerContent(
     onUnlock: () -> Unit
 ) {
     val context = LocalContext.current
-    val onlinePlaybackManager = remember { OnlinePlaybackManagerHolder.get(context) }
+    val holderManager by OnlinePlaybackManagerHolder.instanceFlow.collectAsStateWithLifecycle()
+    val onlinePlaybackManager = holderManager ?: remember(context) { OnlinePlaybackManagerHolder.get(context) }
     val onlinePlaybackState by onlinePlaybackManager.playbackState.collectAsStateWithLifecycle()
     val isOnlineActive = onlinePlaybackState.isPlaying || onlinePlaybackState.currentSong != null
 

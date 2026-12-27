@@ -60,7 +60,8 @@ internal fun AppleMusicDeck(
         label = "square-cover-scale")
     val pauseDepth = animateFloatAsState(if (!square && !track.isPlaying) 1f else 0f,
         spring(dampingRatio = .86f, stiffness = 170f), label = "hero-pause-depth")
-    val outputName = rememberAppleOutputName()
+    val activeOutput = rememberAppleOutput()
+    val outputName = activeOutput.label
     val lyricsPage = mode == PlayerSheetMode.LYRICS && hasLyrics
     var reading by remember(mode, hasLyrics) { mutableStateOf(false) }
     var touching by remember(mode) { mutableStateOf(false) }
@@ -410,7 +411,7 @@ internal fun AppleMusicDeck(
                         }
                     }
                     Box(Modifier.width(64.dp).height(44.dp), contentAlignment = Alignment.Center) {
-                        ExhaleOutput(outputName, output)
+                        ExhaleOutput(activeOutput, output)
                     }
                     Box(Modifier.align(Alignment.CenterEnd)) {
                         AppleDeckIcon(ExhaleIcons.Queue, "Queue", mode == PlayerSheetMode.QUEUE) {

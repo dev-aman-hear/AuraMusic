@@ -69,26 +69,10 @@ internal fun openAppleOutput(context: Context, fallback: () -> Unit) {
 }
 
 @Composable
-internal fun ExhaleOutput(route: String, click: () -> Unit) {
-    IconButton(click, Modifier.semantics { contentDescription = "Audio output" }) {
-        if (route == "Phone Speaker" || route == "Wired Headphones") {
-            Icon(if (route == "Phone Speaker") Icons.Rounded.PhoneAndroid else Icons.Rounded.Headphones,
-                null, Modifier.size(24.dp), tint = Color.White.copy(alpha = .82f))
-        } else Canvas(Modifier.size(24.dp)) {
-            val ink = Color.White.copy(alpha = .8f)
-            val unit = size.width / 24f
-            for (r in listOf(4f, 7.5f, 11f)) {
-                val radius = unit * r
-                drawArc(ink, 130f, 280f, false, center - Offset(radius, radius),
-                    androidx.compose.ui.geometry.Size(radius * 2, radius * 2), style = Stroke(1.7f * unit, cap = StrokeCap.Round))
-            }
-            drawPath(Path().apply {
-                moveTo(12f * unit, 11f * unit)
-                lineTo(5.8f * unit, 23f * unit)
-                lineTo(18.2f * unit, 23f * unit)
-                close()
-            }, ink)
-        }
+internal fun ExhaleOutput(route: AppleOutput, click: () -> Unit) {
+    IconButton(click) {
+        Icon(exhaleOutputIcon(route.label,route.type), "Audio output, " + route.label,
+            Modifier.size(24.dp), tint = Color.White.copy(alpha = .82f))
     }
 }
 

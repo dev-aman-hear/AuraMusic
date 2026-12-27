@@ -17,7 +17,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.WindowManager
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.*
 import androidx.compose.animation.expandVertically
@@ -117,7 +116,7 @@ private fun rememberExhaleOverlayGlassStyle(
 }
 
 @Composable
-private fun Modifier.exhaleOverlayGlass(
+internal fun Modifier.exhaleOverlayGlass(
     shape: Shape,
     backdrop: GlassBackdropState?,
     isDark: Boolean,
@@ -151,12 +150,11 @@ private fun Modifier.exhaleOverlayGlass(
     }
     val defaultFloor = if (isDark) 0.40f else 0.56f
     val resolvedFloor = minTintAlpha ?: defaultFloor
-    val topAlpha = if (transparentMode) {
-        0.16f
-    } else {
-        maxOf(config.opacity, resolvedFloor).coerceIn(if (minTintAlpha != null) 0.16f else 0.32f, 0.88f)
+    val topAlpha = when {
+        transparentMode -> .16f
+        else -> maxOf(config.opacity, resolvedFloor).coerceIn(if (minTintAlpha != null) .16f else .32f,.88f)
     }
-    val bottomAlpha = if (transparentMode) 0.12f else (topAlpha - 0.04f).coerceIn(0.14f, 0.84f)
+    val bottomAlpha = if (transparentMode) .12f else (topAlpha - .04f).coerceIn(.14f,.90f)
     val depthSheen = Brush.verticalGradient(
         0f to Color.White.copy(alpha = if (isDark) 0.08f else 0.22f),
         0.45f to Color.Transparent,
@@ -548,27 +546,19 @@ internal fun ExhaleGlassContextMenu(
     val scope = rememberCoroutineScope()
     val isDark = forceDark || ThemeProvider.tokens.isDark
     val enabled = studio.flag("g.popup", true)
-    val blur = if (enabled && studio.get("g.style") != 2) studio.get("g.blur", 15) else 0
-    val blurDp = if (enabled && studio.get("g.style") != 2) blur.coerceIn(6, 26).dp else 0.dp
-    val cornerRadius = if (exhaleQuickStyle) 40.dp else studio.get("g.round", 30).coerceIn(22, 36).dp
+    val glassStyle = rememberMenuGlassStyle(studio, enabled)
+    val blur = if (enabled) (glassStyle.blurDp ?: 15f).toInt() else 0
+    val cornerRadius = studio.get("g.round", if (exhaleQuickStyle) 40 else 30).coerceIn(22, 40).dp
     val shape = RoundedCornerShape(cornerRadius)
     val touched = remember { anchor ?: ExhaleMenuAnchor.lastTouch }
-    val rimStrength = if (exhaleQuickStyle) 0.42f else ((studio.get("g.highlight", 42) / 100f) * 0.95f).coerceIn(0.32f, 0.56f)
-    val glassStyle = rememberExhaleOverlayGlassStyle(
-        studio = studio,
-        enabled = enabled,
-        defaultBlurDp = if (exhaleQuickStyle) 15f else 22f,
-        lensHeightDp = 14f,
-        lensAmountDp = if (exhaleQuickStyle) 28f else 22f
-    )
 
     val primaryInk = if (isDark) Color.White else Color(0xFF111114)
     val secondaryInk = if (isDark) Color.White.copy(alpha = 0.66f) else Color(0xFF111114).copy(alpha = 0.62f)
     val hairline = if (isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.08f)
     val accentTint = if (isDark) Color(0xFFFF375F) else Color(0xFFFA2D48)
-    val destructiveTint = Color(0xFFFF453A)
+    val destructiveTint = if (isDark) Color(0xFFFF8582) else Color(0xFFB51B26)
 
-    val scrimColor = Color.Black.copy(alpha = if (isDark) 0.12f else 0.06f)
+    val scrimColor = Color.Black.copy(alpha = if (isDark) 0.25f else 0.14f)
 
     @Composable
     fun MenuHostContent(onBack: () -> Unit) {
@@ -682,15 +672,7 @@ internal fun ExhaleGlassContextMenu(
                             scaleY = revealScale
                             transformOrigin = TransformOrigin(originX, originY)
                         }
-                        .exhaleOverlayGlass(
-                            shape = shape,
-                            backdrop = backdrop,
-                            isDark = isDark,
-                            enabled = enabled,
-                            blurDp = blurDp,
-                            rimStrength = if (isDark) rimStrength else (rimStrength * 0.85f).coerceIn(0.30f, 0.52f),
-                            isDialog = false
-                        )
+                        .menuGlassPane(shape, backdrop, isDark, overPlayer = forceDark)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
@@ -936,7 +918,7 @@ internal fun ExhaleGlassContextMenu(
                         Text(
                             text = item.label,
                             color = tint,
-                            fontSize = if (exhaleQuickStyle) 14.sp else 14.5.sp,
+                            fontSize = 15.sp,
                             lineHeight = if (exhaleQuickStyle) 20.sp else TextUnit.Unspecified,
                             fontWeight = if (!exhaleQuickStyle && (rightAlignedIcons || item.selected)) FontWeight.Medium else FontWeight.Normal,
                             letterSpacing = if (exhaleQuickStyle) (-0.3).sp else (-0.2).sp,
@@ -999,14 +981,27 @@ private data class ExhaleOutputDeviceItem(
     val deviceId: Int,
     val label: String,
     val type: Int,
-    val isActive: Boolean,
-    val batteryLevel: Int? = null
+    val isActive: Boolean
 )
+
+internal fun resolveOutputSelection(
+    deviceIds: List<Int>,
+    preferredDeviceId: Int?,
+    activeDeviceId: Int?
+): Pair<Int?, Boolean> {
+    val showAutomatic = deviceIds.size > 1
+    val effectivePreferred = preferredDeviceId?.takeIf { it in deviceIds }
+    return if (showAutomatic) {
+        effectivePreferred to (effectivePreferred == null)
+    } else {
+        (effectivePreferred ?: activeDeviceId) to false
+    }
+}
 
 private val USB_AUDIO_REGEX = Regex("""\busb[ -]?audio\b""")
 
 @SuppressLint("MissingPermission")
-private fun readBluetoothDisplayName(context: Context, info: AudioDeviceInfo): String {
+internal fun readBluetoothDisplayName(context: Context, info: AudioDeviceInfo): String {
     val product = info.productName?.toString()?.trim().orEmpty()
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return product
     if (ActivityCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) !=
@@ -1014,27 +1009,14 @@ private fun readBluetoothDisplayName(context: Context, info: AudioDeviceInfo): S
     ) return product
     return runCatching {
         val bonded = context.getSystemService(BluetoothManager::class.java)?.adapter?.bondedDevices
-        val device = bonded?.firstOrNull { it.address == info.address }
-            ?: bonded?.firstOrNull { it.name.equals(product, ignoreCase = true) }
+        val addressMatch = info.address.takeIf { it.isNotBlank() }?.let { addr ->
+            bonded?.firstOrNull { it.address.equals(addr, ignoreCase = true) }
+        }
+        val device = addressMatch ?: if (product.isNotBlank()) {
+            bonded?.singleOrNull { it.name.equals(product, ignoreCase = true) }
+        } else null
         device?.alias?.takeIf { it.isNotBlank() } ?: product
     }.getOrDefault(product)
-}
-
-@SuppressLint("MissingPermission")
-private fun readBluetoothBatteryPercent(context: Context, deviceName: String): Int? {
-    if (deviceName.isBlank()) return null
-    return runCatching {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-            ActivityCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) !=
-            PackageManager.PERMISSION_GRANTED
-        ) return null
-        val manager = context.getSystemService(BluetoothManager::class.java) ?: return null
-        val device = manager.adapter?.bondedDevices?.firstOrNull {
-            it.name.equals(deviceName, ignoreCase = true)
-        } ?: return null
-        val method = BluetoothDevice::class.java.getMethod("getBatteryLevel")
-        (method.invoke(device) as? Int)?.takeIf { it in 0..100 }
-    }.getOrNull()
 }
 
 private fun isBluetoothOutputType(type: Int): Boolean = when (type) {
@@ -1044,21 +1026,67 @@ private fun isBluetoothOutputType(type: Int): Boolean = when (type) {
     else -> false
 }
 
-private fun isSpeakerDeviceName(name: String): Boolean {
+internal fun isSpeakerDeviceName(name: String): Boolean {
     val lower = name.lowercase()
     return lower.contains("speaker") ||
         lower.contains("soundbar") ||
+        lower.contains("sound bar") ||
         lower.contains("homepod") ||
         lower.contains("echo") ||
         lower.contains("boombox") ||
         lower.contains("audio system") ||
-        lower.contains("sound") ||
-        lower.contains("audio") ||
-        lower.contains("stereo") ||
-        lower.contains("music") ||
-        lower.contains("box") ||
-        lower.contains("party") ||
-        lower.contains("waves")
+        lower.contains("stereo system") ||
+        lower.contains("bluetooth box") ||
+        lower.contains("partybox") ||
+        lower.contains("party box") ||
+        lower.contains("subwoofer") ||
+        lower.contains("woofer") ||
+        lower.contains("loudspeaker") ||
+        lower.contains("marshall") ||
+        lower.contains("sonos")
+}
+
+internal fun shouldRequestBluetoothConnectForDevice(
+    sdkInt: Int,
+    targetType: Int?,
+    hasConnectPermission: Boolean
+): Boolean = sdkInt >= Build.VERSION_CODES.S &&
+    targetType != null &&
+    isBluetoothOutputType(targetType) &&
+    !hasConnectPermission
+
+@Composable
+internal fun rememberAppleDeviceSelection(): (Int) -> Unit {
+    val context = LocalContext.current
+    var pending by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<Int?>(null) }
+    val permission = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        pending?.let { id -> selectAppleDevice(context, id) }
+        pending = null
+    }
+    return { id ->
+        val targetType = context.getSystemService(AudioManager::class.java)
+            ?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            ?.firstOrNull { it.id == id }
+            ?.type
+        val hasConnect = ActivityCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) ==
+            PackageManager.PERMISSION_GRANTED
+        if (shouldRequestBluetoothConnectForDevice(Build.VERSION.SDK_INT, targetType, hasConnect)) {
+            pending = id
+            permission.launch(arrayOf(Manifest.permission.BLUETOOTH_CONNECT))
+        } else selectAppleDevice(context, id)
+    }
+}
+
+private fun selectAppleDevice(context: Context, id: Int) {
+    val manager = OnlinePlaybackManagerHolder.getIfCreated()
+    val fallback = {
+        openAppleOutput(context) {
+            android.widget.Toast.makeText(context,"Audio output unavailable",android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+    if (manager != null && id >= 0) manager.setPreferredAudioDevice(id, fallback) else fallback()
 }
 
 private fun outputTypeSortOrder(type: Int): Int = when (type) {
@@ -1077,12 +1105,11 @@ private fun outputTypeSortOrder(type: Int): Int = when (type) {
 private data class RawOutputDevice(
     val deviceId: Int,
     val label: String,
-    val type: Int,
-    val batteryLevel: Int?
+    val type: Int
 )
 
 @Composable
-private fun rememberExhaleOutputDevices(preferredDeviceId: Int?): List<ExhaleOutputDeviceItem> {
+private fun rememberExhaleOutputDevices(): List<ExhaleOutputDeviceItem> {
     val context = LocalContext.current
     var rawDevices by remember { mutableStateOf<List<RawOutputDevice>>(emptyList()) }
     DisposableEffect(context) {
@@ -1111,16 +1138,13 @@ private fun rememberExhaleOutputDevices(preferredDeviceId: Int?): List<ExhaleOut
                     AudioDeviceInfo.TYPE_HEARING_AID -> productName.ifBlank { "Hearing Aid" }
                     else -> continue
                 }
-                val battery = if (isBluetoothOutputType(info.type)) {
-                    readBluetoothBatteryPercent(context, productName)
-                } else null
-                found.add(RawOutputDevice(info.id, label, info.type, battery))
+                found.add(RawOutputDevice(info.id, label, info.type))
             }
             val sorted = found
                 .sortedWith(compareBy<RawOutputDevice> { outputTypeSortOrder(it.type) }.thenBy { it.label })
-                .distinctBy { it.label.lowercase() }
+                .distinctBy { it.deviceId }
             rawDevices = if (sorted.isEmpty()) {
-                listOf(RawOutputDevice(-1, "Phone Speaker", AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, null))
+                listOf(RawOutputDevice(-1, "Phone Speaker", AudioDeviceInfo.TYPE_BUILTIN_SPEAKER))
             } else sorted
         }
         val callback = object : AudioDeviceCallback() {
@@ -1169,37 +1193,30 @@ private fun rememberExhaleOutputDevices(preferredDeviceId: Int?): List<ExhaleOut
             handler.removeCallbacksAndMessages(null)
         }
     }
-    return remember(rawDevices, preferredDeviceId) {
-        val activeId = preferredDeviceId?.let { id -> rawDevices.firstOrNull { it.deviceId == id }?.deviceId }
-            ?: rawDevices.firstOrNull { isBluetoothOutputType(it.type) }?.deviceId
-            ?: rawDevices.firstOrNull {
-                it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES || it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET
-            }?.deviceId
-            ?: rawDevices.firstOrNull {
-                it.type == AudioDeviceInfo.TYPE_USB_HEADSET || it.type == AudioDeviceInfo.TYPE_USB_DEVICE
-            }?.deviceId
-            ?: rawDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }?.deviceId
-            ?: rawDevices.firstOrNull()?.deviceId
+    val output = rememberAppleOutput()
+    return remember(rawDevices, output) {
+        val activeId = output.id?.takeIf { id -> rawDevices.any { it.deviceId == id } } ?: rawDevices.singleOrNull { it.label.equals(output.label,true) }?.deviceId
+            ?: rawDevices.singleOrNull { it.type == output.type }?.deviceId
         rawDevices.map { dev ->
             ExhaleOutputDeviceItem(
                 id = "${dev.deviceId}-${dev.type}-${dev.label}",
                 deviceId = dev.deviceId,
                 label = dev.label,
                 type = dev.type,
-                isActive = dev.deviceId == activeId,
-                batteryLevel = dev.batteryLevel
+                isActive = dev.deviceId == activeId
             )
         }
     }
 }
 
-private fun exhaleOutputIcon(label: String, type: Int): androidx.compose.ui.graphics.vector.ImageVector {
+internal fun exhaleOutputIcon(label: String, type: Int): androidx.compose.ui.graphics.vector.ImageVector {
     val n = label.lowercase()
     fun has(vararg keys: String) = keys.any { it in n }
     val words = n.split(Regex("[^a-z0-9]+")).filter { it.isNotEmpty() }.toSet()
     fun word(vararg keys: String) = keys.any { it in words }
     return when {
         type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> Icons.Rounded.PhoneAndroid
+        type == AudioDeviceInfo.TYPE_BLE_SPEAKER -> Icons.Rounded.Speaker
         USB_AUDIO_REGEX.containsMatchIn(n) -> if (has("speaker", "dock")) Icons.Rounded.Speaker else Icons.Rounded.Headphones
         has("android auto", "carplay", "vehicle") ||
             word("car", "toyota", "honda", "hyundai", "kia", "tata", "mahindra", "bmw", "audi", "mercedes", "ford") -> Icons.Rounded.DirectionsCar
@@ -1272,9 +1289,9 @@ private fun Modifier.exhaleOutputCardSurface(
 
 @Composable
 internal fun ExhaleSoundOutputPopupSheet(
+    selectDevice: (Int) -> Unit,
     track: AppleMusicTrackUi,
     backdrop: GlassBackdropState? = null,
-    onMoreOutputs: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -1289,10 +1306,10 @@ internal fun ExhaleSoundOutputPopupSheet(
         glassConfig.blurRadius.value.roundToInt().coerceIn(0, 32)
     } else 0
     val cardShape = RoundedCornerShape(46.dp)
-    val playbackManager = remember(context) { OnlinePlaybackManagerHolder.getIfCreated() }
+    val playbackManager by OnlinePlaybackManagerHolder.instanceFlow.collectAsState()
     val preferredDeviceId by (playbackManager?.preferredDeviceIdFlow?.collectAsState()
         ?: remember { mutableStateOf<Int?>(null) })
-    val devices = rememberExhaleOutputDevices(preferredDeviceId)
+    val devices = rememberExhaleOutputDevices()
     val glassStyle = rememberExhaleDockGlassStyle(
         config = glassConfig,
         transparentMode = transparentMode,
@@ -1313,7 +1330,7 @@ internal fun ExhaleSoundOutputPopupSheet(
             )
         }
 
-        fun dismissWithSpring(afterDismiss: (() -> Unit)? = null) {
+        fun dismissWithSpring() {
             if (closing) return
             closing = true
             scope.launch {
@@ -1322,7 +1339,6 @@ internal fun ExhaleSoundOutputPopupSheet(
                     spring(dampingRatio = 0.92f, stiffness = 620f, visibilityThreshold = 0.004f)
                 )
                 onDismiss()
-                afterDismiss?.invoke()
             }
         }
 
@@ -1440,7 +1456,13 @@ internal fun ExhaleSoundOutputPopupSheet(
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        val (checkedDeviceId, automaticChecked) = resolveOutputSelection(
+                            deviceIds = devices.map { it.deviceId },
+                            preferredDeviceId = preferredDeviceId,
+                            activeDeviceId = devices.firstOrNull { it.isActive }?.deviceId
+                        )
                         devices.forEach { device ->
+                            val isChecked = checkedDeviceId == device.deviceId
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1449,17 +1471,7 @@ internal fun ExhaleSoundOutputPopupSheet(
                                     .background(Color.White.copy(alpha = if (device.isActive) 0.12f else 0.06f))
                                     .clickable {
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        if (device.deviceId >= 0) {
-                                            playbackManager?.setPreferredAudioDevice(device.deviceId)
-                                        } else {
-                                            openAppleOutput(context) {
-                                                android.widget.Toast.makeText(
-                                                    context,
-                                                    "Audio settings unavailable",
-                                                    android.widget.Toast.LENGTH_SHORT
-                                                ).show()
-                                            }
-                                        }
+                                        selectDevice(device.deviceId)
                                         dismissWithSpring()
                                     }
                                     .padding(horizontal = 18.dp),
@@ -1483,15 +1495,7 @@ internal fun ExhaleSoundOutputPopupSheet(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
                                 )
-                                device.batteryLevel?.let { level ->
-                                    Text(
-                                        text = "$level%",
-                                        color = Color.White.copy(alpha = 0.60f),
-                                        fontSize = 14.sp,
-                                        modifier = Modifier.padding(end = 10.dp)
-                                    )
-                                }
-                                if (device.isActive) {
+                                if (isChecked) {
                                     Icon(
                                         imageVector = Icons.Rounded.Check,
                                         contentDescription = null,
@@ -1507,7 +1511,7 @@ internal fun ExhaleSoundOutputPopupSheet(
                                     .fillMaxWidth()
                                     .height(51.dp)
                                     .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = if (preferredDeviceId == null) 0.12f else 0.06f))
+                                    .background(Color.White.copy(alpha = if (automaticChecked) 0.12f else 0.06f))
                                     .clickable {
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         playbackManager?.setPreferredAudioDevice(null)
@@ -1524,17 +1528,25 @@ internal fun ExhaleSoundOutputPopupSheet(
                                         modifier = Modifier.size(21.dp)
                                     )
                                 }
-                                Text(
-                                    text = "Automatic",
-                                    color = Color.White,
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    letterSpacing = (-0.3).sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                if (preferredDeviceId == null) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Automatic",
+                                        color = Color.White,
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        letterSpacing = (-0.3).sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "Follow system route",
+                                        color = Color.White.copy(alpha = 0.56f),
+                                        fontSize = 11.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (automaticChecked) {
                                     Icon(
                                         imageVector = Icons.Rounded.Check,
                                         contentDescription = null,
@@ -1544,29 +1556,9 @@ internal fun ExhaleSoundOutputPopupSheet(
                                 }
                             }
                         }
-                        Text(
-                            text = "More outputs",
-                            color = Color.White.copy(alpha = 0.60f),
-                            fontSize = 15.sp,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .clickable {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    if (onMoreOutputs != null) {
-                                        dismissWithSpring(afterDismiss = onMoreOutputs)
-                                    } else {
-                                        openAppleOutput(context) {
-                                            android.widget.Toast.makeText(
-                                                context,
-                                                "Audio settings unavailable",
-                                                android.widget.Toast.LENGTH_SHORT
-                                            ).show()
-                                        }
-                                        dismissWithSpring()
-                                    }
-                                }
-                                .padding(horizontal = 18.dp, vertical = 10.dp)
-                        )
+                        Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp)) {
+                            AppleDeckVolume(Color.White)
+                        }
                     }
                     Spacer(Modifier.height(14.dp))
                 }
@@ -1598,544 +1590,6 @@ internal fun ExhaleSoundOutputPopupSheet(
                 }
             }
             SheetContent()
-        }
-    }
-}
-
-@Composable
-internal fun ExhaleAudioDeviceMenuSheet(
-    accent: Color,
-    backdrop: GlassBackdropState? = null,
-    onDismiss: () -> Unit
-) {
-    val context = LocalContext.current
-    val studio = LocalPlayerStudio.current
-    val haptics = LocalHapticFeedback.current
-    val scope = rememberCoroutineScope()
-    val glassConfig = LocalAuraGlassConfig.current
-    val glassEnabled = studio.flag("g.output", true)
-    val transparentMode = studio.get("g.style") == 2
-    val refractEnabled = studio.get("g.style") == 0 && studio.flag("g.refraction", true)
-    val blur = if (glassEnabled && !transparentMode && glassConfig.isTranslucent) {
-        glassConfig.blurRadius.value.roundToInt().coerceIn(0, 32)
-    } else 0
-    val glassStyle = rememberExhaleDockGlassStyle(
-        config = glassConfig,
-        transparentMode = transparentMode,
-        refractEnabled = refractEnabled,
-        enabled = glassEnabled
-    )
-    val playbackManager = remember(context) { OnlinePlaybackManagerHolder.getIfCreated() }
-    val preferredDeviceId by (playbackManager?.preferredDeviceIdFlow?.collectAsState()
-        ?: remember { mutableStateOf<Int?>(null) })
-    val devices = rememberExhaleOutputDevices(preferredDeviceId)
-    val activeDevice = devices.firstOrNull { it.isActive } ?: devices.firstOrNull()
-    val hasMultipleOrBt = devices.size > 1 || devices.any { isBluetoothOutputType(it.type) }
-
-    val audioManager = remember(context) { context.getSystemService(AudioManager::class.java) }
-    val maxVolume = remember(audioManager) {
-        (audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ?: 15).coerceAtLeast(1)
-    }
-    var currentVolume by remember(audioManager) {
-        mutableFloatStateOf((audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 0).toFloat())
-    }
-    var isDraggingVolume by remember { mutableStateOf(false) }
-    var showDeviceList by remember { mutableStateOf(false) }
-
-    DisposableEffect(context, audioManager) {
-        val volumeReceiver = object : BroadcastReceiver() {
-            override fun onReceive(ctx: Context, intent: Intent) {
-                if (intent.action == "android.media.VOLUME_CHANGED_ACTION") {
-                    val stream = intent.getIntExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", -1)
-                    if (stream == AudioManager.STREAM_MUSIC && !isDraggingVolume) {
-                        currentVolume = (audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 0).toFloat()
-                    }
-                }
-            }
-        }
-        runCatching {
-            ContextCompat.registerReceiver(
-                context,
-                volumeReceiver,
-                IntentFilter("android.media.VOLUME_CHANGED_ACTION"),
-                ContextCompat.RECEIVER_EXPORTED
-            )
-        }
-        onDispose {
-            runCatching { context.unregisterReceiver(volumeReceiver) }
-        }
-    }
-
-    @Composable
-    fun MenuContent() {
-        val reveal = remember { Animatable(0f) }
-        var closing by remember { mutableStateOf(false) }
-        LaunchedEffect(Unit) {
-            reveal.animateTo(
-                1f,
-                spring(dampingRatio = 0.80f, stiffness = 400f, visibilityThreshold = 0.001f)
-            )
-        }
-        fun dismissWithSpring() {
-            if (closing) return
-            closing = true
-            scope.launch {
-                reveal.animateTo(0f, tween(140, easing = FastOutLinearInEasing))
-                onDismiss()
-            }
-        }
-        androidx.activity.compose.BackHandler(onBack = ::dismissWithSpring)
-        val p = reveal.value
-        val cardShape = RoundedCornerShape(30.dp)
-
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.24f * p.coerceIn(0f, 1f)))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = ::dismissWithSpring
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            CompositionLocalProvider(LocalAuraGlassStyle provides glassStyle) {
-                Column(
-                    modifier = Modifier
-                        .padding(horizontal = 20.dp)
-                        .widthIn(max = 460.dp)
-                        .fillMaxWidth()
-                        .heightIn(max = 640.dp)
-                        .graphicsLayer {
-                            alpha = (p * 1.35f).coerceIn(0f, 1f)
-                            scaleX = 0.92f + 0.08f * p
-                            scaleY = scaleX
-                        }
-                        .exhaleOutputCardSurface(
-                            shape = cardShape,
-                            backdrop = backdrop,
-                            glassEnabled = glassEnabled,
-                            glassConfig = glassConfig,
-                            transparentMode = transparentMode,
-                            shadowElevation = 10.dp
-                        )
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = {}
-                        )
-                        .verticalScroll(rememberScrollState())
-                        .padding(20.dp)
-                        .animateContentSize(spring(dampingRatio = 0.82f, stiffness = 360f))
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "Audio devices",
-                            color = Color.White,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = (-0.3).sp,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Text(
-                            text = "Done",
-                            color = accent,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .clickable(onClick = ::dismissWithSpring)
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
-                        )
-                    }
-
-                    Spacer(Modifier.height(16.dp))
-
-                    activeDevice?.let { device ->
-                        val volumePercent = ((currentVolume / maxVolume.toFloat()) * 100f)
-                            .roundToInt()
-                            .coerceIn(0, 100)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.12f))
-                                    .clickable {
-                                        if (hasMultipleOrBt) {
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            showDeviceList = !showDeviceList
-                                        } else {
-                                            openAppleOutput(context) {
-                                                android.widget.Toast.makeText(
-                                                    context,
-                                                    "Audio settings unavailable",
-                                                    android.widget.Toast.LENGTH_SHORT
-                                                ).show()
-                                            }
-                                        }
-                                    }
-                                    .padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(14.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(50.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.White.copy(alpha = 0.14f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = exhaleOutputIcon(device.label, device.type),
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(24.dp)
-                                    )
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = device.label,
-                                        color = Color.White,
-                                        fontSize = 16.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Spacer(Modifier.height(4.dp))
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(Color.White.copy(alpha = 0.10f))
-                                            .padding(horizontal = 10.dp, vertical = 4.dp)
-                                    ) {
-                                        Text(
-                                            text = "Connected",
-                                            color = Color.White.copy(alpha = 0.88f),
-                                            fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.Medium
-                                        )
-                                    }
-                                }
-                                Row(
-                                    modifier = Modifier.padding(end = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.VolumeUp,
-                                        contentDescription = "Volume level",
-                                        tint = Color.White.copy(alpha = 0.82f),
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Text(
-                                        text = "$volumePercent%",
-                                        color = Color.White.copy(alpha = 0.88f),
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                }
-                            }
-                            if (hasMultipleOrBt) {
-                                val chevronRotation by animateFloatAsState(
-                                    targetValue = if (showDeviceList) 180f else 0f,
-                                    animationSpec = tween(260),
-                                    label = "outputChevron"
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .padding(start = 10.dp)
-                                        .size(44.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.White.copy(alpha = 0.14f))
-                                        .clickable {
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            showDeviceList = !showDeviceList
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.ExpandMore,
-                                        contentDescription = "Toggle devices",
-                                        tint = Color.White,
-                                        modifier = Modifier
-                                            .size(22.dp)
-                                            .graphicsLayer { rotationZ = chevronRotation }
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    AnimatedVisibility(
-                        visible = hasMultipleOrBt && showDeviceList,
-                        enter = expandVertically(tween(260, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
-                        exit = shrinkVertically(tween(220, easing = FastOutSlowInEasing)) + fadeOut(tween(140))
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 14.dp)
-                                .clip(RoundedCornerShape(24.dp))
-                                .background(Color.White.copy(alpha = 0.06f))
-                                .padding(10.dp)
-                        ) {
-                            Text(
-                                text = "Available outputs",
-                                color = accent,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
-                            )
-                            devices.forEachIndexed { index, dev ->
-                                val itemShape = when {
-                                    devices.size == 1 -> RoundedCornerShape(20.dp)
-                                    index == 0 -> RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 6.dp, bottomEnd = 6.dp)
-                                    index == devices.lastIndex -> RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 20.dp, bottomEnd = 20.dp)
-                                    else -> RoundedCornerShape(6.dp)
-                                }
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 1.dp)
-                                        .clip(itemShape)
-                                        .background(Color.White.copy(alpha = if (dev.isActive) 0.16f else 0.06f))
-                                        .clickable {
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            if (dev.deviceId >= 0) {
-                                                playbackManager?.setPreferredAudioDevice(dev.deviceId)
-                                            } else {
-                                                openAppleOutput(context) {
-                                                    android.widget.Toast.makeText(
-                                                        context,
-                                                        "Audio settings unavailable",
-                                                        android.widget.Toast.LENGTH_SHORT
-                                                    ).show()
-                                                }
-                                            }
-                                            showDeviceList = false
-                                        }
-                                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = exhaleOutputIcon(dev.label, dev.type),
-                                        contentDescription = null,
-                                        tint = Color.White.copy(alpha = if (dev.isActive) 1f else 0.78f),
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                    Text(
-                                        text = dev.label,
-                                        color = Color.White,
-                                        fontSize = 15.sp,
-                                        fontWeight = if (dev.isActive) FontWeight.SemiBold else FontWeight.Normal,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    dev.batteryLevel?.let { level ->
-                                        Text(
-                                            text = "$level%",
-                                            color = Color.White.copy(alpha = 0.60f),
-                                            fontSize = 13.sp
-                                        )
-                                    }
-                                    if (dev.isActive) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.GraphicEq,
-                                            contentDescription = null,
-                                            tint = accent,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    Spacer(Modifier.height(16.dp))
-
-                    val animatedFraction by animateFloatAsState(
-                        targetValue = (currentVolume / maxVolume.toFloat()).coerceIn(0f, 1f),
-                        animationSpec = spring(dampingRatio = 1f, stiffness = Spring.StiffnessMediumLow),
-                        label = "outputVolumeBar"
-                    )
-                    var barWidth by remember { mutableFloatStateOf(1f) }
-                    fun applyVolumeAt(x: Float) {
-                        val fraction = (x / barWidth.coerceAtLeast(1f)).coerceIn(0f, 1f)
-                        val step = (fraction * maxVolume).roundToInt().coerceIn(0, maxVolume)
-                        currentVolume = fraction * maxVolume
-                        runCatching {
-                            audioManager?.setStreamVolume(AudioManager.STREAM_MUSIC, step, 0)
-                        }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(64.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.10f))
-                            .onSizeChanged { barWidth = it.width.toFloat().coerceAtLeast(1f) }
-                            .pointerInput(maxVolume) {
-                                detectTapGestures { offset -> applyVolumeAt(offset.x) }
-                            }
-                            .pointerInput(maxVolume) {
-                                detectDragGestures(
-                                    onDragStart = { isDraggingVolume = true },
-                                    onDragEnd = { isDraggingVolume = false },
-                                    onDragCancel = { isDraggingVolume = false }
-                                ) { change, _ ->
-                                    change.consume()
-                                    applyVolumeAt(change.position.x)
-                                }
-                            },
-                        contentAlignment = Alignment.CenterStart
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxHeight()
-                                .fillMaxWidth(animatedFraction)
-                                .background(accent.copy(alpha = 0.72f))
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 22.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (currentVolume > 0.01f) Icons.Rounded.VolumeUp else Icons.Rounded.VolumeOff,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                                Text(
-                                    text = "Media volume",
-                                    color = Color.White,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .size(6.dp)
-                                    .background(
-                                        color = if (animatedFraction > 0.95f) Color.White else Color.White.copy(alpha = 0.45f),
-                                        shape = CircleShape
-                                    )
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.height(20.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        val btBattery = activeDevice?.takeIf { isBluetoothOutputType(it.type) }?.batteryLevel
-                        if (btBattery != null) {
-                            Box(
-                                modifier = Modifier.size(52.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                CircularProgressIndicator(
-                                    progress = { (btBattery / 100f).coerceIn(0f, 1f) },
-                                    modifier = Modifier.fillMaxSize(),
-                                    color = accent,
-                                    trackColor = Color.White.copy(alpha = 0.16f),
-                                    strokeWidth = 4.dp
-                                )
-                                Text(
-                                    text = "$btBattery%",
-                                    color = Color.White,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.10f))
-                                    .clickable {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        openAppleOutput(context) {
-                                            android.widget.Toast.makeText(
-                                                context,
-                                                "Audio settings unavailable",
-                                                android.widget.Toast.LENGTH_SHORT
-                                            ).show()
-                                        }
-                                        dismissWithSpring()
-                                    }
-                                    .padding(horizontal = 16.dp, vertical = 11.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "System switcher",
-                                    color = Color.White.copy(alpha = 0.90f),
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Medium
-                                )
-                            }
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(accent)
-                                .clickable { dismissWithSpring() }
-                                .padding(horizontal = 24.dp, vertical = 11.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "Done",
-                                color = Color.White,
-                                fontSize = 14.5.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    if (backdrop != null) {
-        MenuContent()
-    } else {
-        Dialog(
-            onDismissRequest = onDismiss,
-            properties = DialogProperties(
-                usePlatformDefaultWidth = false,
-                decorFitsSystemWindows = false
-            )
-        ) {
-            val window = (LocalView.current.parent as? DialogWindowProvider)?.window
-            DisposableEffect(window, blur) {
-                window?.setDimAmount(0f)
-                if (Build.VERSION.SDK_INT >= 31 && window != null && blur > 0) {
-                    window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-                    window.attributes = window.attributes.apply {
-                        blurBehindRadius = (blur * context.resources.displayMetrics.density).toInt()
-                    }
-                }
-                onDispose {
-                    if (blur > 0) window?.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-                }
-            }
-            MenuContent()
         }
     }
 }

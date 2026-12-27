@@ -22,6 +22,11 @@
     @android.webkit.JavascriptInterface <methods>;
 }
 
+-keepclassmembers class com.aman.auramusic.playback.VlcPcm {
+    private static native boolean install(long, long);
+    public static int dispatch(long, int, java.nio.ByteBuffer, int);
+}
+
 -keep class com.pierfrancescosoffritti.androidyoutubeplayer.** { *; }
 -dontwarn com.pierfrancescosoffritti.androidyoutubeplayer.**
 

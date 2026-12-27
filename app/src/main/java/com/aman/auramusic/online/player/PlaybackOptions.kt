@@ -18,7 +18,83 @@ internal fun AudioManager.headphones() = getDevices(AudioManager.GET_DEVICES_OUT
 
 internal val EQ_BAND_FREQUENCIES_HZ = intArrayOf(31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000)
 
+internal data class EqPreviewState(
+    val bands: List<Int>,
+    val preampDb: Float
+) {
+    val normalizedBands: List<Int> = List(EQ_BAND_FREQUENCIES_HZ.size) { i ->
+        bands.getOrElse(i) { 0 }.coerceIn(-12, 12)
+    }
+    val normalizedPreampDb: Float = if (preampDb.isFinite()) preampDb.coerceIn(-12f, 0f) else 0f
+
+    override fun equals(other: Any?): Boolean =
+        other is EqPreviewState &&
+            normalizedBands == other.normalizedBands &&
+            normalizedPreampDb == other.normalizedPreampDb
+
+    override fun hashCode(): Int = 31 * normalizedBands.hashCode() + normalizedPreampDb.hashCode()
+}
+
+internal val FLAT_EQ_PREVIEW = EqPreviewState(List(EQ_BAND_FREQUENCIES_HZ.size) { 0 }, 0f)
+
+internal fun resolveEffectiveEq(
+    useEq: Boolean,
+    preview: EqPreviewState?,
+    storedBands: List<Int>,
+    storedPreampDb: Float
+): Pair<List<Int>, Float> {
+    if (!useEq) return List(EQ_BAND_FREQUENCIES_HZ.size) { 0 } to 0f
+    return if (preview != null) {
+        preview.normalizedBands to preview.normalizedPreampDb
+    } else {
+        val bands = List(EQ_BAND_FREQUENCIES_HZ.size) { i -> storedBands.getOrElse(i) { 0 }.coerceIn(-12, 12) }
+        val preamp = if (storedPreampDb.isFinite()) storedPreampDb.coerceIn(-12f, 0f) else 0f
+        bands to preamp
+    }
+}
+
+internal fun eqMode(prefs: android.content.SharedPreferences) =
+    prefs.getString("eq_view_mode", null)?.takeIf { it in listOf("orbit", "sliders", "circular") }
+        ?: if (prefs.getBoolean("eq_circular_view", true)) "circular" else "sliders"
+
+internal fun losslessAudio(path: String, description: String = ""): Boolean {
+    val ext = path.substringBefore('?').substringAfterLast('.', "").lowercase()
+    val codecs = setOf("flac", "alac", "wav", "wave", "aiff", "aif", "ape", "dsf", "dff", "wv", "pcm", "lossless")
+    return ext in codecs || description.lowercase().split(Regex("[^a-z0-9]+")).any { it in codecs }
+}
+
+internal fun android.content.SharedPreferences.useEq(lossless: Boolean) =
+    getBoolean("equalizer", false) && !(lossless && getBoolean("eq_bypass_lossless", false))
+
+internal fun android.content.SharedPreferences.eqPreamp() =
+    getFloat("eq_preamp_" + eqMode(this), 0f).coerceIn(-12f, 0f)
+
+internal fun loadEqBands(prefs: android.content.SharedPreferences): List<Int> {
+    val saved = prefs.getString("eq_bands", null)?.split(",")
+    if (saved?.size == EQ_BAND_FREQUENCIES_HZ.size) {
+        val bands = saved.mapNotNull { it.trim().toIntOrNull()?.coerceIn(-12, 12) }
+        if (bands.size == saved.size) return bands
+    }
+    val b = prefs.getInt("bass", 0).coerceIn(-12, 12)
+    val m = prefs.getInt("middle", 0).coerceIn(-12, 12)
+    val t = prefs.getInt("treble", 0).coerceIn(-12, 12)
+    return listOf(b, b, b, (b + m) / 2, m, m, (m + t) / 2, t, t, t)
+}
+
+// VLC uses different center frequencies. Interpolate by octave, not band index.
+internal fun equalizerGainAt(bands: List<Int>, hz: Float): Float {
+    val centers = EQ_BAND_FREQUENCIES_HZ
+    val high = centers.indexOfFirst { it >= hz }
+    if (high < 0) return bands.last().toFloat()
+    if (high == 0) return bands.first().toFloat()
+    val low = high - 1
+    val fraction = kotlin.math.ln(hz / centers[low]) /
+        kotlin.math.ln(centers[high].toFloat() / centers[low])
+    return bands[low] + fraction * (bands[high] - bands[low])
+}
+
 internal class StereoProcessor : BaseAudioProcessor() {
+    @Volatile var preampDb = 0f
     @Volatile var normalize = false
     @Volatile var rotate = false
     @Volatile var depth = 65
@@ -27,14 +103,14 @@ internal class StereoProcessor : BaseAudioProcessor() {
     @Volatile var middle = 0
     @Volatile var treble = 0
     @Volatile private var bandGainsDb: IntArray = IntArray(EQ_BAND_FREQUENCIES_HZ.size)
-    @Volatile private var coeffsDirty = true
+    private var appliedBands: IntArray? = null
 
     fun setBands(gainsDb: IntArray) {
         val next = IntArray(EQ_BAND_FREQUENCIES_HZ.size) { i ->
             gainsDb.getOrElse(i) { 0 }.coerceIn(-12, 12)
         }
+        if (bandGainsDb.contentEquals(next)) return
         bandGainsDb = next
-        coeffsDirty = true
     }
 
     fun getBands(): IntArray = bandGainsDb.copyOf()
@@ -77,7 +153,7 @@ internal class StereoProcessor : BaseAudioProcessor() {
             a2[i] = (1.0 - alpha / a) / a0
         }
         lastSampleRate = sampleRate
-        coeffsDirty = false
+        appliedBands = gains
     }
 
     override fun onConfigure(inputAudioFormat: AudioFormat): AudioFormat =
@@ -94,6 +170,8 @@ internal class StereoProcessor : BaseAudioProcessor() {
     }
 
     override fun queueInput(input: java.nio.ByteBuffer) {
+        // Media3 can pass its shared empty buffer while draining the pipeline.
+        if (!input.hasRemaining()) return
         val out = replaceOutputBuffer(input.remaining())
         val stereo = inputAudioFormat.channelCount == 2
         val pan = rotate && stereo
@@ -106,9 +184,10 @@ internal class StereoProcessor : BaseAudioProcessor() {
             gain = 1.0
             return
         }
-        if (hasBandEq && (coeffsDirty || lastSampleRate != inputAudioFormat.sampleRate)) {
+        if (hasBandEq && (appliedBands !== bands || lastSampleRate != inputAudioFormat.sampleRate)) {
             updateBiquadCoeffs(inputAudioFormat.sampleRate, bands)
         }
+        val preamp = if (hasBandEq) 10.0.pow(preampDb / 20.0) else 1.0
         val step = 2 * PI * frequency / (100.0 * inputAudioFormat.sampleRate)
         val width = depth / 100.0
         val release = 1.0 / inputAudioFormat.sampleRate
@@ -119,7 +198,7 @@ internal class StereoProcessor : BaseAudioProcessor() {
         val b = 1 - exp(-2 * PI * 4000 / inputAudioFormat.sampleRate)
         fun filtered(x: Int, channel: Int): Int {
             if (hasBandEq) {
-                var s = x.toDouble()
+                var s = x * preamp
                 val sz1 = z1[channel]
                 val sz2 = z2[channel]
                 for (i in 0 until numBands) {

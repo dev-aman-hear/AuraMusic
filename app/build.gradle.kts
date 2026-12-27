@@ -15,10 +15,18 @@ if (signingPropsFile.exists()) {
 }
 
 android {
+    ndkVersion = "28.2.13676358"
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
     namespace = "com.aman.auramusic"
     compileSdk = 36
 
     defaultConfig {
+        externalNativeBuild { cmake { abiFilters += "arm64-v8a" } }
         applicationId = "com.aman.auramusic"
         minSdk = 26
         targetSdk = 36

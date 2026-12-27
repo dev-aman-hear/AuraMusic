@@ -116,7 +116,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aman.auramusic.online.model.AudioSource
 import com.aman.auramusic.online.model.OnlineSong
 import com.aman.auramusic.online.model.OnlinePlaylist
-import com.aman.auramusic.online.model.StreamingEngine
 import com.aman.auramusic.online.network.piped.PipedService
 import com.aman.auramusic.online.network.repository.OnlineMusicRepository
 import com.aman.auramusic.online.network.repository.YouTubeArtistRepositoryImpl
@@ -136,7 +135,8 @@ fun AppleMusicShell(
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    val playbackManager = remember(context) { OnlinePlaybackManagerHolder.get(context) }
+    val holderManager by OnlinePlaybackManagerHolder.instanceFlow.collectAsState()
+    val playbackManager = holderManager ?: remember(context) { OnlinePlaybackManagerHolder.get(context) }
     val downloadCoordinator = remember(context) { com.aman.auramusic.download.DownloadCoordinator(context) }
     val allDownloads by downloadCoordinator.allDownloads.collectAsStateWithLifecycle(initialValue = emptyList())
     val downloadsBySongId by downloadCoordinator.downloadsBySongId.collectAsStateWithLifecycle(initialValue = emptyMap())
@@ -760,7 +760,6 @@ fun AppleMusicShell(
     }
 
     LaunchedEffect(playbackManager) {
-        playbackManager.setStreamingEngine(StreamingEngine.RIPLAY)
         val cachedHome = com.aman.auramusic.online.cache.AuraFeedSnapshotCache.loadSongs(
             context, com.aman.auramusic.online.cache.AuraFeedSnapshotCache.BUCKET_HOME_TRENDING
         )
@@ -1422,7 +1421,6 @@ fun AppleMusicShell(
                     (artist.isBlank() || it.artist.contains(artist, ignoreCase = true))
             } ?: offlineTracks.firstOrNull { it.title.contains(title, ignoreCase = true) }
             if (match != null) {
-                playbackManager.setStreamingEngine(StreamingEngine.RIPLAY)
                 requestPlayback(match, offlineTracks)
             } else {
                 android.widget.Toast.makeText(context, "\"$title\" is not available offline", android.widget.Toast.LENGTH_SHORT).show()
@@ -1435,7 +1433,6 @@ fun AppleMusicShell(
                 }.getOrDefault(emptyList())
                 val first = results.firstOrNull()
                 if (first != null) {
-                    playbackManager.setStreamingEngine(StreamingEngine.RIPLAY)
                     requestPlayback(first, results)
                 } else {
                     android.widget.Toast.makeText(context, "Could not find \"$title\" to play", android.widget.Toast.LENGTH_SHORT).show()
@@ -1450,7 +1447,6 @@ fun AppleMusicShell(
         } else if (!localOnlyMode && liveTrendingSongs.isNotEmpty()) {
             val curIdx = liveTrendingSongs.indexOfFirst { it.id == playbackState.currentSong?.id }
             val nextIdx = if (curIdx >= 0) (curIdx + 1) % liveTrendingSongs.size else 0
-            playbackManager.setStreamingEngine(StreamingEngine.RIPLAY)
             playbackManager.playSong(liveTrendingSongs[nextIdx], liveTrendingSongs)
         } else {
             playbackManager.playNext(isManual = true)
@@ -1463,7 +1459,6 @@ fun AppleMusicShell(
         } else if (!localOnlyMode && liveTrendingSongs.isNotEmpty()) {
             val curIdx = liveTrendingSongs.indexOfFirst { it.id == playbackState.currentSong?.id }
             val prevIdx = if (curIdx > 0) curIdx - 1 else liveTrendingSongs.lastIndex
-            playbackManager.setStreamingEngine(StreamingEngine.RIPLAY)
             playbackManager.playSong(liveTrendingSongs[prevIdx], liveTrendingSongs)
         } else {
             playbackManager.playPrevious()
@@ -1551,9 +1546,6 @@ fun AppleMusicShell(
                 artworkUrl = remote.artworkUrl,
                 source = audioSource
             )
-            if (audioSource == AudioSource.YOUTUBE) {
-                playbackManager.setStreamingEngine(StreamingEngine.RIPLAY)
-            }
             playbackManager.playSong(song, listOf(song), startPositionMs = targetPosMs)
             if (!remote.isPlaying) {
                 playbackManager.setPlaying(false)
@@ -1627,7 +1619,6 @@ fun AppleMusicShell(
         if (currentSong != null) {
             playbackManager.togglePlayPause()
         } else if (displaySong != null) {
-            playbackManager.setStreamingEngine(StreamingEngine.RIPLAY)
             playbackManager.playSong(displaySong, if (options.getBoolean("persistent",true)) recentlyPlayedSongs.toList() else listOf(displaySong))
         }
     }
@@ -1642,7 +1633,7 @@ fun AppleMusicShell(
                 badge to "${displaySong.audioCodec} • ${displaySong.bitrate} • Device Storage"
             }
             AudioSource.JIOSAAVN -> "320k" to "320 kbps AAC • JioSaavn Direct"
-            else -> "HQ" to "256 kbps Opus / AAC • RiPlay Engine"
+            else -> "HQ" to "256 kbps Opus / AAC • BitChord / RiPlay"
         }
         AppleMusicTrackUi(
             title = displaySong.title,
@@ -1700,7 +1691,11 @@ fun AppleMusicShell(
         }
     }
 
-    androidx.compose.runtime.CompositionLocalProvider(LocalPlayerStudio provides studio) {
+    androidx.compose.runtime.CompositionLocalProvider(
+        LocalPlayerStudio provides studio,
+        LocalMenuConfig provides glassConfig,
+        LocalMenuRefraction provides glassRefractionEnabled
+    ) {
     AuraThemeProvider(
         preset = ThemePreset.fromLegacySkin(appSkin),
         themeMode = themeMode,
@@ -1743,17 +1738,20 @@ fun AppleMusicShell(
         val needsBackdropGlass = activeNavStyle.floating ||
             activeNavTuning.background == NavBackground.Translucent ||
             activeThemeTokens.preset == ThemePreset.APPLE_MUSIC
+        val menuCapture = studio.flag("g.popup", true) && glassConfig.isTranslucent && optionsTrack != null
+        val captureScreen = ((!themedDock && needsBackdropGlass) || menuCapture) &&
+            !isPlayerExpanded && !openNavigationStudio && !openSettings
         val glassBackdropState = rememberGlassBackdropState(
-            enabled = !themedDock && needsBackdropGlass && !isPlayerExpanded && !openNavigationStudio && !openSettings,
-            allowOutsideThemePreset = activeNavStyle.floating || activeThemeTokens.preset == ThemePreset.APPLE_MUSIC
+            enabled = captureScreen,
+            allowOutsideThemePreset = menuCapture || activeNavStyle.floating || activeThemeTokens.preset == ThemePreset.APPLE_MUSIC
         )
-        glassBackdropState.sampling = !themedDock && needsBackdropGlass && !isPlayerExpanded && !openNavigationStudio && !openSettings
+        glassBackdropState.sampling = captureScreen
         var playerPopupOpen by remember { mutableStateOf(false) }
         val playerBackdropState = rememberGlassBackdropState(
-            enabled = isPlayerExpanded && activeThemeTokens.preset == ThemePreset.APPLE_MUSIC,
+            enabled = isPlayerExpanded && (activeThemeTokens.preset == ThemePreset.APPLE_MUSIC || menuCapture),
             allowOutsideThemePreset = true
         )
-        playerBackdropState.sampling = isPlayerExpanded && activeThemeTokens.preset == ThemePreset.APPLE_MUSIC &&
+        playerBackdropState.sampling = isPlayerExpanded && (activeThemeTokens.preset == ThemePreset.APPLE_MUSIC || menuCapture) &&
             (optionsTrack != null || artistPickerChoices != null || playerPopupOpen)
         val navArtworkPalette = rememberArtworkPalette(
             artworkUrl = track.artworkUrl,
@@ -2041,7 +2039,6 @@ fun AppleMusicShell(
                         .sumOf { it.totalBytes.coerceAtLeast(it.downloadedBytes) }
                 },
                 onPlaySong = { song, queue ->
-                    playbackManager.setStreamingEngine(StreamingEngine.RIPLAY)
                     requestPlayback(song, queue)
                 },
                 onRemoveHistoryItem = { item ->
@@ -2146,7 +2143,6 @@ fun AppleMusicShell(
                     onArtistClick = { navigateToArtist(it) },
                     isLoading = isDetailLoading,
                     onOnlineSongClick = { song, queue ->
-                        playbackManager.setStreamingEngine(StreamingEngine.RIPLAY)
                         requestPlayback(song, queue)
                     },
                     onMoreClick = { title, artist ->
@@ -2225,7 +2221,6 @@ fun AppleMusicShell(
                         if (isImportPendingSong(song)) {
                             playYouTubeQuery(song.title, song.artist)
                         } else {
-                            playbackManager.setStreamingEngine(StreamingEngine.RIPLAY)
                             val playable = queue.filterNot(::isImportPendingSong).ifEmpty { listOf(song) }
                             requestPlayback(song, playable)
                         }
@@ -2264,7 +2259,6 @@ fun AppleMusicShell(
                 onSafUriChanged = { safDownloadUri = it },
                 onSongClick = { title, artist -> playYouTubeQuery(title, artist) },
                 onOnlineSongClick = { song, queue ->
-                    playbackManager.setStreamingEngine(StreamingEngine.RIPLAY)
                     requestPlayback(song, queue)
                 },
                 onMoreClick = { title, artist -> optionsTrack = title to artist }
@@ -2330,7 +2324,6 @@ fun AppleMusicShell(
                 back = { leaveBrowse() },
                 category = { browseStack.add(AppleBrowse(it)) },
                 play = { song, queue ->
-                    playbackManager.setStreamingEngine(StreamingEngine.RIPLAY)
                     requestPlayback(song, queue)
                 },
                 more = { optionsTrack = it.title to it.artist },
@@ -2374,7 +2367,6 @@ fun AppleMusicShell(
                     liveSongs = offSongs,
                     isLibraryFolder = true,
                     onOnlineSongClick = { song, queue ->
-                        playbackManager.setStreamingEngine(StreamingEngine.RIPLAY)
                         requestPlayback(song, queue)
                     },
                     onMoreClick = { title, artist -> optionsTrack = title to artist }
@@ -2402,7 +2394,6 @@ fun AppleMusicShell(
                     onSongClick = { title, artist -> playYouTubeQuery(title, artist) },
                     liveSongs = sectionSongs.ifEmpty { liveTrendingSongs },
                     onOnlineSongClick = { song, queue ->
-                        playbackManager.setStreamingEngine(StreamingEngine.RIPLAY)
                         requestPlayback(song, queue)
                     },
                     onMoreClick = { title, artist -> optionsTrack = title to artist }
@@ -2412,7 +2403,6 @@ fun AppleMusicShell(
                     activeSection, bottomOverlayPadding, sectionSongs, currentSong?.id,
                     randomArtists, effectiveHomeFeed.updatedPlaylists, { openSection = null },
                     { song ->
-                        playbackManager.setStreamingEngine(StreamingEngine.RIPLAY)
                         requestPlayback(song, sectionSongs)
                     },
                     { optionsTrack = it.title to it.artist }, { openArtist = it },
@@ -2427,7 +2417,6 @@ fun AppleMusicShell(
                         else -> effectiveHomeFeed.updatedPlaylists
                     }, { openSection = null },
                     { song ->
-                        playbackManager.setStreamingEngine(StreamingEngine.RIPLAY)
                         if (activeSection == "New Albums") browseStack.add(song.albumPage())
                         else requestPlayback(song, sectionSongs)
                     },
@@ -2461,7 +2450,6 @@ fun AppleMusicShell(
                     },
                     liveArtists = randomArtists,
                     onOnlineSongClick = { song, queue ->
-                        playbackManager.setStreamingEngine(StreamingEngine.RIPLAY)
                         requestPlayback(song, queue)
                     }
                 )
@@ -2473,7 +2461,6 @@ fun AppleMusicShell(
                 profilePhotoUrl = authState.photoUrl,
                 contentPadding = bottomOverlayPadding,
                 onPlaySong = { song, queue ->
-                    playbackManager.setStreamingEngine(StreamingEngine.RIPLAY)
                     requestPlayback(song, queue)
                 },
                 onOpenAlbum = { alb -> openPlaylist = alb.title to "${alb.songs.size} songs" },
@@ -2536,7 +2523,6 @@ fun AppleMusicShell(
                 dailyCharts = dailyCharts,
                 onOpenChart = { openChart = it },
                 onOnlineSongClick = { song, queue ->
-                    playbackManager.setStreamingEngine(StreamingEngine.RIPLAY)
                     requestPlayback(song, queue)
                 },
                 onMoreClick = { title, artist ->
@@ -2558,7 +2544,6 @@ fun AppleMusicShell(
                 profilePhotoUrl = authState.photoUrl,
                 contentPadding = bottomOverlayPadding,
                 onPlaySong = { song, queue ->
-                    playbackManager.setStreamingEngine(StreamingEngine.RIPLAY)
                     requestPlayback(song, queue)
                 },
                 onOpenAlbum = { alb -> openPlaylist = alb.title to "${alb.songs.size} songs" },
@@ -2615,7 +2600,6 @@ fun AppleMusicShell(
                 onOpenChart = { openChart = it },
                 currentTrackId = playbackState.currentSong?.id,
                 onOnlineSongClick = { song, queue ->
-                    playbackManager.setStreamingEngine(StreamingEngine.RIPLAY)
                     requestPlayback(song, queue)
                 },
                 onMoreClick = { title, artist ->
@@ -2756,7 +2740,6 @@ fun AppleMusicShell(
                 liveSongs = if (localOnlyMode) offlineTracks else liveTrendingSongs,
                 currentTrackId = playbackState.currentSong?.id,
                 onOnlineSongClick = { song, queue ->
-                    playbackManager.setStreamingEngine(StreamingEngine.RIPLAY)
                     requestPlayback(song, if (options.getBoolean("searchSingle",false)) listOf(song) else queue)
                 },
                 onMoreClick = { title, artist ->
@@ -3333,7 +3316,6 @@ fun AppleMusicShell(
                                     icon = Icons.Rounded.Shuffle,
                                     onClick = {
                                         val shuffled = detailSongs.shuffled()
-                                        playbackManager.setStreamingEngine(StreamingEngine.RIPLAY)
                                         requestPlayback(shuffled.first(), shuffled)
                                     }
                                 )
@@ -3367,7 +3349,6 @@ fun AppleMusicShell(
                                     icon = Icons.Rounded.Shuffle,
                                     onClick = {
                                         val shuffled = collectionMenuSongs.shuffled()
-                                        playbackManager.setStreamingEngine(StreamingEngine.RIPLAY)
                                         requestPlayback(shuffled.first(), shuffled)
                                     }
                                 )
@@ -3607,6 +3588,7 @@ fun AppleMusicShell(
                 )
             } else {
                 AppleMusicTrackOptionsSheet(
+                    menuBackdrop = if (isPlayerExpanded) playerBackdropState else glassBackdropState,
                     title = optTitle,
                     artist = optArtist,
                     isInSongs = isInSongs,

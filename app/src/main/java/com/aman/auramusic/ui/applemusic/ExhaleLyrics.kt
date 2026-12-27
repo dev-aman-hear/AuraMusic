@@ -36,9 +36,9 @@ private val lyricEase = CubicBezierEasing(.41f, 0f, .12f, .99f)
 @Composable
 internal fun ExhaleLyrics(
     lyrics: SongLyrics?, duration: Long, position: Long, playing: Boolean, size: String, blur: Boolean, loading: Boolean,
-    seek: (Long) -> Unit, reading: (Boolean) -> Unit
+    seek: (Long) -> Unit, reading: (Boolean) -> Unit, title: String, artist: String
 ) {
-    val lines = remember(lyrics, duration) {
+    val sourceLines = remember(lyrics, duration) {
         val source = lyrics?.appleLines(duration).orEmpty().filter { it.text.isNotBlank() }
         buildList {
             var end = 0L
@@ -50,6 +50,21 @@ internal fun ExhaleLyrics(
                 add(line)
                 end = maxOf(end, line.words.lastOrNull()?.endMs?.takeIf { it > line.startMs } ?: line.endMs)
             }
+        }
+    }
+    val split = LocalPlayerStudio.current.flag("lyrics.duet", true)
+    val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    val offline = remember(context, title, artist) { AppleMusicLibraryStore.loadLocalOnlyMode(context) }
+    val placements by produceState<Map<Long, LyricVocalRole>>(emptyMap(), sourceLines, split, offline, title, artist) {
+        value = emptyMap()
+        if (split && lyrics?.isSynced == true && sourceLines.none { it.role != LyricVocalRole.MAIN }) {
+            value = VocalTiming.resolve(context, title, artist, duration,
+                sourceLines.filterNot { it.isInstrumental }.map { it.startMs }, offline)
+        }
+    }
+    val lines = remember(sourceLines, placements) {
+        if (placements.isEmpty()) sourceLines else sourceLines.map { line ->
+            placements[line.startMs]?.let { line.copy(role = it) } ?: line
         }
     }
     if (lines.isEmpty()) {
@@ -101,7 +116,7 @@ internal fun ExhaleLyrics(
             else list.animateScrollToItem(anchor)
         }
     }
-    val duet = remember(lines) { lines.any { it.role == LyricVocalRole.DUET_RIGHT } }
+    val duet = split && remember(lines) { lines.any { it.role == LyricVocalRole.DUET_RIGHT } }
     val font = when (size.lowercase()) { "small" -> 24; "large" -> 38; else -> if (synced) 34 else 30 }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val h = maxHeight
@@ -121,7 +136,8 @@ internal fun ExhaleLyrics(
                     }
                     return@itemsIndexed
                 }
-                val right = line.role == LyricVocalRole.DUET_RIGHT
+                val right = duet && line.role == LyricVocalRole.DUET_RIGHT
+                val shared = split && (line.role == LyricVocalRole.SHARED || line.role == LyricVocalRole.BACKGROUND)
                 val clear = manual || !synced || focus < 0
                 val distance = abs(index - focus)
                 val radius by animateFloatAsState(
@@ -145,7 +161,7 @@ internal fun ExhaleLyrics(
                     manual = false
                     reading(false)
                     seek(line.startMs)
-                }.padding(start = if (right) 74.dp else 30.dp, end = if (duet && !right) 74.dp else 30.dp,
+                }.padding(start = if (right) 74.dp else 30.dp, end = if (duet && !right && !shared) 74.dp else 30.dp,
                     top = 10.dp, bottom = 10.dp)
                     .then(if (radius > 0f) Modifier.blur(radius.dp, BlurredEdgeTreatment.Unbounded) else Modifier)
                     .graphicsLayer {
@@ -159,9 +175,10 @@ internal fun ExhaleLyrics(
                     alpha = opacity * fade
                     scaleX = scale
                     scaleY = scale
-                    transformOrigin = TransformOrigin(if (right) 1f else 0f, .5f)
+                    transformOrigin = TransformOrigin(if (shared) .5f else if (right) 1f else 0f, .5f)
                 }.then(if (active && !manual) Modifier.wordSweep(line, layout, clock) else Modifier),
                     textAlign = when {
+                        shared -> androidx.compose.ui.text.style.TextAlign.Center
                         right -> androidx.compose.ui.text.style.TextAlign.Right
                         duet -> androidx.compose.ui.text.style.TextAlign.Left
                         else -> androidx.compose.ui.text.style.TextAlign.Start

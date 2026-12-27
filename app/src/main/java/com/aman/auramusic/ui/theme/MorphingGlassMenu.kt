@@ -7,6 +7,10 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import com.aman.auramusic.ui.applemusic.menuGlassPane
+import com.aman.auramusic.ui.applemusic.rememberMenuGlassStyle
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -85,7 +89,7 @@ fun MorphingGlassMenu(
     expanded: Boolean? = null,
     onExpandedChange: ((Boolean) -> Unit)? = null,
     collapsedSize: Dp = 44.dp,
-    expandedWidth: Dp = 224.dp,
+    expandedWidth: Dp = 250.dp,
     config: AuraGlassConfig = LocalAuraGlassConfig.current,
     backdrop: GlassBackdropState? = LocalGlassBackdrop.current,
     collapsedIcon: ImageVector = Icons.Rounded.MoreVert,
@@ -106,9 +110,10 @@ fun MorphingGlassMenu(
     val tokens = AuraTheme.tokens
     val studio = LocalPlayerStudio.current
     val useGlass = tokens.isGlassEnabled && config.isTranslucent
+    val popupGlass = studio.flag("g.popup", true)
     val effectiveDark = forceDark || tokens.background.luminance() < 0.5f
     val isLightSurface = useGlass && !effectiveDark && config.customTint.luminance() > 0.72f
-    val ink = if (useGlass) {
+    val ink = if (forceDark) Color.White else if (useGlass) {
         if (isLightSurface || !effectiveDark) Color(0xFF141418) else Color.White.copy(alpha = 0.94f)
     } else {
         tokens.primaryText
@@ -121,8 +126,8 @@ fun MorphingGlassMenu(
         refractEnabled = refractEnabled,
         enabled = useGlass
     )
-    val mutedInk = ink.copy(alpha = 0.56f)
-    val dividerColor = ink.copy(alpha = 0.12f)
+    val mutedInk = ink.copy(alpha = 0.76f)
+    val dividerColor = ink.copy(alpha = 0.17f)
 
     val rowCount = items.size.coerceAtLeast(1)
     val targetHeight = (50 + rowCount * 44).dp
@@ -130,7 +135,7 @@ fun MorphingGlassMenu(
     val morphSpring = spring<Dp>(dampingRatio = 0.72f, stiffness = 340f)
     val width by animateDpAsState(if (isExpanded) expandedWidth else collapsedSize, morphSpring, label = "morph_w")
     val height by animateDpAsState(if (isExpanded) targetHeight else collapsedSize, morphSpring, label = "morph_h")
-    val corner by animateDpAsState(if (isExpanded) 24.dp else collapsedSize / 2, morphSpring, label = "morph_r")
+    val corner by animateDpAsState(if (isExpanded) studio.get("g.round",30).dp else collapsedSize / 2, morphSpring, label = "morph_r")
 
     val iconAlpha by animateFloatAsState(
         targetValue = if (isExpanded) 0f else 1f,
@@ -195,21 +200,15 @@ fun MorphingGlassMenu(
                 )
         ) {
             if (surfaceAlpha > 0.01f) {
-                CompositionLocalProvider(LocalAuraGlassStyle provides morphGlassStyle) {
-                    Box(
-                        modifier = Modifier
-                            .matchParentSize()
-                            .graphicsLayer { alpha = surfaceAlpha }
-                            .exhaleDockGlass(
-                                shape = shape,
-                                backdrop = backdrop,
-                                isDark = effectiveDark,
-                                config = config,
-                                shadowElevation = if (isExpanded) 18.dp else 10.dp,
-                                transparentMode = transparentMode,
-                                enabled = useGlass
-                            )
+                val pane = isExpanded || contentAlpha > .01f
+                val style = if (pane) rememberMenuGlassStyle(studio,popupGlass) else morphGlassStyle
+                CompositionLocalProvider(LocalAuraGlassStyle provides style) {
+                    val surface = if (pane) Modifier.menuGlassPane(shape, backdrop, effectiveDark, forceDark) else Modifier.exhaleDockGlass(
+                        shape = shape, backdrop = backdrop, isDark = effectiveDark,
+                        config = config, shadowElevation = 10.dp,
+                        transparentMode = transparentMode, enabled = useGlass
                     )
+                    Box(Modifier.matchParentSize().graphicsLayer { alpha = surfaceAlpha }.then(surface))
                 }
             }
             if (iconAlpha > 0.01f) {
@@ -239,6 +238,8 @@ fun MorphingGlassMenu(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .width(expandedWidth)
+                        .clip(shape)
+                        .verticalScroll(rememberScrollState())
                         .graphicsLayer {
                             alpha = contentAlpha
                             scaleX = contentScale
@@ -258,7 +259,7 @@ fun MorphingGlassMenu(
                         Text(
                             text = title,
                             color = mutedInk,
-                            fontSize = 11.sp,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             letterSpacing = 0.8.sp,
                             maxLines = 1,
@@ -285,7 +286,7 @@ fun MorphingGlassMenu(
                     HorizontalDivider(color = dividerColor, modifier = Modifier.padding(bottom = 4.dp))
                     items.forEach { item ->
                         val itemTint = when {
-                            item.destructive -> Color(0xFFFF453A)
+                            item.destructive -> if (effectiveDark) Color(0xFFFF8582) else Color(0xFFB51B26)
                             item.tint != null -> item.tint
                             else -> ink
                         }
@@ -306,7 +307,7 @@ fun MorphingGlassMenu(
                             Text(
                                 text = item.label,
                                 color = itemTint,
-                                fontSize = 13.5.sp,
+                                fontSize = 15.sp,
                                 fontWeight = FontWeight.Medium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -316,8 +317,8 @@ fun MorphingGlassMenu(
                             Icon(
                                 imageVector = item.icon,
                                 contentDescription = null,
-                                tint = itemTint.copy(alpha = 0.78f),
-                                modifier = Modifier.size(17.dp)
+                                tint = itemTint.copy(alpha = 0.94f),
+                                modifier = Modifier.size(19.dp)
                             )
                         }
                     }

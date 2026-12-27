@@ -91,7 +91,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -642,7 +645,7 @@ internal fun settingsLinks(local: Boolean): List<List<SettingsEntry>> {
         listOf(profile, SettingsEntry(ExhaleSettingsRoute.LOCAL, 0, Color.Gray, keywords = "device offline storage", searchOnly = true),
             SettingsEntry(ExhaleSettingsRoute.PLAYER, R.drawable.aura_settings_glyph_main_display, Color(0xffff2d55), searchOnly = true),
             audio.copy(route = ExhaleSettingsRoute.EQUALIZER, title = "Equalizer", keywords = "eq bass treble midrange circular bands presets flat", searchOnly = true),
-            audio.copy(route = ExhaleSettingsRoute.AUDIO_QUALITY, title = "Quality & Sound", keywords = "audio quality bitrate kbps streaming skip silence normalization 8d spatial headphones", searchOnly = true),
+            audio.copy(route = ExhaleSettingsRoute.AUDIO_QUALITY, title = "Audio Quality", keywords = "quality & sound audio quality bitrate kbps playback streaming skip silence normalization 8d spatial headphones", searchOnly = true),
             audio.copy(route = ExhaleSettingsRoute.AUDIO_TRANSITIONS, title = "Song Transitions", keywords = "crossfade fade duration gapless transition album", searchOnly = true),
             audio.copy(route = ExhaleSettingsRoute.AUDIO_QUEUE, title = "Queue & Autoplay", keywords = "shuffle repeat queue persistent skip error autoplay similar search", searchOnly = true),
             audio.copy(route = ExhaleSettingsRoute.AUDIO_BEHAVIOUR, title = "Playback & Output", keywords = "bluetooth resume mute pause screen duration recents stop", searchOnly = true),
@@ -1313,6 +1316,14 @@ private fun LyricsSettingsPage(
                     }
                     HorizontalDivider(color = tokens.divider)
                     ExhaleSwitchRow(
+                        title = "Duet lyrics",
+                        subtitle = "Use singer tags or matching online timings. Local Only uses saved timings and file tags.",
+                        checked = studio.flag("lyrics.duet", true),
+                        tokens = tokens,
+                        onCheckedChange = { studio.setFlag("lyrics.duet", it) }
+                    )
+                    HorizontalDivider(color = tokens.divider)
+                    ExhaleSwitchRow(
                         title = "Focus blur",
                         subtitle = "Soften inactive lines around the current lyric",
                         checked = lyricBlurEnabled,
@@ -1595,7 +1606,7 @@ private fun PrefOptionSlider(
         }
         androidx.compose.material3.Slider(
             value = value.toFloat(),
-            onValueChange = { value = it.toInt() },
+            onValueChange = { value = it.toInt(); prefs.edit().putInt(key, value).apply() },
             valueRange = range.first.toFloat()..range.last.toFloat(),
             onValueChangeFinished = { prefs.edit().putInt(key, value).apply() },
             colors = androidx.compose.material3.SliderDefaults.colors(
@@ -1621,8 +1632,7 @@ private fun PlaybackAudioHubPage(
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val prefs = remember(context) { context.playbackOptions() }
-    val eqEnabled = remember(prefs) { prefs.getBoolean("equalizer", false) }
-    val eqPoints = remember(prefs) { prefs.getInt("eq_circle_points", 7).takeIf { it in CircularEqPointCounts } ?: 7 }
+    val eqEnabled = prefs.getBoolean("equalizer", false)
     val fadeSec = remember(prefs) { prefs.getInt("fade", 2).coerceIn(1, 12) }
     val transitionSubtitle = buildString {
         append(if (crossfadeEnabled) "Crossfade ${fadeSec}s" else "Crossfade off")
@@ -1646,7 +1656,7 @@ private fun PlaybackAudioHubPage(
                     icon = Icons.Rounded.GraphicEq,
                     tint = Color(0xFF34C759),
                     title = "Equalizer",
-                    subtitle = if (eqEnabled) "On · $eqPoints-point circular EQ" else "Shape the sound",
+                    subtitle = if (eqEnabled) "On · 10-band EQ" else "Shape the sound",
                     tokens = tokens
                 ) { onOpen(ExhaleSettingsRoute.EQUALIZER) }
                 HorizontalDivider(Modifier.padding(start = 58.dp), color = tokens.divider)
@@ -1707,6 +1717,7 @@ private fun EqualizerSettingsPage(tokens: ThemeTokens, contentPadding: PaddingVa
     val context = androidx.compose.ui.platform.LocalContext.current
     val prefs = remember(context) { context.playbackOptions() }
     var eqEnabled by remember { mutableStateOf(prefs.getBoolean("equalizer", false)) }
+    var mode by remember { mutableStateOf(com.aman.auramusic.online.player.eqMode(prefs)) }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, contentPadding.calculateBottomPadding() + 28.dp),
@@ -1714,20 +1725,39 @@ private fun EqualizerSettingsPage(tokens: ThemeTokens, contentPadding: PaddingVa
     ) {
         item("eq_toggle") {
             ExhaleSettingsCard(tokens) {
-                ExhaleSwitchRow("Equalizer", "Shape frequencies on decoded Media3 audio", eqEnabled, tokens) {
+                ExhaleSwitchRow(mode.replaceFirstChar { it.uppercase() } + " EQ", "Only the selected profile can play", eqEnabled, tokens) {
                     eqEnabled = it
                     prefs.edit().putBoolean("equalizer", it).apply()
+                }
+                HorizontalDivider(color = tokens.divider)
+                PrefOptionSwitch(prefs, "eq_bypass_lossless", "Bypass EQ on lossless", "Keep normalization and 8D settings unchanged", tokens)
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    listOf("circular", "orbit", "sliders").forEach { key ->
+                        FilterChip(selected = mode == key, onClick = {
+                            if (mode != key) {
+                                com.aman.auramusic.online.player.OnlinePlaybackManagerHolder.getIfCreated()?.setEqPreview(null)
+                                val current = com.aman.auramusic.online.player.loadEqBands(prefs).joinToString(",")
+                                val saved = prefs.getString("eq_profile_" + key, "0,0,0,0,0,0,0,0,0,0")
+                                prefs.edit().putString("eq_profile_" + mode, current)
+                                    .putString("eq_view_mode", key)
+                                    .putString("eq_bands", saved)
+                                    .putBoolean("eq_circular_view", key == "circular")
+                                    .apply()
+                                mode = key
+                            }
+                        }, label = { Text(key.replaceFirstChar { it.uppercase() }) }, shape = CircleShape)
+                    }
                 }
             }
         }
         item("eq_panel") {
             ExhaleSettingsCard(tokens) {
-                ExhaleEqualizerPanel(prefs = prefs, tokens = tokens, enabled = eqEnabled)
+                androidx.compose.runtime.key(mode) { ExhaleEqualizerPanel(prefs, tokens, eqEnabled, mode) }
             }
         }
         item("eq_note") {
             Text(
-                "Applies to decoded Media3 audio. VLC and embedded video playback use their own audio paths.",
+                "Applies to Media3 and VLC, including local lossless tracks. Embedded video playback uses its own audio.",
                 color = tokens.secondaryText,
                 fontSize = 12.5.sp,
                 modifier = Modifier.padding(horizontal = 4.dp)
@@ -1783,7 +1813,7 @@ private fun AudioQualitySettingsPage(
         item("processing_label") { ExhaleSectionLabel("SOUND PROCESSING", tokens) }
         item("processing_card") {
             ExhaleSettingsCard(tokens) {
-                ExhaleSwitchRow("Skip Silence", "Skip quiet sections on Media3 tracks", skipSilenceEnabled, tokens, onSkipSilenceChange)
+                ExhaleSwitchRow("Skip Silence", "Shorten sustained quiet passages", skipSilenceEnabled, tokens, onSkipSilenceChange)
                 HorizontalDivider(color = tokens.divider)
                 PrefOptionSwitch(prefs, "normalize", "Audio normalization", "Reduce loud peaks without boosting quiet audio", tokens)
             }
@@ -1803,7 +1833,7 @@ private fun AudioQualitySettingsPage(
         }
         item("engine_note") {
             Text(
-                "Applies to decoded Media3 audio. VLC and embedded video playback use their own audio paths.",
+                "Streaming quality applies to supported online sources. Sound processing works on Media3 and VLC. Embedded video uses its own audio.",
                 color = tokens.secondaryText,
                 fontSize = 12.5.sp,
                 modifier = Modifier.padding(horizontal = 4.dp)
@@ -2108,9 +2138,11 @@ private fun CollectionDesignPage(padding: PaddingValues, previewArtwork: String)
     }
 }
 
-private data class ExhaleEqPreset(
+internal data class ExhaleEqPreset(
     val name: String,
-    val bands: List<Int>
+    val bands: List<Int>,
+    val orbitLayout: OrbitLayout? = null,
+    val preampDb: Float? = null
 )
 
 private val EqBandLabels = listOf("31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k")
@@ -2123,52 +2155,94 @@ private val ExhaleEqPresets = listOf(
     ExhaleEqPreset("Pop", listOf(-1, 1, 3, 3, 1, 0, 1, 2, 3, 3)),
     ExhaleEqPreset("Electronic", listOf(5, 4, 2, 0, -1, 0, 1, 3, 4, 5)),
     ExhaleEqPreset("Rock", listOf(4, 3, 2, -1, -2, 0, 2, 3, 4, 4)),
+    ExhaleEqPreset("Jazz", listOf(2, 2, 1, 0, -1, 1, 2, 3, 2, 1)),
+    ExhaleEqPreset("Classical", listOf(3, 2, 1, 0, -1, -1, 0, 2, 3, 3)),
+    ExhaleEqPreset("Hip Hop", listOf(5, 5, 3, 0, -1, 1, 2, 1, 2, 3)),
+    ExhaleEqPreset("Warm", listOf(2, 3, 3, 2, 1, 0, -1, -1, -2, -2)),
+    ExhaleEqPreset("Podcast", listOf(-6, -4, -2, -1, 1, 3, 4, 2, 0, -2)),
+    ExhaleEqPreset("Metal", listOf(3, 4, 2, -1, -2, 1, 3, 4, 3, 2)),
     ExhaleEqPreset("Late Night", listOf(3, 2, 1, 0, -1, -2, -2, -3, -3, -4))
 )
 
-private fun loadEqBands(prefs: android.content.SharedPreferences): List<Int> {
-    val raw = prefs.getString("eq_bands", null)
-    if (!raw.isNullOrBlank()) {
-        val parsed = raw.split(",").mapNotNull { it.trim().toIntOrNull()?.coerceIn(-12, 12) }
-        if (parsed.size == EqBandLabels.size) return parsed
+internal fun encodeCustomEqPresets(list: List<ExhaleEqPreset>): String {
+    val enc = java.util.Base64.getUrlEncoder().withoutPadding()
+    return list.joinToString(";") { preset ->
+        val clampedBands = List(EqBandLabels.size) { i -> preset.bands.getOrElse(i) { 0 }.coerceIn(-12, 12) }
+        val nameB64 = enc.encodeToString(preset.name.trim().toByteArray(Charsets.UTF_8))
+        val preampToken = preset.preampDb?.takeIf(Float::isFinite)?.coerceIn(-12f, 0f)?.toString().orEmpty()
+        val layoutToken = preset.orbitLayout?.let { enc.encodeToString(it.encoded().toByteArray(Charsets.UTF_8)) }.orEmpty()
+        "v2|$nameB64|${clampedBands.joinToString(",")}|$preampToken|$layoutToken"
     }
-    val b = prefs.getInt("bass", 0)
-    val m = prefs.getInt("middle", 0)
-    val t = prefs.getInt("treble", 0)
-    return listOf(b, b, b, (b + m) / 2, m, m, (m + t) / 2, t, t, t)
 }
 
-private fun loadCustomEqPresets(prefs: android.content.SharedPreferences): List<ExhaleEqPreset> {
-    val raw = prefs.getString("eq_custom_presets", null).orEmpty()
-    if (raw.isBlank()) return emptyList()
+internal fun decodeCustomEqPresets(raw: String?): List<ExhaleEqPreset> {
+    if (raw.isNullOrBlank()) return emptyList()
+    val dec = java.util.Base64.getUrlDecoder()
     return raw.split(";").mapNotNull { entry ->
-        val name = entry.substringBefore("=", "").trim()
-        val nums = entry.substringAfter("=", "").split(",").mapNotNull { it.toIntOrNull()?.coerceIn(-12, 12) }
-        if (name.isNotBlank() && nums.size == EqBandLabels.size) ExhaleEqPreset(name, nums) else null
+        if (entry.isBlank()) return@mapNotNull null
+        if (entry.startsWith("v2|")) {
+            val parts = entry.split("|")
+            if (parts.size != 5) return@mapNotNull null
+            val name = runCatching { String(dec.decode(parts[1]), Charsets.UTF_8).trim() }.getOrNull()
+                ?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val bandTokens = parts[2].split(",")
+            if (bandTokens.size != EqBandLabels.size) return@mapNotNull null
+            val nums = bandTokens.map { it.toIntOrNull()?.coerceIn(-12, 12) ?: return@mapNotNull null }
+            val preamp = if (parts[3].isBlank()) null else {
+                parts[3].toFloatOrNull()?.takeIf(Float::isFinite)?.coerceIn(-12f, 0f) ?: return@mapNotNull null
+            }
+            val layout = if (parts[4].isBlank()) null else {
+                val decoded = runCatching { String(dec.decode(parts[4]), Charsets.UTF_8) }.getOrNull() ?: return@mapNotNull null
+                OrbitLayout.decode(decoded) ?: return@mapNotNull null
+            }
+            ExhaleEqPreset(name, nums, layout, preamp)
+        } else {
+            val sep = entry.indexOf('=')
+            if (sep <= 0) return@mapNotNull null
+            val name = entry.substring(0, sep).trim()
+            val bandTokens = entry.substring(sep + 1).split(",")
+            if (name.isBlank() || bandTokens.size != EqBandLabels.size) return@mapNotNull null
+            val nums = bandTokens.map { it.toIntOrNull()?.coerceIn(-12, 12) ?: return@mapNotNull null }
+            ExhaleEqPreset(name, nums)
+        }
     }
 }
+
+private fun loadCustomEqPresets(prefs: android.content.SharedPreferences): List<ExhaleEqPreset> =
+    decodeCustomEqPresets(prefs.getString("eq_custom_presets", null))
 
 private fun saveCustomEqPresets(prefs: android.content.SharedPreferences, list: List<ExhaleEqPreset>) {
-    val encoded = list.joinToString(";") { "${it.name}=${it.bands.joinToString(",")}" }
-    prefs.edit().putString("eq_custom_presets", encoded).apply()
+    prefs.edit().putString("eq_custom_presets", encodeCustomEqPresets(list)).apply()
+}
+
+internal fun sliderBandDraft(
+    current: List<Int>,
+    index: Int,
+    y: Float,
+    height: Float
+): List<Int> {
+    if (index !in current.indices) return current
+    val norm = (1f - (y / height.coerceAtLeast(1f))).coerceIn(0f, 1f)
+    val db = (norm * 24f - 12f).toInt().coerceIn(-12, 12)
+    return if (current[index] == db) current else current.toMutableList().also { it[index] = db }
 }
 
 @Composable
 private fun ExhaleEqualizerPanel(
     prefs: android.content.SharedPreferences,
     tokens: com.aman.auramusic.ui.theme.engine.ThemeTokens,
-    enabled: Boolean = true
+    enabled: Boolean,
+    eqMode: String
 ) {
-    var bands by remember { mutableStateOf(loadEqBands(prefs)) }
+    val playbackManager by com.aman.auramusic.online.player.OnlinePlaybackManagerHolder.instanceFlow.collectAsState()
+    val latestManager by androidx.compose.runtime.rememberUpdatedState(playbackManager)
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    var bands by remember { mutableStateOf(com.aman.auramusic.online.player.loadEqBands(prefs)) }
+    var draftBands by remember(bands) { mutableStateOf(bands) }
     var customPresets by remember { mutableStateOf(loadCustomEqPresets(prefs)) }
     var showSaveDialog by remember { mutableStateOf(false) }
     var presetName by remember { mutableStateOf("") }
-    var eqMode by remember {
-        mutableStateOf(
-            prefs.getString("eq_view_mode", null)?.takeIf { it in setOf("circular", "orbit", "sliders") }
-                ?: if (prefs.getBoolean("eq_circular_view", true)) "circular" else "sliders"
-        )
-    }
+    var orbitReset by remember { mutableStateOf(0) }
     var orbitLayout by remember {
         mutableStateOf(OrbitLayout.decode(prefs.getString("orbit_layout", null)) ?: OrbitLayout())
     }
@@ -2176,18 +2250,61 @@ private fun ExhaleEqualizerPanel(
         mutableStateOf(prefs.getInt("eq_circle_points", 7).takeIf { it in CircularEqPointCounts } ?: 7)
     }
 
-    fun saveBands(next: List<Int>) {
+    fun setPreview(next: List<Int>, headroom: Float = 0f) {
+        if (!enabled) return
+        latestManager?.setEqPreview(com.aman.auramusic.online.player.EqPreviewState(next, headroom))
+    }
+
+    fun clearPreview() {
+        latestManager?.setEqPreview(null)
+    }
+
+    LaunchedEffect(enabled) {
+        if (!enabled) {
+            draftBands = bands
+            clearPreview()
+        }
+    }
+
+    DisposableEffect(eqMode, playbackManager) {
+        onDispose {
+            playbackManager?.setEqPreview(null)
+        }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
+                draftBands = bands
+                latestManager?.setEqPreview(null)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    fun saveBands(next: List<Int>, headroom: Float = 0f, nextOrbitLayout: OrbitLayout? = null) {
         val clamped = next.map { it.coerceIn(-12, 12) }
+        val safeHeadroom = if (headroom.isFinite()) headroom.coerceIn(-12f, 0f) else 0f
         bands = clamped
+        draftBands = clamped
         val bassAvg = (clamped[0] + clamped[1] + clamped[2]) / 3
         val midAvg = (clamped[4] + clamped[5]) / 2
         val trebAvg = (clamped[7] + clamped[8] + clamped[9]) / 3
-        prefs.edit()
+        val editor = prefs.edit()
             .putString("eq_bands", clamped.joinToString(","))
+            .putString("eq_profile_" + eqMode, clamped.joinToString(","))
+            .putFloat("eq_preamp_" + eqMode, safeHeadroom)
             .putInt("bass", bassAvg)
             .putInt("middle", midAvg)
             .putInt("treble", trebAvg)
-            .apply()
+        if (nextOrbitLayout != null) {
+            editor.putString("orbit_layout", nextOrbitLayout.encoded())
+        }
+        editor.apply()
+        clearPreview()
     }
 
     if (showSaveDialog) {
@@ -2204,9 +2321,12 @@ private fun ExhaleEqualizerPanel(
             },
             confirmButton = {
                 androidx.compose.material3.TextButton(onClick = {
-                    val clean = presetName.replace(";", "").replace("=", "").trim()
+                    val clean = presetName.trim()
                     if (clean.isNotBlank()) {
-                        val updated = customPresets.filterNot { it.name.equals(clean, true) } + ExhaleEqPreset(clean, bands)
+                        val savedLayout = if (eqMode == "orbit") orbitLayout else null
+                        val savedPreamp = savedLayout?.let { OrbitEqMath.shape(it.puck, it.poleAngles).preampDb }
+                        val updated = customPresets.filterNot { it.name.equals(clean, true) } +
+                            ExhaleEqPreset(clean, bands, savedLayout, savedPreamp)
                         customPresets = updated
                         saveCustomEqPresets(prefs, updated)
                     }
@@ -2231,34 +2351,18 @@ private fun ExhaleEqualizerPanel(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("circular" to "Circular", "orbit" to "Orbit", "sliders" to "Sliders").forEach { (key, label) ->
-                    FilterChip(
-                        selected = eqMode == key,
-                        onClick = {
-                            eqMode = key
-                            prefs.edit()
-                                .putString("eq_view_mode", key)
-                                .putBoolean("eq_circular_view", key == "circular")
-                                .apply()
-                        },
-                        label = { Text(label) },
-                        shape = CircleShape,
-                        colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = tokens.accent,
-                            selectedLabelColor = tokens.onAccent
-                        )
-                    )
-                }
-            }
-            if (bands.any { it != 0 }) {
+            Text("Frequency response", color = tokens.secondaryText, fontSize = 13.sp)
+            Box(Modifier.height(48.dp)) {
+                if (draftBands.any { it != 0 } || eqMode == "orbit")
                 androidx.compose.material3.TextButton(
                     onClick = {
-                        saveBands(List(EqBandLabels.size) { 0 })
                         if (eqMode == "orbit") {
                             val reset = OrbitLayout()
                             orbitLayout = reset
-                            prefs.edit().putString("orbit_layout", reset.encoded()).apply()
+                            orbitReset++
+                            saveBands(List(EqBandLabels.size) { 0 }, 0f, reset)
+                        } else {
+                            saveBands(List(EqBandLabels.size) { 0 })
                         }
                     },
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
@@ -2268,17 +2372,29 @@ private fun ExhaleEqualizerPanel(
             }
         }
         if (eqMode == "orbit") {
-            OrbitEqualizerControl(
+            androidx.compose.runtime.key(orbitReset) { OrbitEqualizerControl(
                 initialLayout = orbitLayout,
                 enabled = enabled,
                 tokens = tokens,
                 onApply = { nextBands, nextLayout ->
                     orbitLayout = nextLayout
-                    prefs.edit().putString("orbit_layout", nextLayout.encoded()).apply()
-                    saveBands(nextBands)
+                    val preamp = OrbitEqMath.shape(nextLayout.puck, nextLayout.poleAngles).preampDb
+                    saveBands(nextBands, preamp, nextLayout)
                 },
-                onAuditionFlat = { flat, restoreBands ->
-                    saveBands(if (flat) List(EqBandLabels.size) { 0 } else restoreBands)
+                onPreview = { nextBands, nextPreamp ->
+                    draftBands = nextBands
+                    setPreview(nextBands, nextPreamp)
+                },
+                onClearPreview = {
+                    draftBands = bands
+                    clearPreview()
+                },
+                onAuditionFlat = { flat ->
+                    if (flat) {
+                        latestManager?.setEqPreview(com.aman.auramusic.online.player.FLAT_EQ_PREVIEW)
+                    } else {
+                        clearPreview()
+                    }
                 },
                 onSavePreset = { nextBands, nextLayout ->
                     val existingNames = customPresets.map { it.name.lowercase() }.toSet()
@@ -2288,14 +2404,14 @@ private fun ExhaleEqualizerPanel(
                         name = "Orbit $n"
                         n++
                     }
-                    val updated = customPresets + ExhaleEqPreset(name, nextBands)
+                    val preamp = OrbitEqMath.shape(nextLayout.puck, nextLayout.poleAngles).preampDb
+                    val updated = customPresets + ExhaleEqPreset(name, nextBands, nextLayout, preamp)
                     customPresets = updated
                     saveCustomEqPresets(prefs, updated)
                     orbitLayout = nextLayout
-                    prefs.edit().putString("orbit_layout", nextLayout.encoded()).apply()
-                    saveBands(nextBands)
+                    saveBands(nextBands, preamp, nextLayout)
                 }
-            )
+            ) }
         } else if (eqMode == "circular") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -2323,16 +2439,21 @@ private fun ExhaleEqualizerPanel(
             val bandIndices = remember(pointCount) { circularEqBandIndices(pointCount) }
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 CircularEqControl(
-                    bands = bands,
+                    bands = draftBands,
                     labels = EqBandLabels,
                     pointCount = pointCount,
                     enabled = enabled,
                     tokens = tokens,
                     onPointChange = { pointIdx, db ->
-                        val next = applyCircularEqPoint(bands, bandIndices, pointIdx, db)
-                        saveBands(next)
+                        val next = applyCircularEqPoint(draftBands, bandIndices, pointIdx, db)
+                        draftBands = next
+                        setPreview(next, 0f)
                     },
-                    onCommit = { saveBands(bands) }
+                    onCommit = { saveBands(draftBands, 0f) },
+                    onCancel = {
+                        draftBands = bands
+                        clearPreview()
+                    }
                 )
             }
         } else {
@@ -2352,8 +2473,8 @@ private fun ExhaleEqualizerPanel(
                     strokeWidth = 1.5f
                 )
                 fun yFor(db: Int): Float = (midY - (db / 12f) * (size.height * 0.44f)).coerceIn(4f, size.height - 4f)
-                val pts = bands.mapIndexed { i, db ->
-                    val x = if (bands.size > 1) i.toFloat() / (bands.size - 1) * size.width else size.width / 2f
+                val pts = draftBands.mapIndexed { i, db ->
+                    val x = if (draftBands.size > 1) i.toFloat() / (draftBands.size - 1) * size.width else size.width / 2f
                     androidx.compose.ui.geometry.Offset(x, yFor(db))
                 }
                 val path = androidx.compose.ui.graphics.Path().apply {
@@ -2392,6 +2513,8 @@ private fun ExhaleEqualizerPanel(
                     drawCircle(color = Color.White, radius = 2.2f, center = pt)
                 }
             }
+            val latestDraftBands by androidx.compose.runtime.rememberUpdatedState(draftBands)
+            val latestSavedBands by androidx.compose.runtime.rememberUpdatedState(bands)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2399,7 +2522,7 @@ private fun ExhaleEqualizerPanel(
                     .padding(vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                bands.forEachIndexed { idx, value ->
+                draftBands.forEachIndexed { idx, value ->
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -2412,31 +2535,40 @@ private fun ExhaleEqualizerPanel(
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1
                         )
-                        var faderHeight by remember { mutableStateOf(1f) }
-                        fun updateFromY(y: Float) {
-                            val norm = (1f - (y / faderHeight.coerceAtLeast(1f))).coerceIn(0f, 1f)
-                            val db = (norm * 24f - 12f).toInt().coerceIn(-12, 12)
-                            val updated = bands.toMutableList()
-                            updated[idx] = db
-                            bands = updated
-                        }
                         androidx.compose.foundation.Canvas(
                             modifier = Modifier
                                 .width(28.dp)
                                 .height(118.dp)
                                 .pointerInput(idx, enabled) {
                                     if (!enabled) return@pointerInput
-                                    faderHeight = size.height.toFloat()
-                                    awaitPointerEventScope {
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(requireUnconsumed = false)
+                                        down.consume()
+                                        var activeDraft = sliderBandDraft(latestDraftBands, idx, down.position.y, size.height.toFloat())
+                                        draftBands = activeDraft
+                                        setPreview(activeDraft, 0f)
+                                        var cancelled = false
                                         while (true) {
                                             val event = awaitPointerEvent()
-                                            val change = event.changes.firstOrNull() ?: continue
-                                            if (change.pressed) {
-                                                updateFromY(change.position.y)
-                                                change.consume()
-                                            } else {
-                                                saveBands(bands)
+                                            val change = event.changes.firstOrNull { it.id == down.id }
+                                            if (change == null) {
+                                                cancelled = true
+                                                break
                                             }
+                                            if (!change.pressed) {
+                                                if (change.isConsumed) cancelled = true else change.consume()
+                                                break
+                                            }
+                                            change.consume()
+                                            activeDraft = sliderBandDraft(activeDraft, idx, change.position.y, size.height.toFloat())
+                                            draftBands = activeDraft
+                                            setPreview(activeDraft, 0f)
+                                        }
+                                        if (cancelled) {
+                                            draftBands = latestSavedBands
+                                            clearPreview()
+                                        } else {
+                                            saveBands(activeDraft, 0f)
                                         }
                                     }
                                 }
@@ -2483,10 +2615,28 @@ private fun ExhaleEqualizerPanel(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             (ExhaleEqPresets + customPresets).forEach { preset ->
-                val active = bands == preset.bands
+                val active = bands == preset.bands && (preset.orbitLayout == null || eqMode != "orbit" || orbitLayout == preset.orbitLayout)
                 FilterChip(
                     selected = active,
-                    onClick = { saveBands(preset.bands) },
+                    onClick = {
+                        if (eqMode == "orbit") {
+                            if (preset.orbitLayout != null) {
+                                orbitLayout = preset.orbitLayout
+                                orbitReset++
+                                val preamp = preset.preampDb ?: OrbitEqMath.shape(preset.orbitLayout.puck, preset.orbitLayout.poleAngles).preampDb
+                                saveBands(preset.bands, preamp, preset.orbitLayout)
+                            } else if (preset.bands.all { it == 0 }) {
+                                val reset = OrbitLayout()
+                                orbitLayout = reset
+                                orbitReset++
+                                saveBands(preset.bands, 0f, reset)
+                            } else {
+                                saveBands(preset.bands, preset.preampDb ?: 0f)
+                            }
+                        } else {
+                            saveBands(preset.bands, preset.preampDb ?: 0f)
+                        }
+                    },
                     label = { Text(preset.name, maxLines = 1) },
                     shape = CircleShape,
                     colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(

@@ -90,6 +90,7 @@ internal fun CircularEqControl(
     tokens: ThemeTokens,
     onPointChange: (pointIdx: Int, valueDb: Int) -> Unit,
     onCommit: () -> Unit,
+    onCancel: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val indices = remember(pointCount) { circularEqBandIndices(pointCount) }
@@ -103,6 +104,7 @@ internal fun CircularEqControl(
     var lastHapticDb by remember { mutableIntStateOf(Int.MIN_VALUE) }
     val latestPointChange by rememberUpdatedState(onPointChange)
     val latestCommit by rememberUpdatedState(onCommit)
+    val latestCancel by rememberUpdatedState(onCancel)
     val latestEnabled by rememberUpdatedState(enabled)
 
     val labelStyle = remember(tokens.secondaryText) {
@@ -171,15 +173,23 @@ internal fun CircularEqControl(
                     lastHapticDb = initialDb
                     latestPointChange(axis, initialDb)
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    var cancelled = false
                     while (true) {
                         val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        val change = event.changes.firstOrNull { it.id == down.id }
+                        if (change == null) {
+                            cancelled = true
+                            break
+                        }
                         if (!change.pressed) {
-                            change.consume()
+                            if (change.isConsumed) cancelled = true else change.consume()
                             break
                         }
                         change.consume()
-                        if (!latestEnabled) break
+                        if (!latestEnabled) {
+                            cancelled = true
+                            break
+                        }
                         val nextDb = valueForPosition(change.position, size.width.toFloat(), size.height.toFloat(), axis)
                         if (nextDb != lastHapticDb) {
                             lastHapticDb = nextDb
@@ -189,7 +199,7 @@ internal fun CircularEqControl(
                     }
                     activeAxis = -1
                     lastHapticDb = Int.MIN_VALUE
-                    latestCommit()
+                    if (cancelled) latestCancel() else latestCommit()
                 }
             }
     ) {

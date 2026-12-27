@@ -10,6 +10,42 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AppleFeedsAndTimingTest {
+    @Test fun providerChangesSidesOnlyWhenTheSingerChanges() {
+        val json = """{"metadata":{"title":"Example","artist":"A, B","totalDuration":"3:48.621"},
+            "lyrics":[{"time":9270,"element":{"singer":"lead"}},
+            {"time":17430,"element":{"singer":"lead"}},
+            {"time":75920,"element":{"singer":"guest"}},
+            {"time":100000,"element":{"singer":"v1000"}},
+            {"time":166439,"element":{"singer":"lead"}}]}"""
+        val timings = VocalTiming.parse(json, "Example", "A & B", 229)
+        val match = VocalTiming.match(listOf(9270,17430,75920,100000,166440), timings)
+        assertEquals(listOf(LyricVocalRole.DUET_LEFT, LyricVocalRole.DUET_LEFT,
+            LyricVocalRole.DUET_RIGHT, LyricVocalRole.SHARED, LyricVocalRole.DUET_LEFT), match.values.toList())
+        assertTrue(VocalTiming.parse(json, "Example", "A", 270).isEmpty())
+        assertTrue(VocalTiming.parse(json, "Example", "Another", 229).isEmpty())
+        assertTrue(VocalTiming.match(listOf(0L,1000L), timings).isEmpty())
+    }
+    @Test fun ttmlAgentsKeepWordTimingAndSharedLines() {
+        val xml = """<tt xmlns:ttm="http://www.w3.org/ns/ttml#metadata"><body><div>
+            <p ttm:agent="v3" begin="00:00:01.100" end="2s"><span begin="1.2s" end="1.8s">First</span></p>
+            <p ttm:agent="v4" begin="2s">Second</p>
+            <p ttm:agent="v3+v4" begin="3s">Together</p>
+            <p ttm:agent="v1000" begin="4s">Group</p>
+        </div></body></tt>"""
+        val song = com.aman.auramusic.online.player.LocalLyricsLoader.parseLyricsText(xml,"","",5)!!
+        val lines = song.appleLines(5000)
+        assertEquals(listOf(LyricVocalRole.DUET_LEFT, LyricVocalRole.DUET_RIGHT,
+            LyricVocalRole.SHARED, LyricVocalRole.SHARED), lines.map { it.role })
+        assertEquals(1200L, lines.first().words.single().startMs)
+        assertEquals("Second", lines[1].text)
+    }
+
+    @Test fun namedSectionsAndInlineGroupKeepTheLead() {
+        val lines = listOf("[Verse 1: Ari]", "First", "Sam: Second", "[Both] Together", "Again")
+            .map { LyricLine(0, 100, it) }.withVocalLanes("Ari & Sam")
+        assertEquals(listOf(LyricVocalRole.DUET_LEFT, LyricVocalRole.DUET_RIGHT,
+            LyricVocalRole.SHARED, LyricVocalRole.DUET_RIGHT), lines.map { it.role })
+    }
     @Test fun enhancedLyricsKeepSingerBeforeFirstWordTimestamp() {
         val song = com.aman.auramusic.online.lyrics.parser.LrcParser.parse(
             "[00:01.00]v1: <00:01.10>Hello\n[00:03.00][v2] <00:03.20>Reply")

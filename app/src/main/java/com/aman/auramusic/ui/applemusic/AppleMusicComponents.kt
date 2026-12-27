@@ -657,21 +657,16 @@ fun AppleMusicTrackOptionsSheet(
     onToggleLiked: () -> Unit = {},
     onToggleDownload: () -> Unit = {},
     onGoToArtist: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    menuBackdrop: com.aman.auramusic.ui.theme.engine.GlassBackdropState? = null
 ) {
     val studio = LocalPlayerStudio.current
     val reveal = remember { androidx.compose.animation.core.Animatable(0f) }
     LaunchedEffect(Unit) {
         reveal.animateTo(1f, androidx.compose.animation.core.tween(210, easing = androidx.compose.animation.core.LinearOutSlowInEasing))
     }
-    val sheetShape = RoundedCornerShape(studio.get("g.round", 26).coerceIn(18, 32).dp)
-    val rimBrush = Brush.linearGradient(
-        listOf(
-            Color.White.copy(alpha = 0.44f),
-            Color.White.copy(alpha = 0.08f),
-            Color.White.copy(alpha = 0.24f)
-        )
-    )
+    val sheetShape = RoundedCornerShape(studio.get("g.round", 30).coerceIn(22, 36).dp)
+    val menuStyle = rememberMenuGlassStyle(studio, studio.flag("g.popup", true))
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -683,7 +678,8 @@ fun AppleMusicTrackOptionsSheet(
             ),
         contentAlignment = Alignment.BottomCenter
     ) {
-        LiquidGlassSurface(
+        androidx.compose.runtime.CompositionLocalProvider(com.aman.auramusic.ui.theme.engine.LocalAuraGlassStyle provides menuStyle) {
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 24.dp)
@@ -693,20 +689,17 @@ fun AppleMusicTrackOptionsSheet(
                     scaleY = scaleX
                     translationY = (1f - reveal.value) * 48f
                 }
-                .border(0.8.dp, rimBrush, sheetShape)
+                .menuGlassPane(sheetShape, menuBackdrop, AppleMusicTokens.isDarkMode)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = {}
-                ),
-            shape = sheetShape,
-            darkTint = true,
-            elevation = 20.dp
+                )
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .then(if (artworkSelector != null) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+                    .verticalScroll(rememberScrollState())
                     .padding(18.dp)
             ) {
                 var showInfo by remember { mutableStateOf(false) }
@@ -798,6 +791,7 @@ fun AppleMusicTrackOptionsSheet(
                     }
                 }
             }
+        }
         }
     }
 }

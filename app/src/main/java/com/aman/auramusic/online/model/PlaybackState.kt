@@ -23,7 +23,7 @@ data class PlaybackState(
     val activeLyricsLineIndex: Int = -1,
     val isLyricsMode: Boolean = false,
     val isLoadingLyrics: Boolean = false,
-    val selectedEngine: StreamingEngine = StreamingEngine.RIPLAY,
+    val selectedEngine: StreamingEngine = StreamingEngine.BITCHORD,
     val activePlayerType: String = "ExoPlayer",
     val measuredBitrate: Int? = null,
     val measuredSampleRate: Int? = null,

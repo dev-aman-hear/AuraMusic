@@ -356,7 +356,6 @@ fun AppleMusicPlayerSheet(
     val haptics = LocalHapticFeedback.current
     var showQualitySheet by remember { mutableStateOf(false) }
     var showOutputSheet by remember { mutableStateOf(false) }
-    var showMoreOutputs by remember { mutableStateOf(false) }
     var playerMenuExpanded by remember { mutableStateOf(false) }
     var outerOrigin by remember { mutableStateOf(Offset.Zero) }
     var outerWidthPx by remember { mutableIntStateOf(0) }
@@ -368,8 +367,8 @@ fun AppleMusicPlayerSheet(
     androidx.activity.compose.BackHandler(enabled = playerMenuExpanded) {
         playerMenuExpanded = false
     }
-    DisposableEffect(showQualitySheet, showOutputSheet, showMoreOutputs) {
-        onPopupOpenChange(showQualitySheet || showOutputSheet || showMoreOutputs)
+    DisposableEffect(showQualitySheet, showOutputSheet, playerMenuExpanded) {
+        onPopupOpenChange(showQualitySheet || showOutputSheet || playerMenuExpanded)
         onDispose { onPopupOpenChange(false) }
     }
 
@@ -442,7 +441,7 @@ fun AppleMusicPlayerSheet(
             ) { page, reading ->
                 if (page == PlayerSheetMode.LYRICS) {
                     ExhaleLyrics(lyrics, durationMs, applePlayhead?.value ?: positionMs, track.isPlaying && !track.isBuffering, lyricSize, lyricBlurEnabled, isLoadingLyrics,
-                        onSeekToLyricMs, reading)
+                        onSeekToLyricMs, reading, track.title, track.artist)
                 } else {
                     ExhaleQueue(queueSongs, currentQueueIndex, isShuffleEnabled, isRepeatEnabled, isRepeatOne,
                         onToggleShuffle, onToggleRepeat, onQueueItemClick, onMoveQueueItem, clearQueue, reading)
@@ -724,25 +723,14 @@ fun AppleMusicPlayerSheet(
                 showQualitySheet = false
             }
         }
-        if (isAppleSkin && showOutputSheet) {
+        val selectDevice = rememberAppleDeviceSelection()
+        if (showOutputSheet) {
             ExhaleSoundOutputPopupSheet(
+                selectDevice = selectDevice,
                 track = track,
-                backdrop = playerBackdrop,
-                onMoreOutputs = {
-                    showOutputSheet = false
-                    showMoreOutputs = true
-                },
+                backdrop = if (isAppleSkin) playerBackdrop else null,
                 onDismiss = {
                     showOutputSheet = false
-                }
-            )
-        }
-        if (isAppleSkin && showMoreOutputs) {
-            ExhaleAudioDeviceMenuSheet(
-                accent = palette.accent,
-                backdrop = playerBackdrop,
-                onDismiss = {
-                    showMoreOutputs = false
                 }
             )
         }
@@ -812,74 +800,12 @@ fun AppleMusicPlayerSheet(
                 }
             }
         }
-        if (!isAppleSkin && showOutputSheet) {
-            val ctx = LocalContext.current
-            val am = remember(ctx) { ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
-            val outputs = remember(am, showOutputSheet) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-                        .map { d ->
-                            val label = when (d.type) {
-                                AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
-                                AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> d.productName?.toString()?.ifBlank { "Bluetooth Audio" } ?: "Bluetooth Audio"
-                                AudioDeviceInfo.TYPE_WIRED_HEADSET,
-                                AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "Wired Headphones"
-                                AudioDeviceInfo.TYPE_USB_HEADSET,
-                                AudioDeviceInfo.TYPE_USB_DEVICE -> "USB Audio"
-                                else -> "Phone Speaker"
-                            }
-                            label
-                        }
-                        .distinct()
-                        .ifEmpty { listOf("Phone Speaker") }
-                } else listOf("Phone Speaker")
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.45f))
-                    .clickable(
-                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                        indication = null,
-                        onClick = { showOutputSheet = false }
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                LiquidGlassSurface(
-                    modifier = Modifier.fillMaxWidth(0.78f),
-                    shape = RoundedCornerShape(22.dp),
-                    darkTint = true,
-                    elevation = 18.dp
-                ) {
-                    Column(
-                        modifier = Modifier.padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text("Audio Output", color = AppleMusicTokens.TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                        outputs.forEach { device ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Color.White.copy(alpha = 0.08f))
-                                    .clickable { showOutputSheet = false }
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                androidx.compose.material3.Icon(Icons.Rounded.SpeakerGroup, contentDescription = null, tint = palette.accent, modifier = Modifier.size(18.dp))
-                                Text(device, color = AppleMusicTokens.TextPrimary, fontSize = 14.sp)
-                            }
-                        }
-                    }
-                }
-            }
-        }
         if (isAppleSkin && playerMenuItems.isNotEmpty() && moreAnchorWindow.isSpecified && outerWidthPx > 0) {
             if (playerMenuExpanded) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
+                        .background(Color.Black.copy(alpha = .24f))
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null
@@ -911,7 +837,7 @@ fun AppleMusicPlayerSheet(
                     expanded = playerMenuExpanded,
                     onExpandedChange = { playerMenuExpanded = it },
                     collapsedSize = 44.dp,
-                    expandedWidth = 232.dp,
+                    expandedWidth = 254.dp,
                     backdrop = playerBackdrop,
                     collapsedIcon = ExhaleIcons.Ellipsis,
                     collapsedIconSize = 24.dp,

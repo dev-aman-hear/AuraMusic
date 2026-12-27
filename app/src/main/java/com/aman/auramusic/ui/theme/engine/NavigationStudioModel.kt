@@ -43,6 +43,7 @@ enum class AuraNavStyle(
 
         val studioOrder: List<AuraNavStyle> = listOf(
             LiquidCapsule,
+            LiquidGlass,
             YtMusic
         )
     }

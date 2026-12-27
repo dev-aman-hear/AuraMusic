@@ -235,7 +235,8 @@ enum class LyricVocalRole {
     MAIN,
     BACKGROUND,
     DUET_LEFT,
-    DUET_RIGHT
+    DUET_RIGHT,
+    SHARED
 }
 
 data class LyricLine(

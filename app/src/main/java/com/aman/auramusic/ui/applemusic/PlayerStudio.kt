@@ -23,6 +23,12 @@ import kotlin.math.*
 
 internal val LocalPlayerStudio = staticCompositionLocalOf<PlayerStudio> { error("Player studio unavailable") }
 
+internal fun shouldResetStudioKey(key: String, glass: Boolean): Boolean {
+    if (key == "grid" || key.startsWith("library")) return false
+    val isGlassKey = key.startsWith("g.") || key == "lyricStrip.glass"
+    return isGlassKey == glass
+}
+
 internal class PlayerStudio(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("aura_player_studio", Context.MODE_PRIVATE)
     private val values = mutableStateMapOf<String, Int>().apply {
@@ -43,7 +49,7 @@ internal class PlayerStudio(context: Context) {
     fun setFlag(key: String, value: Boolean) = set(key, if (value) 1 else 0)
     fun reset(glass: Boolean) {
         val editor = prefs.edit()
-        values.keys.filter { it != "grid" && !it.startsWith("library") && it.startsWith("g.") == glass }.forEach {
+        values.keys.filter { shouldResetStudioKey(it, glass) }.forEach {
             values.remove(it)
             editor.remove(it)
         }
@@ -649,7 +655,7 @@ internal fun StudioPage(glass: Boolean, padding: PaddingValues, art: String,
             StudioBlock("Liquid Glass Engine") {
                 if (!auraTokens.isGlassEnabled) {
                     Text(
-                        "Glass blur and specular borders are automatically disabled for ${t.preset.title}. Switch to Apple Music or Aura to customize live glass.",
+                        "These settings apply to three-dot menus in ${t.preset.title}. Other surfaces keep the theme's own style.",
                         color = t.secondaryText,
                         fontSize = 12.5.sp
                     )
@@ -770,7 +776,7 @@ internal fun StudioPage(glass: Boolean, padding: PaddingValues, art: String,
                 Toggle("g.mini","Mini player bar",true)
                 Toggle("lyricStrip.glass","Live lyric strip",true)
                 Toggle("g.player","Player buttons",true)
-                Toggle("g.popup","Player pop-ups",true)
+                Toggle("g.popup","Three-dot menus and player pop-ups",true)
                 Toggle("g.output","Sound output popup",true)
                 Dial("g.round","Pop-up corner radius",30,36, min = 22)
             }
