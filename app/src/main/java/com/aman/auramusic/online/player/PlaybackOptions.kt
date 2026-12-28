@@ -53,9 +53,9 @@ internal fun resolveEffectiveEq(
     }
 }
 
-internal fun eqMode(prefs: android.content.SharedPreferences) =
-    prefs.getString("eq_view_mode", null)?.takeIf { it in listOf("orbit", "sliders", "circular") }
-        ?: if (prefs.getBoolean("eq_circular_view", true)) "circular" else "sliders"
+internal fun eqMode(prefs: android.content.SharedPreferences, prefix: String = "") =
+    prefs.getString(prefix + "eq_view_mode", null)?.takeIf { it in listOf("orbit", "sliders", "circular") }
+        ?: if (prefs.getBoolean(prefix + "eq_circular_view", true)) "circular" else "sliders"
 
 internal fun losslessAudio(path: String, description: String = ""): Boolean {
     val ext = path.substringBefore('?').substringAfterLast('.', "").lowercase()
@@ -63,21 +63,21 @@ internal fun losslessAudio(path: String, description: String = ""): Boolean {
     return ext in codecs || description.lowercase().split(Regex("[^a-z0-9]+")).any { it in codecs }
 }
 
-internal fun android.content.SharedPreferences.useEq(lossless: Boolean) =
-    getBoolean("equalizer", false) && !(lossless && getBoolean("eq_bypass_lossless", false))
+internal fun android.content.SharedPreferences.useEq(lossless: Boolean, prefix: String = "") =
+    getBoolean(prefix + "equalizer", false) && !(lossless && getBoolean(prefix + "eq_bypass_lossless", false))
 
-internal fun android.content.SharedPreferences.eqPreamp() =
-    getFloat("eq_preamp_" + eqMode(this), 0f).coerceIn(-12f, 0f)
+internal fun android.content.SharedPreferences.eqPreamp(prefix: String = "") =
+    getFloat(prefix + "eq_preamp_" + eqMode(this, prefix), 0f).coerceIn(-12f, 0f)
 
-internal fun loadEqBands(prefs: android.content.SharedPreferences): List<Int> {
-    val saved = prefs.getString("eq_bands", null)?.split(",")
+internal fun loadEqBands(prefs: android.content.SharedPreferences, prefix: String = ""): List<Int> {
+    val saved = prefs.getString(prefix + "eq_bands", null)?.split(",")
     if (saved?.size == EQ_BAND_FREQUENCIES_HZ.size) {
         val bands = saved.mapNotNull { it.trim().toIntOrNull()?.coerceIn(-12, 12) }
         if (bands.size == saved.size) return bands
     }
-    val b = prefs.getInt("bass", 0).coerceIn(-12, 12)
-    val m = prefs.getInt("middle", 0).coerceIn(-12, 12)
-    val t = prefs.getInt("treble", 0).coerceIn(-12, 12)
+    val b = prefs.getInt(prefix + "bass", 0).coerceIn(-12, 12)
+    val m = prefs.getInt(prefix + "middle", 0).coerceIn(-12, 12)
+    val t = prefs.getInt(prefix + "treble", 0).coerceIn(-12, 12)
     return listOf(b, b, b, (b + m) / 2, m, m, (m + t) / 2, t, t, t)
 }
 
@@ -94,7 +94,15 @@ internal fun equalizerGainAt(bands: List<Int>, hz: Float): Float {
 }
 
 internal class StereoProcessor : BaseAudioProcessor() {
-    @Volatile var preampDb = 0f
+    private class Curve(val gains: IntArray, val preamp: Float, val correction: Boolean)
+    @Volatile private var curve = Curve(IntArray(EQ_BAND_FREQUENCIES_HZ.size), 0f, false)
+    var preampDb: Float
+        get() = curve.preamp
+        set(value) { curve = Curve(curve.gains, value, curve.correction) }
+    @Volatile private var replayScale = 1.0
+    fun setReplayGain(db: Double) {
+        replayScale = if (db.isFinite()) 10.0.pow(db.coerceIn(-25.0, 12.0) / 20.0) else 1.0
+    }
     @Volatile var normalize = false
     @Volatile var rotate = false
     @Volatile var depth = 65
@@ -102,18 +110,19 @@ internal class StereoProcessor : BaseAudioProcessor() {
     @Volatile var bass = 0
     @Volatile var middle = 0
     @Volatile var treble = 0
-    @Volatile private var bandGainsDb: IntArray = IntArray(EQ_BAND_FREQUENCIES_HZ.size)
-    private var appliedBands: IntArray? = null
+    private var appliedCurve: Curve? = null
+    private val effectiveBands = IntArray(EQ_BAND_FREQUENCIES_HZ.size)
 
-    fun setBands(gainsDb: IntArray) {
+    fun setBands(gainsDb: IntArray, preamp: Float = preampDb, correction: Boolean = false) {
         val next = IntArray(EQ_BAND_FREQUENCIES_HZ.size) { i ->
             gainsDb.getOrElse(i) { 0 }.coerceIn(-12, 12)
         }
-        if (bandGainsDb.contentEquals(next)) return
-        bandGainsDb = next
+        val previous = curve
+        if (previous.gains.contentEquals(next) && previous.preamp == preamp && previous.correction == correction) return
+        curve = Curve(next, preamp, correction)
     }
 
-    fun getBands(): IntArray = bandGainsDb.copyOf()
+    fun getBands(): IntArray = curve.gains.copyOf()
 
     private val low = DoubleArray(2)
     private val body = DoubleArray(2)
@@ -153,7 +162,6 @@ internal class StereoProcessor : BaseAudioProcessor() {
             a2[i] = (1.0 - alpha / a) / a0
         }
         lastSampleRate = sampleRate
-        appliedBands = gains
     }
 
     override fun onConfigure(inputAudioFormat: AudioFormat): AudioFormat =
@@ -176,18 +184,32 @@ internal class StereoProcessor : BaseAudioProcessor() {
         val stereo = inputAudioFormat.channelCount == 2
         val pan = rotate && stereo
         val level = normalize
-        val bands = bandGainsDb
+        val replay = replayScale
+        val current = curve
+        val sampleRate = inputAudioFormat.sampleRate
+        val bands = effectiveBands
+        if (appliedCurve !== current || lastSampleRate != sampleRate) {
+            for (i in bands.indices) {
+                val next = if (current.correction && EQ_BAND_FREQUENCIES_HZ[i] > sampleRate * .45) 0 else current.gains[i]
+                if (next != bands[i] && (current.correction || appliedCurve?.correction == true)) {
+                    for (channel in 0..1) {
+                        z1[channel][i] = 0.0
+                        z2[channel][i] = 0.0
+                    }
+                }
+                bands[i] = next
+            }
+            updateBiquadCoeffs(sampleRate, bands)
+            appliedCurve = current
+        }
         val hasBandEq = bands.any { it != 0 }
         val legacyEq = !hasBandEq && (bass != 0 || middle != 0 || treble != 0)
-        if (!pan && !level && !hasBandEq && !legacyEq) {
+        if (replay == 1.0 && !pan && !level && !hasBandEq && !legacyEq) {
             out.put(input).flip()
             gain = 1.0
             return
         }
-        if (hasBandEq && (appliedBands !== bands || lastSampleRate != inputAudioFormat.sampleRate)) {
-            updateBiquadCoeffs(inputAudioFormat.sampleRate, bands)
-        }
-        val preamp = if (hasBandEq) 10.0.pow(preampDb / 20.0) else 1.0
+        val preamp = if (hasBandEq) replay * 10.0.pow(current.preamp / 20.0) else replay
         val step = 2 * PI * frequency / (100.0 * inputAudioFormat.sampleRate)
         val width = depth / 100.0
         val release = 1.0 / inputAudioFormat.sampleRate
@@ -210,11 +232,11 @@ internal class StereoProcessor : BaseAudioProcessor() {
                 }
                 return s.roundToInt().coerceIn(-32768, 32767)
             }
-            if (!legacyEq) return x
+            if (!legacyEq) return if (replay == 1.0) x else (x * replay).roundToInt().coerceIn(-32768, 32767)
             low[channel] += a * (x - low[channel])
             body[channel] += b * (x - body[channel])
-            return (low[channel] * bassGain + (body[channel] - low[channel]) * midGain +
-                (x - body[channel]) * highGain).roundToInt().coerceIn(-32768, 32767)
+            return (replay * (low[channel] * bassGain + (body[channel] - low[channel]) * midGain +
+                (x - body[channel]) * highGain)).roundToInt().coerceIn(-32768, 32767)
         }
         while (input.remaining() >= inputAudioFormat.bytesPerFrame) {
             val left = filtered(input.short.toInt(), 0)

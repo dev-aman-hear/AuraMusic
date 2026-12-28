@@ -238,7 +238,12 @@ fun AuraThemeProvider(
         ThemeMode.LIGHT -> false
         ThemeMode.DARK -> true
     }
-    val tokens = ThemePaletteFactory.tokensFor(preset, isDark)
+    val store = rememberPaletteStore()
+    val library = store.library
+    val palette = library.selections[preset]?.let(library.colors::get)
+    val tokens = androidx.compose.runtime.remember(preset, isDark, palette) {
+        ThemePaletteFactory.tokensFor(preset, isDark).withPalette(palette)
+    }
     val componentTokens = tokens.componentTokens()
     val resolvedGlassConfig = if (componentTokens.isGlassEnabled) {
         glassConfig.normalized()
@@ -282,6 +287,7 @@ fun AuraThemeProvider(
     }
 
     CompositionLocalProvider(
+        LocalPaletteStore provides store,
         LocalThemeTokens provides tokens,
         LocalAuraThemeTokens provides componentTokens,
         LocalThemeShapes provides shapes,
@@ -292,7 +298,9 @@ fun AuraThemeProvider(
         LocalAuraGlassConfig provides resolvedGlassConfig
     ) {
         MaterialTheme(
-            colorScheme = colorScheme,
+            colorScheme = if (palette == null) colorScheme else colorScheme.copy(
+                onSecondary = tokens.accentSecondary.contrastingInk()
+            ),
             typography = typography.toMaterialTypography(),
             content = content
         )

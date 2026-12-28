@@ -2,12 +2,18 @@ package com.aman.auramusic.playback
 
 import android.util.Log
 import com.aman.auramusic.online.player.EqPreviewState
-import com.aman.auramusic.online.player.eqPreamp
+import com.aman.auramusic.online.player.outputEq
+import com.aman.auramusic.online.player.ReplayGainTags
+import com.aman.auramusic.online.player.ReplayMode
+import com.aman.auramusic.online.player.REPLAY_MODE
+import com.aman.auramusic.online.player.REPLAY_TRIM
+import com.aman.auramusic.online.player.REPLAY_PROTECT
+import com.aman.auramusic.online.player.readLocalReplayGain
+import com.aman.auramusic.online.player.replayDb
+import com.aman.auramusic.online.player.replayMode
+import com.aman.auramusic.online.player.vlcOutputScale
 import com.aman.auramusic.online.player.losslessAudio
-import com.aman.auramusic.online.player.resolveEffectiveEq
-import com.aman.auramusic.online.player.useEq
 import com.aman.auramusic.online.player.playbackOptions
-import com.aman.auramusic.online.player.loadEqBands
 import com.aman.auramusic.online.player.equalizerGainAt
 import kotlinx.coroutines.launch
 import android.content.Context
@@ -77,6 +83,7 @@ class VlcPlayerManager(context: Context) {
     @Volatile private var preferredDevice: AudioDeviceInfo? = null
     @Volatile private var pcmFailedForMedia = false
     @Volatile private var currentVolume = 100
+    @Volatile private var replayOutputScale = 1.0
     private val playerLock = Any()
 
     private val options = appContext.playbackOptions()
@@ -114,12 +121,36 @@ class VlcPlayerManager(context: Context) {
     private var losslessTrack = false
     private var equalizer: MediaPlayer.Equalizer? = null
     private var appliedCurve: Pair<List<Int>, Float>? = null
+    private var replayTags: ReplayGainTags? = null
+    private var tagRead: kotlinx.coroutines.Job? = null
+
+    private fun loadReplayTags(mp: MediaPlayer, path: String) {
+        if (options.replayMode() == ReplayMode.OFF || replayTags != null || tagRead?.isActive == true) return
+        tagRead = releaseScope.launch(kotlinx.coroutines.Dispatchers.Main) {
+            val result = readLocalReplayGain(appContext, path)
+            synchronized(playerLock) {
+                if (isReleasedFlag || _mediaPlayer !== mp || mediaPath != path) return@synchronized
+                replayTags = result
+                applyEqualizer(mp)
+            }
+        }
+    }
     @Volatile private var eqPreview: EqPreviewState? = null
     private val eqHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val refreshEq = Runnable {
         synchronized(playerLock) {
             if (!isReleasedFlag) _mediaPlayer?.let { applyEqualizer(it) }
         }
+    }
+
+    @Volatile internal var outputChanged: (() -> Unit)? = null
+    @Volatile private var profilePrefix = ""
+
+    internal fun setEqProfile(prefix: String) {
+        profilePrefix = prefix
+        eqPreview = null
+        eqHandler.removeCallbacks(refreshEq)
+        eqHandler.post(refreshEq)
     }
 
     internal fun setEqPreview(preview: EqPreviewState?) {
@@ -130,6 +161,13 @@ class VlcPlayerManager(context: Context) {
         eqHandler.postDelayed(refreshEq, if (normalized == null) 0L else 50L)
     }
     private val eqListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == REPLAY_MODE || key == REPLAY_TRIM || key == REPLAY_PROTECT) {
+            synchronized(playerLock) {
+                if (!isReleasedFlag) _mediaPlayer?.let { loadReplayTags(it, mediaPath) }
+            }
+            eqHandler.removeCallbacks(refreshEq)
+            eqHandler.postDelayed(refreshEq, 75L)
+        }
         if (key in listOf("normalize", "rotate", "auto8", "skip_silence")) {
             eqHandler.post {
                 if (isReleasedFlag) return@post
@@ -141,7 +179,7 @@ class VlcPlayerManager(context: Context) {
                 }
             }
         }
-        if (key == null || key == "equalizer" || key == "eq_bands" || key == "eq_view_mode" || key == "eq_bypass_lossless" || key?.startsWith("eq_preamp_") == true ||
+        if (key == null || (profilePrefix.isNotEmpty() && key.startsWith(profilePrefix)) || key == "equalizer" || key == "eq_bands" || key == "eq_view_mode" || key == "eq_bypass_lossless" || key?.startsWith("eq_preamp_") == true ||
             (key in listOf("bass", "middle", "treble") && !options.contains("eq_bands"))) {
             // Each VLC filter replacement restarts its audio output. Coalesce drag events.
             eqHandler.removeCallbacks(refreshEq)
@@ -154,14 +192,13 @@ class VlcPlayerManager(context: Context) {
     }
 
     private fun applyEqualizer(mp: MediaPlayer) {
-        val (effectiveBands, effectivePreamp) = resolveEffectiveEq(
-            useEq = options.useEq(losslessTrack),
-            preview = eqPreview,
-            storedBands = loadEqBands(options),
-            storedPreampDb = options.eqPreamp()
-        )
-        val bands = effectiveBands.takeIf { curve -> curve.any { it != 0 } }
-        val target = bands?.let { it to effectivePreamp }
+        val prefix = profilePrefix
+        val (effectiveBands, effectivePreamp) = options.outputEq(prefix, losslessTrack, eqPreview)
+        val replay = replayTags?.let { options.replayDb(it) } ?: 0.0
+        val hasCurve = effectiveBands.any { it != 0 }
+        val preamp = (replay + if (hasCurve) effectivePreamp.toDouble() else 0.0).toFloat()
+        val bands = effectiveBands.takeIf { hasCurve || preamp != 0f }
+        val target = bands?.let { it to preamp }
         if (target == appliedCurve) return
         runCatching {
             val filter = if (bands == null) {
@@ -169,7 +206,7 @@ class VlcPlayerManager(context: Context) {
                 null
             } else {
                 val eq = equalizer ?: checkNotNull(MediaPlayer.Equalizer.create()).also { equalizer = it }
-                check(eq.setPreAmp(effectivePreamp))
+                check(eq.setPreAmp(preamp.coerceIn(-20f, 20f)))
                 for (i in 0 until MediaPlayer.Equalizer.getBandCount()) {
                     check(eq.setAmp(i, equalizerGainAt(bands, MediaPlayer.Equalizer.getBandFrequency(i))))
                 }
@@ -177,6 +214,11 @@ class VlcPlayerManager(context: Context) {
             }
             check(mp.setEqualizer(filter))
             appliedCurve = target
+            val nextScale = vlcOutputScale(preamp)
+            if (nextScale != replayOutputScale) {
+                replayOutputScale = nextScale
+                applyOutputVolume()
+            }
             Log.d("AuraEQ", if (filter == null) "VLC bypass" else "VLC curve applied")
         }.onFailure { Log.w("AuraEQ", "VLC equalizer unavailable", it) }
     }
@@ -187,6 +229,10 @@ class VlcPlayerManager(context: Context) {
     private val releaseScope = kotlinx.coroutines.CoroutineScope(cleanup + kotlinx.coroutines.Dispatchers.IO)
 
     private fun retirePlayer(mp: MediaPlayer?, descriptor: android.os.ParcelFileDescriptor?) {
+        tagRead?.cancel()
+        tagRead = null
+        replayTags = null
+        replayOutputScale = 1.0
         appliedCurve = null
         val retiredPcm = pcm
         pcm = null
@@ -225,7 +271,7 @@ class VlcPlayerManager(context: Context) {
     private fun openPcmIfNeeded(mp: MediaPlayer): VlcPcm? {
         if (!needsPcm()) return null
         val failedPath = mediaPath
-        val sink = VlcPcm.open(appContext, mp, preferredDevice) {
+        val sink = VlcPcm.open(appContext, mp, preferredDevice, onRouteChanged = { outputChanged?.invoke() }) {
             if (mediaPath == failedPath) pcmFailedForMedia = true
         }
         if (sink == null) {
@@ -346,6 +392,7 @@ class VlcPlayerManager(context: Context) {
                     Log.d("AuraPlaybackDebug", "VLC Event.Playing (was transitioning: $isTransitioning)")
                     isTransitioning = false
                     hasStartedCurrentMedia = true
+                    outputChanged?.invoke()
                     dispatchToActive {
                         it.onPlayingConfirmed()
                         it.onPlaybackState(true)
@@ -501,6 +548,7 @@ class VlcPlayerManager(context: Context) {
                     _mediaPlayer = fresh
                     applyEqualizer(fresh)
                     attachEventListener(fresh)
+                    loadReplayTags(fresh, path)
                 }
             }
             val media = createMedia(path)
@@ -546,6 +594,7 @@ class VlcPlayerManager(context: Context) {
                     _mediaPlayer = fresh
                     applyEqualizer(fresh)
                     attachEventListener(fresh)
+                    loadReplayTags(fresh, path)
                 }
             }
         } catch (t: Throwable) {
@@ -604,6 +653,22 @@ class VlcPlayerManager(context: Context) {
 
     private fun abandonAudioFocus() {
         audioFocusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+    }
+
+    internal fun retireOnlinePlayer(startingOnly: Boolean = false): Boolean {
+        synchronized(playerLock) {
+            if (isReleasedFlag || activeOwner != Owner.ONLINE || (startingOnly && hasStartedCurrentMedia)) return false
+            val player = _mediaPlayer ?: return false
+            _mediaPlayer = null
+            shouldResumeOnFocusGain = false
+            pendingSeekMs = null
+            isTransitioning = false
+            hasStartedCurrentMedia = false
+            retirePlayer(player, activePfd)
+            activePfd = null
+        }
+        abandonAudioFocus()
+        return true
     }
 
     fun pauseIfOwner(owner: Owner) {
@@ -685,11 +750,15 @@ class VlcPlayerManager(context: Context) {
     }
 
     fun setVolume(volume: Int) {
-        val clamped = volume.coerceIn(0, 100)
-        currentVolume = clamped
+        currentVolume = volume.coerceIn(0, 100)
+        applyOutputVolume()
+    }
+
+    private fun applyOutputVolume() {
+        val scaled = (currentVolume * replayOutputScale).toInt().coerceIn(0, 100)
         val sink = pcm
-        if (sink != null) sink.volume = clamped
-        else _mediaPlayer?.volume = clamped
+        if (sink != null) sink.volume = scaled
+        else _mediaPlayer?.volume = scaled
     }
 
     fun release() {

@@ -51,6 +51,9 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.FormatQuote
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -239,6 +242,7 @@ fun AppleMusicShell(
         mutableStateOf(ThemeRepository.loadThemeMode(context))
     }
     var isPlayerExpanded by rememberSaveable { mutableStateOf(false) }
+    var visualMode by rememberSaveable { mutableStateOf<VisualMode?>(null) }
     var playerMode by rememberSaveable { mutableStateOf(PlayerSheetMode.PLAYER) }
     val playhead = remember(playbackTicks) {
         androidx.compose.runtime.derivedStateOf { playbackTicks.value.currentPositionMs }
@@ -398,6 +402,9 @@ fun AppleMusicShell(
     LaunchedEffect(spotifyReturned) { if (spotifyReturned) openSettings = true }
     var openPartyMode by remember { mutableStateOf(false) }
     var showSleepTimerMenu by remember { mutableStateOf(false) }
+    val activeLoop by playbackManager.sectionRepeat.collectAsStateWithLifecycle()
+    val loopLabel = if (activeLoop == null) "A–B repeat" else "A–B repeat · On"
+    var loopSong by remember { mutableStateOf<OnlineSong?>(null) }
     var selectedSleepPreset by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     var homeResetTrigger by remember { androidx.compose.runtime.mutableIntStateOf(0) }
 
@@ -532,6 +539,10 @@ fun AppleMusicShell(
     val partyState = if (partyStarted) {
         partyRepository.state.collectAsState().value
     } else remember { com.aman.auramusic.party.PartyUiState() }
+    val matchEnabled by playbackManager.smartMatchEnabled.collectAsStateWithLifecycle()
+    LaunchedEffect(playbackManager, matchEnabled, deviceOnlineSongs, partyState.connected) {
+        playbackManager.setMatchLibrary(if (matchEnabled && !partyState.connected) deviceOnlineSongs else emptyList())
+    }
     androidx.compose.runtime.DisposableEffect(party) {
         onDispose { if (party.isInitialized()) partyRepository.close() }
     }
@@ -1377,6 +1388,9 @@ fun AppleMusicShell(
 
     val currentSong = playbackState.currentSong
     val currentSongId = currentSong?.id
+    LaunchedEffect(isPlayerExpanded, currentSongId) {
+        if (!isPlayerExpanded || currentSongId == null) visualMode = null
+    }
 
     // Surface playback errors once per distinct failure message instead of failing silently.
     var lastShownPlaybackError by remember { mutableStateOf<String?>(null) }
@@ -1391,6 +1405,12 @@ fun AppleMusicShell(
     }
 
     // Party Mode Host & Guest playback sync (uses PartyPlaybackSyncPolicy without recomposing Shell every 150 ms)
+    LaunchedEffect(partyState.connected, playbackManager) {
+        if (partyState.connected) {
+            loopSong = null
+            playbackManager.clearSectionRepeat()
+        }
+    }
     LaunchedEffect(partyState.connected, partyState.session?.role) {
         if (!partyState.connected || partyState.session?.role != PartyRole.HOST) return@LaunchedEffect
         var lastKey: Triple<String, Boolean, Long>? = null
@@ -1515,7 +1535,10 @@ fun AppleMusicShell(
         }
     }
     val track = if (displaySong != null) {
-        val (qBadge, qDetail) = when (displaySong.source) {
+        val matchedFormat = playbackState.matchedLocalFormat?.takeIf { currentSong != null }
+        val (qBadge, qDetail) = if (matchedFormat != null) {
+            "Local" to "Smart Match • $matchedFormat • Device Storage"
+        } else when (displaySong.source) {
             AudioSource.LOCAL -> {
                 val badge = when {
                     displaySong.format.contains("FLAC", true) || displaySong.format.contains("ALAC", true) -> "Lossless"
@@ -2803,6 +2826,12 @@ fun AppleMusicShell(
                 animationSpec = tween(250)
             ) + fadeOut(tween(180))
         ) {
+            val visual = visualMode
+            if (visual != null && currentSong != null && isPlayerExpanded) {
+                VisualPlayer(visual, currentSong, playbackState.currentLyrics, playbackTicks,
+                    playbackState.isPlaying, handleTogglePlayPause, handlePrevious, handleNext) { visualMode = it }
+                return@AnimatedVisibility
+            }
             val isCurrentFavorite = currentSong != null && likedSongs.any { it.id == currentSong.id }
             val sheet = if (isPlayerExpanded && playerMode == PlayerSheetMode.LYRICS &&
                 activeThemeTokens.preset == ThemePreset.APPLE_MUSIC) playbackState else playbackTicks.value
@@ -2896,6 +2925,9 @@ fun AppleMusicShell(
                     },
                     onAddToPlaylist = { song -> playlistPickerSong = song },
                     onOpenSleepTimer = { showSleepTimerMenu = true },
+                    loopLabel = loopLabel,
+                    onLoop = if (!partyState.connected) ({ loopSong = currentSong }) else null,
+                    onVisual = { visualMode = it },
                     onGoToArtist = { artistName ->
                         isPlayerExpanded = false
                         if (localOnlyMode) selectedTab = AppleMusicTab.LIBRARY else navigateToArtist(artistName)
@@ -3286,6 +3318,11 @@ fun AppleMusicShell(
                         )
                     }
                     isPlayerQuickMenu -> buildList {
+                        if (currentSong != null) {
+                            if (!partyState.connected) add(AuraMusicGlassMenuItem(loopLabel, Icons.Rounded.Repeat) { loopSong = currentSong })
+                            add(AuraMusicGlassMenuItem("Ambient Mode", Icons.Rounded.AutoAwesome) { visualMode = VisualMode.AMBIENT })
+                            add(AuraMusicGlassMenuItem("Lyrics Studio", Icons.Rounded.FormatQuote) { visualMode = VisualMode.CARDS })
+                        }
                         add(
                             AuraMusicGlassMenuItem(
                                 label = "Add to Playlist",
@@ -3471,6 +3508,10 @@ fun AppleMusicShell(
                     sourceDetail = optionSourceDetail,
                     sleepTimerLabel = if (isPlayerExpanded) sleepTimerLabel else null,
                     onSleepTimerClick = if (isPlayerExpanded) ({ showSleepTimerMenu = true }) else null,
+                    loopLabel = loopLabel,
+                    onLoop = if (isPlayerExpanded && currentSong != null && !partyState.connected) ({ loopSong = currentSong }) else null,
+                    onAmbient = if (isPlayerExpanded && currentSong != null) ({ visualMode = VisualMode.AMBIENT }) else null,
+                    onLyricCards = if (isPlayerExpanded && currentSong != null) ({ visualMode = VisualMode.CARDS }) else null,
                     onDismiss = dismissOptions,
                     onPlayNext = { enqueueTrack(true) },
                     onAddToQueue = { enqueueTrack(false) },
@@ -3484,6 +3525,12 @@ fun AppleMusicShell(
                     modifier = Modifier.fillMaxSize()
                 )
             }
+        }
+
+        loopSong?.let { target ->
+            if (isPlayerExpanded && !partyState.connected && currentSong?.id == target.id && currentSong.source == target.source) {
+                SectionRepeatDialog(target, playbackTicks, playbackManager, activeLoop) { loopSong = null }
+            } else LaunchedEffect(target) { loopSong = null }
         }
 
         if (showSleepTimerMenu) {
@@ -3845,6 +3892,9 @@ private fun rememberPlayerMorphMenuItems(
     onToggleFavorite: () -> Unit,
     onAddToPlaylist: (OnlineSong) -> Unit,
     onOpenSleepTimer: () -> Unit,
+    loopLabel: String,
+    onLoop: (() -> Unit)?,
+    onVisual: (VisualMode) -> Unit,
     onGoToArtist: (String) -> Unit
 ): List<MorphingGlassMenuItem> {
     val context = LocalContext.current
@@ -3879,6 +3929,9 @@ private fun rememberPlayerMorphMenuItems(
             )
         )
         if (activeSong != null) {
+            if (onLoop != null) add(MorphingGlassMenuItem(label = loopLabel, icon = Icons.Rounded.Repeat, onClick = onLoop))
+            add(MorphingGlassMenuItem(label = "Ambient Mode", icon = Icons.Rounded.AutoAwesome, onClick = { onVisual(VisualMode.AMBIENT) }))
+            add(MorphingGlassMenuItem(label = "Lyrics Studio", icon = Icons.Rounded.FormatQuote, onClick = { onVisual(VisualMode.CARDS) }))
             add(
                 MorphingGlassMenuItem(
                     label = "Add to Playlist",

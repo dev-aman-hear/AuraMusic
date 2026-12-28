@@ -27,7 +27,8 @@ data class PlaybackState(
     val activePlayerType: String = "ExoPlayer",
     val measuredBitrate: Int? = null,
     val measuredSampleRate: Int? = null,
-    val measuredMimeType: String? = null
+    val measuredMimeType: String? = null,
+    val matchedLocalFormat: String? = null
 ) {
     val progress: Float
         get() = if (durationMs > 0) (currentPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f

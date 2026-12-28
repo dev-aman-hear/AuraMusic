@@ -28,6 +28,7 @@ internal class VlcPcm(
     context: Context,
     private val player: MediaPlayer,
     initialDevice: AudioDeviceInfo? = null,
+    private val onRouteChanged: () -> Unit = {},
     private val onSetupFailed: () -> Unit = {}
 ) {
     companion object {
@@ -39,10 +40,11 @@ internal class VlcPcm(
             context: Context,
             player: MediaPlayer,
             initialDevice: AudioDeviceInfo? = null,
+            onRouteChanged: () -> Unit = {},
             onSetupFailed: () -> Unit = {}
         ): VlcPcm? {
             if (!available) return null
-            val sink = VlcPcm(context, player, initialDevice, onSetupFailed)
+            val sink = VlcPcm(context, player, initialDevice, onRouteChanged, onSetupFailed)
             if (!install(player.instance, sink.id)) return null
             streams[sink.id] = sink
             return sink
@@ -171,6 +173,9 @@ internal class VlcPcm(
                     }
                     releaseRequested = false
                     track = output
+                    output.addOnRoutingChangedListener(AudioRouting.OnRoutingChangedListener {
+                        if (!closed && track === output) onRouteChanged()
+                    }, main)
                     preferredDevice?.let { target ->
                         runCatching { output.setPreferredDevice(target) }
                     }

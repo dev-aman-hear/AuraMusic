@@ -715,6 +715,10 @@ fun AppleMusicTrackOptionsSheet(
     sourceDetail: String = "YouTube Music",
     sleepTimerLabel: String? = null,
     onSleepTimerClick: (() -> Unit)? = null,
+    loopLabel: String = "A–B repeat",
+    onLoop: (() -> Unit)? = null,
+    onAmbient: (() -> Unit)? = null,
+    onLyricCards: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onPlayNext: () -> Unit,
     onAddToQueue: () -> Unit,
@@ -829,6 +833,9 @@ fun AppleMusicTrackOptionsSheet(
                     if (showAddToSongs) add((if (isInSongs) "Remove from Songs" else "Add to Songs") to onToggleInSongs)
                     add((if (isLiked) "Remove from Liked Songs" else "Add to Liked Songs") to onToggleLiked)
                     add(downloadLabel to onToggleDownload)
+                    if (onLoop != null) add(loopLabel to onLoop)
+                    if (onAmbient != null) add("Ambient Mode" to onAmbient)
+                    if (onLyricCards != null) add("Lyrics Studio" to onLyricCards)
                     if (onSleepTimerClick != null) {
                         val timerTitle = if (sleepTimerLabel.isNullOrBlank()) "Sleep Timer" else "Sleep Timer · $sleepTimerLabel"
                         add(timerTitle to onSleepTimerClick)

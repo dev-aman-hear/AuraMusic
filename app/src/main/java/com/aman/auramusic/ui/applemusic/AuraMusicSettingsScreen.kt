@@ -54,6 +54,14 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.AccountCircle
 import com.aman.auramusic.online.player.playbackOptions
+import com.aman.auramusic.online.player.OnlinePlaybackManagerHolder
+import com.aman.auramusic.online.player.DeviceEqState
+import com.aman.auramusic.online.player.autoEq
+import com.aman.auramusic.online.player.ReplayMode
+import com.aman.auramusic.online.player.REPLAY_MODE
+import com.aman.auramusic.online.player.REPLAY_TRIM
+import com.aman.auramusic.online.player.REPLAY_PROTECT
+import com.aman.auramusic.online.player.replayMode
 import coil.imageLoader
 import com.aman.auramusic.online.player.CacheManager
 import androidx.compose.material.icons.rounded.BarChart
@@ -116,6 +124,7 @@ import com.aman.auramusic.data.model.ThemeMode
 import com.aman.auramusic.online.model.OnlineSong
 import com.aman.auramusic.ui.theme.engine.AuraGlassLook
 import com.aman.auramusic.ui.theme.engine.AuraNavStyle
+import com.aman.auramusic.ui.theme.engine.CustomColorBuilder
 import com.aman.auramusic.ui.theme.engine.NavBarStyle
 import com.aman.auramusic.ui.theme.engine.NavigationStudioSettings
 import com.aman.auramusic.ui.theme.engine.ThemePreset
@@ -493,6 +502,9 @@ fun AuraMusicSettingsScreen(
                     contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, contentPadding.calculateBottomPadding() + 28.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    item("customColors") {
+                        AuraMusicSettingsCard(tokens) { CustomColorBuilder() }
+                    }
                     item("deck") {
                         AuraMusicSettingsCard(tokens) {
                             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -647,16 +659,16 @@ internal fun settingsLinks(local: Boolean): List<List<SettingsEntry>> {
             Color(0xff8e8e93), keywords = "version aura music engine vlc exoplayer license developer github source connect party storage build device android package installed")),
         listOf(profile, SettingsEntry(AuraMusicSettingsRoute.LOCAL, 0, Color.Gray, keywords = "device offline storage", searchOnly = true),
             SettingsEntry(AuraMusicSettingsRoute.PLAYER, R.drawable.aura_settings_glyph_main_display, Color(0xffff2d55), searchOnly = true),
-            audio.copy(route = AuraMusicSettingsRoute.EQUALIZER, title = "Equalizer", keywords = "eq bass treble midrange circular bands presets flat", searchOnly = true),
-            audio.copy(route = AuraMusicSettingsRoute.AUDIO_QUALITY, title = "Audio Quality", keywords = "quality & sound audio quality bitrate kbps playback streaming skip silence normalization 8d spatial headphones", searchOnly = true),
+            audio.copy(route = AuraMusicSettingsRoute.EQUALIZER, title = "Equalizer", keywords = "eq bass treble midrange circular bands presets flat device profiles headphones bluetooth speaker autoeq headphone correction", searchOnly = true),
+            audio.copy(route = AuraMusicSettingsRoute.AUDIO_QUALITY, title = "Audio Quality", keywords = "quality & sound audio quality bitrate kbps playback streaming skip silence normalization replaygain replay gain album track clipping preamp 8d spatial headphones", searchOnly = true),
             audio.copy(route = AuraMusicSettingsRoute.AUDIO_TRANSITIONS, title = "Song Transitions", keywords = "crossfade fade duration gapless transition album", searchOnly = true),
             audio.copy(route = AuraMusicSettingsRoute.AUDIO_QUEUE, title = "Queue & Autoplay", keywords = "shuffle repeat queue persistent skip error autoplay similar search", searchOnly = true),
-            audio.copy(route = AuraMusicSettingsRoute.AUDIO_BEHAVIOUR, title = "Playback & Output", keywords = "bluetooth resume mute pause screen duration recents stop", searchOnly = true),
+            audio.copy(route = AuraMusicSettingsRoute.AUDIO_BEHAVIOUR, title = "Playback & Output", keywords = "bluetooth resume mute pause screen duration recents stop smart match offline local lossless flac", searchOnly = true),
             playerLinks[1].option("Lyrics & Alignment", "font text small medium large left center right align focus blur live strip above scrubber next line", 0),
             playerLinks[1].option("Live Lyric Strip", "mini player strip pill glass next line auto hide", 0),
             look.option("Animated Cover Art", "motion live artwork player"),
             look.option("Square Artwork", "cover full bleed player"),
-            look.option("Theme", "colors light dark system skin apple music spotify youtube", 2),
+            look.option("Theme", "custom colors accent secondary palette presets light dark system skin apple music spotify youtube", 2),
             look.option("Navigation Studio", "bar dock style navigation", 3),
             playerLinks[0].option("Player design", "vinyl studio clover shadow controls background thumbnail gradient quality badge artwork slider waveform"),
             playerLinks[2].option("Glass customization", "liquid tint lens mini vibrancy opacity refraction blur"),
@@ -1635,7 +1647,9 @@ private fun PlaybackAudioHubPage(
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val prefs = remember(context) { context.playbackOptions() }
-    val eqEnabled = prefs.getBoolean("equalizer", false)
+    val eqDevice by OnlinePlaybackManagerHolder.instanceFlow.collectAsState()
+    val eqPrefix = eqDevice?.deviceEq?.collectAsState()?.value?.prefix.orEmpty()
+    val eqEnabled = prefs.getBoolean(eqPrefix + "equalizer", false)
     val fadeSec = remember(prefs) { prefs.getInt("fade", 2).coerceIn(1, 12) }
     val transitionSubtitle = buildString {
         append(if (crossfadeEnabled) "Crossfade ${fadeSec}s" else "Crossfade off")
@@ -1719,32 +1733,61 @@ private fun PlaybackAudioHubPage(
 private fun EqualizerSettingsPage(tokens: ThemeTokens, contentPadding: PaddingValues) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val prefs = remember(context) { context.playbackOptions() }
-    var eqEnabled by remember { mutableStateOf(prefs.getBoolean("equalizer", false)) }
-    var mode by remember { mutableStateOf(com.aman.auramusic.online.player.eqMode(prefs)) }
+    val manager by OnlinePlaybackManagerHolder.instanceFlow.collectAsState()
+    val device = manager?.deviceEq?.collectAsState()?.value ?: DeviceEqState()
+    val prefix = device.prefix
+    fun stillCurrent() = device.sameTarget(manager?.deviceEq?.value)
+    LaunchedEffect(manager) { manager?.refreshEqOutput() }
+    var correction by remember(prefix, manager) { mutableStateOf(prefs.autoEq(prefix)) }
+    var eqEnabled by remember(prefix) { mutableStateOf(prefs.getBoolean(prefix + "equalizer", false)) }
+    var mode by remember(prefix) { mutableStateOf(com.aman.auramusic.online.player.eqMode(prefs, prefix)) }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, contentPadding.calculateBottomPadding() + 28.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        item("eq_device") {
+            AuraMusicSettingsCard(tokens) {
+                DeviceEqCard(device, tokens, create = { target -> manager?.createOutputEq(target) },
+                    remove = { id -> manager?.removeOutputEq(id) })
+            }
+        }
+        item("eq_correction") {
+            AuraMusicSettingsCard(tokens) {
+                androidx.compose.runtime.key(prefix, device.output?.key) {
+                    AutoEqCard(device, correction, eqEnabled, tokens) { selected ->
+                        if (manager?.selectAutoEq(device, selected) == true) correction = selected
+                    }
+                }
+            }
+        }
         item("eq_toggle") {
             AuraMusicSettingsCard(tokens) {
-                AuraMusicSwitchRow(mode.replaceFirstChar { it.uppercase() } + " EQ", "Only the selected profile can play", eqEnabled, tokens) {
-                    eqEnabled = it
-                    prefs.edit().putBoolean("equalizer", it).apply()
+                AuraMusicSwitchRow(if (correction != null) "AutoEQ" else mode.replaceFirstChar { it.uppercase() } + " EQ", "Only the selected profile can play", eqEnabled, tokens) {
+                    if (stillCurrent()) {
+                        eqEnabled = it
+                        prefs.edit().putBoolean(prefix + "equalizer", it).apply()
+                    }
                 }
                 HorizontalDivider(color = tokens.divider)
-                PrefOptionSwitch(prefs, "eq_bypass_lossless", "Bypass EQ on lossless", "Keep normalization and 8D settings unchanged", tokens)
-                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                var bypass by remember(prefix) { mutableStateOf(prefs.getBoolean(prefix + "eq_bypass_lossless", false)) }
+                AuraMusicSwitchRow("Bypass EQ on lossless", "Keep normalization and 8D settings unchanged", bypass, tokens) {
+                    if (stillCurrent()) {
+                        bypass = it
+                        prefs.edit().putBoolean(prefix + "eq_bypass_lossless", it).apply()
+                    }
+                }
+                if (correction == null) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
                     listOf("circular", "orbit", "sliders").forEach { key ->
                         FilterChip(selected = mode == key, onClick = {
-                            if (mode != key) {
-                                com.aman.auramusic.online.player.OnlinePlaybackManagerHolder.getIfCreated()?.setEqPreview(null)
-                                val current = com.aman.auramusic.online.player.loadEqBands(prefs).joinToString(",")
-                                val saved = prefs.getString("eq_profile_" + key, "0,0,0,0,0,0,0,0,0,0")
-                                prefs.edit().putString("eq_profile_" + mode, current)
-                                    .putString("eq_view_mode", key)
-                                    .putString("eq_bands", saved)
-                                    .putBoolean("eq_circular_view", key == "circular")
+                            if (mode != key && stillCurrent()) {
+                                manager?.setEqPreview(null, device)
+                                val current = com.aman.auramusic.online.player.loadEqBands(prefs, prefix).joinToString(",")
+                                val saved = prefs.getString(prefix + "eq_profile_" + key, "0,0,0,0,0,0,0,0,0,0")
+                                prefs.edit().putString(prefix + "eq_profile_" + mode, current)
+                                    .putString(prefix + "eq_view_mode", key)
+                                    .putString(prefix + "eq_bands", saved)
+                                    .putBoolean(prefix + "eq_circular_view", key == "circular")
                                     .apply()
                                 mode = key
                             }
@@ -1753,9 +1796,9 @@ private fun EqualizerSettingsPage(tokens: ThemeTokens, contentPadding: PaddingVa
                 }
             }
         }
-        item("eq_panel") {
+        if (correction == null) item("eq_panel") {
             AuraMusicSettingsCard(tokens) {
-                androidx.compose.runtime.key(mode) { AuraMusicEqualizerPanel(prefs, tokens, eqEnabled, mode) }
+                androidx.compose.runtime.key(mode, prefix, device.output?.key) { AuraMusicEqualizerPanel(prefs, tokens, eqEnabled, mode, device) }
             }
         }
         item("eq_note") {
@@ -1819,6 +1862,30 @@ private fun AudioQualitySettingsPage(
                 AuraMusicSwitchRow("Skip Silence", "Shorten sustained quiet passages", skipSilenceEnabled, tokens, onSkipSilenceChange)
                 HorizontalDivider(color = tokens.divider)
                 PrefOptionSwitch(prefs, "normalize", "Audio normalization", "Reduce loud peaks without boosting quiet audio", tokens)
+            }
+        }
+        item("replaygain_label") { AuraMusicSectionLabel("REPLAYGAIN", tokens) }
+        item("replaygain") {
+            var mode by remember { mutableStateOf(prefs.replayMode()) }
+            AuraMusicSettingsCard(tokens) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    ReplayMode.entries.forEach { option ->
+                        FilterChip(selected = mode == option, onClick = {
+                            mode = option
+                            prefs.edit().putString(REPLAY_MODE, option.name).apply()
+                        }, label = { Text(option.label) }, shape = CircleShape)
+                    }
+                }
+                Text(when (mode) {
+                    ReplayMode.OFF -> "Use loudness tags to balance playback volume. Untagged tracks stay unchanged."
+                    ReplayMode.TRACK -> "Balance each song using its track gain tag. Untagged songs stay unchanged."
+                    ReplayMode.ALBUM -> "Keep volume differences within an album. Uses track gain when album gain is missing."
+                }, color = tokens.secondaryText, fontSize = 13.sp, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp))
+                if (mode != ReplayMode.OFF) {
+                    HorizontalDivider(color = tokens.divider)
+                    PrefOptionSlider(prefs, REPLAY_TRIM, "Gain adjustment", 0, -12..12, " dB", tokens)
+                    PrefOptionSwitch(prefs, REPLAY_PROTECT, "Prevent clipping", "Limit boosts using peak tags. No boost without a valid peak.", tokens, default = true)
+                }
             }
         }
         item("spatial_label") { AuraMusicSectionLabel("8D SPATIAL AUDIO", tokens) }
@@ -1935,6 +2002,20 @@ private fun AudioBehaviourSettingsPage(tokens: ThemeTokens, contentPadding: Padd
         contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, contentPadding.calculateBottomPadding() + 28.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        item("match_label") { AuraMusicSectionLabel("SMART MATCH", tokens) }
+        item("match_card") {
+            AuraMusicSettingsCard(tokens) {
+                val enabled = PrefOptionSwitch(prefs, com.aman.auramusic.online.player.SMART_MATCH,
+                    "Prefer local copies", "After Aura downloads, try a matching library file before streaming. Applies to the next song you play.", tokens)
+                if (enabled) {
+                    HorizontalDivider(color = tokens.divider)
+                    PrefOptionSwitch(prefs, com.aman.auramusic.online.player.SMART_LOSSLESS,
+                        "Prefer lossless", "Choose a matching FLAC, ALAC or other lossless copy first.", tokens, true)
+                    Text("Checks title, artist, version and duration. Hidden folders are excluded. If a file is unavailable, Aura can stream the original song.",
+                        color = tokens.secondaryText, fontSize = 13.sp, modifier = Modifier.padding(16.dp))
+                }
+            }
+        }
         item("output_label") { AuraMusicSectionLabel("OUTPUT & BLUETOOTH", tokens) }
         item("output_card") {
             AuraMusicSettingsCard(tokens) {
@@ -2235,31 +2316,33 @@ private fun AuraMusicEqualizerPanel(
     prefs: android.content.SharedPreferences,
     tokens: com.aman.auramusic.ui.theme.engine.ThemeTokens,
     enabled: Boolean,
-    eqMode: String
+    eqMode: String,
+    device: DeviceEqState
 ) {
+    val prefix = device.prefix
     val playbackManager by com.aman.auramusic.online.player.OnlinePlaybackManagerHolder.instanceFlow.collectAsState()
     val latestManager by androidx.compose.runtime.rememberUpdatedState(playbackManager)
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    var bands by remember { mutableStateOf(com.aman.auramusic.online.player.loadEqBands(prefs)) }
+    var bands by remember { mutableStateOf(com.aman.auramusic.online.player.loadEqBands(prefs, prefix)) }
     var draftBands by remember(bands) { mutableStateOf(bands) }
     var customPresets by remember { mutableStateOf(loadCustomEqPresets(prefs)) }
     var showSaveDialog by remember { mutableStateOf(false) }
     var presetName by remember { mutableStateOf("") }
     var orbitReset by remember { mutableStateOf(0) }
     var orbitLayout by remember {
-        mutableStateOf(OrbitLayout.decode(prefs.getString("orbit_layout", null)) ?: OrbitLayout())
+        mutableStateOf(OrbitLayout.decode(prefs.getString(prefix + "orbit_layout", null)) ?: OrbitLayout())
     }
     var pointCount by remember {
-        mutableStateOf(prefs.getInt("eq_circle_points", 7).takeIf { it in CircularEqPointCounts } ?: 7)
+        mutableStateOf(prefs.getInt(prefix + "eq_circle_points", 7).takeIf { it in CircularEqPointCounts } ?: 7)
     }
 
     fun setPreview(next: List<Int>, headroom: Float = 0f) {
         if (!enabled) return
-        latestManager?.setEqPreview(com.aman.auramusic.online.player.EqPreviewState(next, headroom))
+        latestManager?.setEqPreview(com.aman.auramusic.online.player.EqPreviewState(next, headroom), device)
     }
 
     fun clearPreview() {
-        latestManager?.setEqPreview(null)
+        latestManager?.setEqPreview(null, device)
     }
 
     LaunchedEffect(enabled) {
@@ -2271,7 +2354,7 @@ private fun AuraMusicEqualizerPanel(
 
     DisposableEffect(eqMode, playbackManager) {
         onDispose {
-            playbackManager?.setEqPreview(null)
+            playbackManager?.setEqPreview(null, device)
         }
     }
 
@@ -2279,7 +2362,7 @@ private fun AuraMusicEqualizerPanel(
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
                 draftBands = bands
-                latestManager?.setEqPreview(null)
+                latestManager?.setEqPreview(null, device)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -2289,6 +2372,7 @@ private fun AuraMusicEqualizerPanel(
     }
 
     fun saveBands(next: List<Int>, headroom: Float = 0f, nextOrbitLayout: OrbitLayout? = null) {
+        if (!device.sameTarget(latestManager?.deviceEq?.value)) return
         val clamped = next.map { it.coerceIn(-12, 12) }
         val safeHeadroom = if (headroom.isFinite()) headroom.coerceIn(-12f, 0f) else 0f
         bands = clamped
@@ -2297,14 +2381,14 @@ private fun AuraMusicEqualizerPanel(
         val midAvg = (clamped[4] + clamped[5]) / 2
         val trebAvg = (clamped[7] + clamped[8] + clamped[9]) / 3
         val editor = prefs.edit()
-            .putString("eq_bands", clamped.joinToString(","))
-            .putString("eq_profile_" + eqMode, clamped.joinToString(","))
-            .putFloat("eq_preamp_" + eqMode, safeHeadroom)
-            .putInt("bass", bassAvg)
-            .putInt("middle", midAvg)
-            .putInt("treble", trebAvg)
+            .putString(prefix + "eq_bands", clamped.joinToString(","))
+            .putString(prefix + "eq_profile_" + eqMode, clamped.joinToString(","))
+            .putFloat(prefix + "eq_preamp_" + eqMode, safeHeadroom)
+            .putInt(prefix + "bass", bassAvg)
+            .putInt(prefix + "middle", midAvg)
+            .putInt(prefix + "treble", trebAvg)
         if (nextOrbitLayout != null) {
-            editor.putString("orbit_layout", nextOrbitLayout.encoded())
+            editor.putString(prefix + "orbit_layout", nextOrbitLayout.encoded())
         }
         editor.apply()
         clearPreview()
@@ -2394,7 +2478,7 @@ private fun AuraMusicEqualizerPanel(
                 },
                 onAuditionFlat = { flat ->
                     if (flat) {
-                        latestManager?.setEqPreview(com.aman.auramusic.online.player.FLAT_EQ_PREVIEW)
+                        latestManager?.setEqPreview(com.aman.auramusic.online.player.FLAT_EQ_PREVIEW, device)
                     } else {
                         clearPreview()
                     }
@@ -2427,8 +2511,10 @@ private fun AuraMusicEqualizerPanel(
                     FilterChip(
                         selected = selected,
                         onClick = {
-                            pointCount = count
-                            prefs.edit().putInt("eq_circle_points", count).apply()
+                            if (device.sameTarget(latestManager?.deviceEq?.value)) {
+                                pointCount = count
+                                prefs.edit().putInt(prefix + "eq_circle_points", count).apply()
+                            }
                         },
                         label = { Text("$count") },
                         shape = CircleShape,

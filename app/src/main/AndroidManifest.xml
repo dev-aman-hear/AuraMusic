@@ -77,6 +77,16 @@
             </intent-filter>
         </activity>
 
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.lyriccards"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/lyric_card_paths" />
+        </provider>
+
         <receiver
             android:name=".playback.PlaybackActionReceiver"
             android:exported="false" />
