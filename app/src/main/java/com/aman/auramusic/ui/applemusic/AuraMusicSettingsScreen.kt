@@ -157,6 +157,7 @@ fun AuraMusicSettingsScreen(
     contentPadding: PaddingValues,
     onBack: () -> Unit,
     handleSettingsBack: Boolean = true,
+    startInFolders: Boolean = false,
     audioFolders: Map<String, Int>,
     scanAudio: () -> Unit,
     previewArtwork: String,
@@ -228,7 +229,7 @@ fun AuraMusicSettingsScreen(
     modifier: Modifier = Modifier
 ) {
     val tokens = ThemeProvider.tokens
-    var routeName by rememberSaveable { mutableStateOf(AuraMusicSettingsRoute.ROOT.name) }
+    var routeName by rememberSaveable { mutableStateOf(if (startInFolders) AuraMusicSettingsRoute.FOLDERS.name else AuraMusicSettingsRoute.ROOT.name) }
     val route = remember(routeName) {
         runCatching { AuraMusicSettingsRoute.valueOf(routeName) }.getOrDefault(AuraMusicSettingsRoute.ROOT)
     }

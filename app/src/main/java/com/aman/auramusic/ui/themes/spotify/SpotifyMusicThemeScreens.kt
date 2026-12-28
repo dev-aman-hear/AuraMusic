@@ -28,10 +28,12 @@ import androidx.compose.ui.text.style.*
 import androidx.compose.ui.unit.*
 import coil.compose.AsyncImage
 import com.aman.auramusic.online.model.*
+import com.aman.auramusic.ui.applemusic.matchesLibraryQuery
 import com.aman.auramusic.ui.applemusic.AppleMusicTrackUi
 import com.aman.auramusic.ui.applemusic.AppleMusicTab
 import com.aman.auramusic.ui.applemusic.ArtworkSmartCache
 import com.aman.auramusic.ui.applemusic.rememberArtworkPalette
+import com.aman.auramusic.ui.library.LibraryCategory
 import kotlin.math.abs
 
 import androidx.compose.foundation.text.BasicTextField
@@ -243,6 +245,10 @@ fun SpotifyLibraryScreen(
     contentPadding: PaddingValues,
     onPlaylistClick: (String, String) -> Unit,
     onCategoryClick: (String) -> Unit = {},
+    folderShortcut: (@Composable () -> Unit)? = null,
+    deviceSongs: List<OnlineSong> = emptyList(),
+    deviceFolders: Map<String, String> = emptyMap(),
+    playDevice: (OnlineSong, List<OnlineSong>) -> Unit = { _, _ -> },
     likedSongs: List<OnlineSong> = emptyList(),
     onOpenLikedSongs: () -> Unit = {},
     recentlyAddedItems: List<Pair<String, String>> = emptyList(),
@@ -260,6 +266,17 @@ fun SpotifyLibraryScreen(
     var query by rememberSaveable { mutableStateOf("") }
     var importing by rememberSaveable { mutableStateOf(false) }
     var removing by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var expanded by remember(query) { mutableStateOf(false) }
+    val term = query.trim()
+    val deviceMatches = key(deviceSongs, deviceFolders, term) {
+        produceState<List<OnlineSong>>(emptyList()) {
+            if (term.isNotEmpty()) {
+                value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    deviceSongs.filter { it.matchesLibraryQuery(term, deviceFolders[it.id].orEmpty()) }
+                }
+            }
+        }.value
+    }
     val items = recentlyAddedItems.filter { it.first.contains(query, true) }.let { if (alphabetical) it.sortedBy { pair -> pair.first.lowercase() } else it }
     LazyColumn(Modifier.fillMaxSize().statusBarsPadding(), state = listState, contentPadding = contentPadding.feedPadding()) {
         item {
@@ -268,7 +285,9 @@ fun SpotifyLibraryScreen(
                 IconButton({ importing = true }) { Icon(Icons.Rounded.Add, "Import playlist or album") }
             }
             AnimatedVisibility(searching) { SpotifyInput(query, { query = it }, "Search your library") }
-            SpotifyChips(listOf("Playlists", "Albums", "Artists", "Songs", "Downloaded"), "", onCategoryClick)
+            SpotifyChips(LibraryCategory.spotifyLabels, "") { label ->
+                onCategoryClick(LibraryCategory.spotifyId(label))
+            }
             Row(Modifier.padding(horizontal = 16.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f).height(48.dp).clickable { alphabetical = !alphabetical },
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -276,6 +295,18 @@ fun SpotifyLibraryScreen(
                     Text(if (alphabetical) "Alphabetical" else "Recents", style = MaterialTheme.typography.titleSmall)
                 }
                 IconButton({ grid = !grid }) { Icon(if (grid) Icons.AutoMirrored.Rounded.List else Icons.Rounded.GridView, "Change layout") }
+            }
+        }
+        if (folderShortcut != null && query.isBlank()) item(key = "pinned-folder") { folderShortcut() }
+        if (deviceMatches.isNotEmpty()) {
+            item { SpotifyTitle("On this device") }
+            items(if (expanded) deviceMatches else deviceMatches.take(4)) { song ->
+                SpotifySong(song, play = { playDevice(song, deviceMatches) })
+            }
+            if (deviceMatches.size > 4) item {
+                TextButton({ expanded = !expanded }, Modifier.padding(horizontal = 10.dp)) {
+                    Text(if (expanded) "Show less" else "See all ${deviceMatches.size} tracks", color = SpotifyDesign.green)
+                }
             }
         }
         if ("Liked Songs".contains(query, true)) item {

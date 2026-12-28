@@ -729,6 +729,7 @@ fun AppleMusicPlayerSheet(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
                             .padding(horizontal = 20.dp, vertical = 18.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
@@ -756,6 +757,11 @@ fun AppleMusicPlayerSheet(
                             fontSize = 13.sp,
                             textAlign = TextAlign.Center
                         )
+                        track.availabilitySong?.let { song ->
+                            Spacer(Modifier.height(4.dp))
+                            Text("Availability: ${rememberTrackAvailability(song)}", color = AppleMusicTokens.TextPrimary,
+                                fontSize = 13.sp, textAlign = TextAlign.Center)
+                        }
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             text = track.title,

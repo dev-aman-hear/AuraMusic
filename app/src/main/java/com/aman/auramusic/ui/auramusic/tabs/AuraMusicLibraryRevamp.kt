@@ -26,15 +26,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.ThumbUp
@@ -54,7 +50,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -66,19 +61,17 @@ import com.aman.auramusic.ui.applemusic.ArtworkSmartCache
 import com.aman.auramusic.ui.auramusic.turntable.AuraMusicLibraryRackBar
 import com.aman.auramusic.ui.auramusic.turntable.AuraMusicTurntableLabel
 import com.aman.auramusic.ui.auramusic.turntable.auraMusicPanelSegment
+import com.aman.auramusic.ui.library.LibraryCategory
+import com.aman.auramusic.ui.library.icon
 import com.aman.auramusic.ui.theme.engine.ThemePreset
 import com.aman.auramusic.ui.theme.engine.ThemeProvider
-
-private data class AuraMusicLibraryCategory(
-    val label: String,
-    val icon: ImageVector
-)
 
 @Composable
 fun AuraMusicLibraryTab(
     contentPadding: PaddingValues,
     onPlaylistClick: (title: String, subtitle: String) -> Unit,
     onCategoryClick: (String) -> Unit = {},
+    folderShortcut: (@Composable () -> Unit)? = null,
     likedSongs: List<OnlineSong> = emptyList(),
     onOpenLikedSongs: () -> Unit = {},
     recentlyAddedItems: List<Pair<String, String>> = emptyList(),
@@ -104,15 +97,7 @@ fun AuraMusicLibraryTab(
         else -> 10.dp
     }
 
-    val categories = remember {
-        listOf(
-            AuraMusicLibraryCategory("Playlists", Icons.AutoMirrored.Rounded.QueueMusic),
-            AuraMusicLibraryCategory("Artists", Icons.Rounded.Person),
-            AuraMusicLibraryCategory("Albums", Icons.Rounded.Album),
-            AuraMusicLibraryCategory("Songs", Icons.Rounded.MusicNote),
-            AuraMusicLibraryCategory("Downloaded", Icons.Rounded.DownloadDone)
-        )
-    }
+    val categories = LibraryCategory.forTheme(preset)
 
     var isEditing by remember { mutableStateOf(false) }
     var sortAZ by remember { mutableStateOf(false) }
@@ -204,8 +189,8 @@ fun AuraMusicLibraryTab(
                             onSlotClick = { slot ->
                                 when (slot) {
                                     "Liked" -> onOpenLikedSongs()
-                                    "Added" -> onCategoryClick("Playlists")
-                                    else -> onCategoryClick("Albums")
+                                    "Added" -> onCategoryClick(LibraryCategory.PLAYLISTS.id)
+                                    else -> onCategoryClick(LibraryCategory.ALBUMS.id)
                                 }
                             }
                         )
@@ -224,7 +209,7 @@ fun AuraMusicLibraryTab(
                             AuraMusicPillChip(
                                 label = category.label,
                                 selected = false,
-                                onClick = { onCategoryClick(category.label) }
+                                onClick = { onCategoryClick(category.id) }
                             )
                         }
                     }
@@ -243,7 +228,7 @@ fun AuraMusicLibraryTab(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { onCategoryClick(category.label) }
+                                    .clickable { onCategoryClick(category.id) }
                                     .padding(vertical = 13.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -274,6 +259,7 @@ fun AuraMusicLibraryTab(
                 }
             }
 
+            if (folderShortcut != null) item(key = "pinned-folder") { folderShortcut() }
             // 4. Pinned Liked Songs / Liked Music Entry (bound per theme)
             item(key = "lib-liked") {
                 val likedGradient = when (preset) {

@@ -174,6 +174,12 @@ internal fun AuraMusicGlassPopup(
                         Text(track.title, color = muted, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                     HorizontalDivider(color = hairline)
+                    track.availabilitySong?.let { song ->
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Availability", color = muted, fontSize = 14.5.sp)
+                            Text(rememberTrackAvailability(song), color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
+                        }
+                    }
                     val specs = track.qualityDetail.split('•').map { it.trim() }.filter { it.isNotEmpty() }
                     specs.forEachIndexed { index, value ->
                         Row(

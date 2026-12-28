@@ -36,6 +36,12 @@ internal class PlayerStudio(context: Context) {
     }
     var hidden by mutableStateOf(prefs.getStringSet("hidden", emptySet()).orEmpty().toSet())
         private set
+    var pinnedFolder by mutableStateOf(prefs.getString("pinnedFolder", null))
+        private set
+    fun pinFolder(path: String?) {
+        pinnedFolder = path?.takeUnless { it in hidden }
+        prefs.edit().putString("pinnedFolder", pinnedFolder).apply()
+    }
     fun hide(paths: Set<String>) {
         hidden = paths.toSet()
         prefs.edit().putStringSet("hidden", hidden).apply()

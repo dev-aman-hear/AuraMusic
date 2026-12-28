@@ -180,7 +180,21 @@ fun AppleMusicShell(
         )
     }
     val studio = remember(context) { PlayerStudio(context) }
-    val scannedSongs by musicViewModel.songs.collectAsStateWithLifecycle()
+    val audioPermission = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+        android.Manifest.permission.READ_MEDIA_AUDIO
+    } else {
+        android.Manifest.permission.READ_EXTERNAL_STORAGE
+    }
+    fun canReadAudio() = androidx.core.content.ContextCompat.checkSelfPermission(context, audioPermission) ==
+        android.content.pm.PackageManager.PERMISSION_GRANTED
+    var audioGranted by remember { mutableStateOf(canReadAudio()) }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+        val granted = canReadAudio()
+        if (granted && !audioGranted) musicViewModel.loadSongs(forceRefresh = true)
+        audioGranted = granted
+    }
+    val indexedSongs by musicViewModel.songs.collectAsStateWithLifecycle()
+    val scannedSongs = if (audioGranted) indexedSongs else emptyList()
     val rawDeviceSongs = remember(scannedSongs, studio.hidden) {
         scannedSongs.filterNot { audioFolder(it.filePath) in studio.hidden }
     }
@@ -288,15 +302,11 @@ fun AppleMusicShell(
     var lyricBlurEnabled by remember { mutableStateOf(AppleMusicLibraryStore.loadLyricBlur(context)) }
     var lyricSize by remember { mutableStateOf(AppleMusicLibraryStore.loadLyricSize(context)) }
 
-    val audioPermission = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-        android.Manifest.permission.READ_MEDIA_AUDIO
-    } else {
-        android.Manifest.permission.READ_EXTERNAL_STORAGE
-    }
     val audioPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) musicViewModel.loadSongs(forceRefresh = true)
+        if (granted && !audioGranted) musicViewModel.loadSongs(forceRefresh = true)
+        audioGranted = granted
     }
     LaunchedEffect(Unit) {
         val savedBitrate = AppleMusicLibraryStore.loadAudioQualityBitrate(context)
@@ -435,8 +445,10 @@ fun AppleMusicShell(
     val authState by authManager.state.collectAsState()
 
     var openSection by remember { mutableStateOf<String?>(null) }
+    var reviewFolders by rememberSaveable { mutableStateOf(false) }
     var openSettings by rememberSaveable { mutableStateOf(false) }
     val spotifyReturned by com.aman.auramusic.spotify.SpotifyAccount.returned.collectAsState()
+    LaunchedEffect(openSettings) { if (!openSettings) reviewFolders = false }
     LaunchedEffect(spotifyReturned) { if (spotifyReturned) openSettings = true }
     var openPartyMode by remember { mutableStateOf(false) }
     var showSleepTimerMenu by remember { mutableStateOf(false) }
@@ -1646,7 +1658,8 @@ fun AppleMusicShell(
             isPlaying = currentSong != null && playbackState.isPlaying,
             isBuffering = currentSong != null && playbackState.isBuffering,
             qualityBadge = qBadge,
-            qualityDetail = qDetail
+            qualityDetail = qDetail,
+            availabilitySong = displaySong
         )
     } else {
         AppleMusicTrackUi(
@@ -1766,6 +1779,63 @@ fun AppleMusicShell(
         androidx.compose.runtime.SideEffect {
             AppleMusicTokens.applyTheme(activeThemeTokens, activeThemeShapes, navBarStyle)
         }
+    @Composable
+    fun LocalLibraryDestination(activeLibraryCategory: String?, bottomOverlayPadding: PaddingValues) {
+        androidx.compose.runtime.key(activeLibraryCategory) {
+            val scanning by musicViewModel.isLoading.collectAsStateWithLifecycle()
+            val pinned = activeLibraryCategory == "Pinned Folder"
+            val isDeviceOnlyCategory = pinned || activeLibraryCategory in listOf("Local", "Local Songs")
+            val pin = studio.pinnedFolder?.takeUnless { it in studio.hidden }
+            val source = when {
+                pinned -> remember(deviceOnlineSongs, offlineFolderMap, pin) {
+                    pinnedTracks(deviceOnlineSongs, offlineFolderMap, pin)
+                }
+                isDeviceOnlyCategory -> deviceOnlineSongs
+                activeLibraryCategory == "FLAC" -> offlineTracks.filter { it.format.equals("flac",true) }
+                activeLibraryCategory == "History" -> if (localOnlyMode) offlineData.recentlyPlayed else recentlyPlayedSongs.toList()
+                activeLibraryCategory == "Recently Liked" -> if (localOnlyMode) offlineData.liked else likedSongs.toList()
+                activeLibraryCategory == "Top Artists" -> (if (localOnlyMode) offlineData.allTracks else (recentlyPlayedSongs + likedSongs + librarySongs + offlineTracks))
+                    .distinctBy { it.id }
+                    .sortedByDescending { playCounts.getInt(it.id, 0) }
+                    .distinctBy { it.artist.trim().lowercase() }
+                activeLibraryCategory == "Most Played" -> (if (localOnlyMode) offlineData.allTracks else (recentlyPlayedSongs + librarySongs + likedSongs + offlineTracks))
+                    .distinctBy { it.id }.filter { playCounts.getInt(it.id,0)>0 }.sortedByDescending { playCounts.getInt(it.id,0) }
+                else -> deviceOnlineSongs
+            }
+            LocalCollection(AppleMusicTab.LIBRARY, source,currentSong?.id,bottomOverlayPadding,
+            folderMap = if (isDeviceOnlyCategory || activeLibraryCategory == "FLAC") offlineFolderMap else emptyMap(),
+            heading = if (pinned && source.isNotEmpty()) pin?.substringAfterLast('/') else if (isDeviceOnlyCategory) "Local Songs" else activeLibraryCategory,
+            back = { openLibraryCategory = null },
+            access = if (isDeviceOnlyCategory) deviceAccess(audioGranted, scanning, scannedSongs.isNotEmpty(), pinned) else null,
+            reviewFolders = { reviewFolders = true; openSettings = true },
+            onRemovePin = if (pinned) ({ studio.pinFolder(null); openLibraryCategory = null }) else null,
+            onPlayNext = { song ->
+                val qTrack = com.aman.auramusic.playback.PlaybackQueueCoordinator.createTrack(song)
+                val res = com.aman.auramusic.playback.PlaybackQueueCoordinator.playNext(qTrack)
+                val msg = when (res) {
+                    is com.aman.auramusic.playback.QueueActionResult.Added -> res.message
+                    is com.aman.auramusic.playback.QueueActionResult.AlreadyQueued -> res.message
+                }
+                android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+            },
+            onAddToQueue = { song ->
+                val qTrack = com.aman.auramusic.playback.PlaybackQueueCoordinator.createTrack(song)
+                val res = com.aman.auramusic.playback.PlaybackQueueCoordinator.addToQueue(qTrack)
+                val msg = when (res) {
+                    is com.aman.auramusic.playback.QueueActionResult.Added -> res.message
+                    is com.aman.auramusic.playback.QueueActionResult.AlreadyQueued -> res.message
+                }
+                android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+            },
+            settings = { openSettings = true },
+            reload = {
+                if (androidx.core.content.ContextCompat.checkSelfPermission(context, audioPermission) ==
+                    android.content.pm.PackageManager.PERMISSION_GRANTED) musicViewModel.loadSongs(forceRefresh = true)
+                else audioPermissionLauncher.launch(audioPermission)
+            }, play = { song, queue -> requestPlayback(song, queue) })
+        }
+    }
+
     CompositionLocalProvider(
         com.aman.auramusic.ui.themes.spotify.LocalSpotifyId provides currentSong?.id,
         com.aman.auramusic.ui.themes.spotify.LocalSpotifyPlaying provides playbackState.isPlaying,
@@ -1869,6 +1939,7 @@ fun AppleMusicShell(
                 }
             )
             openSettings -> AuraMusicSettingsScreen(
+                startInFolders = reviewFolders,
                 contentPadding = bottomOverlayPadding,
                 onBack = { openSettings = false },
                 audioFolders = folders,
@@ -2062,52 +2133,7 @@ fun AppleMusicShell(
                     onBack = { openLibraryCategory = null }
                 )
             }
-            activeLibraryCategory in listOf("Local","Local Songs","FLAC","History","Most Played","Recently Liked","Top Artists") -> androidx.compose.runtime.key(activeLibraryCategory) {
-                val localPage = false
-                val isDeviceOnlyCategory = activeLibraryCategory in listOf("Local", "Local Songs")
-                val source = when {
-                    isDeviceOnlyCategory -> deviceOnlineSongs
-                    activeLibraryCategory == "FLAC" -> offlineTracks.filter { it.format.equals("flac",true) }
-                    activeLibraryCategory == "History" -> if (localOnlyMode) offlineData.recentlyPlayed else recentlyPlayedSongs.toList()
-                    activeLibraryCategory == "Recently Liked" -> if (localOnlyMode) offlineData.liked else likedSongs.toList()
-                    activeLibraryCategory == "Top Artists" -> (if (localOnlyMode) offlineData.allTracks else (recentlyPlayedSongs + likedSongs + librarySongs + offlineTracks))
-                        .distinctBy { it.id }
-                        .sortedByDescending { playCounts.getInt(it.id, 0) }
-                        .distinctBy { it.artist.trim().lowercase() }
-                    activeLibraryCategory == "Most Played" -> (if (localOnlyMode) offlineData.allTracks else (recentlyPlayedSongs + librarySongs + likedSongs + offlineTracks))
-                        .distinctBy { it.id }.filter { playCounts.getInt(it.id,0)>0 }.sortedByDescending { playCounts.getInt(it.id,0) }
-                    else -> deviceOnlineSongs
-                }
-                LocalCollection(AppleMusicTab.LIBRARY, source,currentSong?.id,bottomOverlayPadding,
-                folderMap = if (activeLibraryCategory in listOf("Local","Local Songs","FLAC")) offlineFolderMap else emptyMap(),
-                heading = if (localPage) null else if (isDeviceOnlyCategory) "Local Songs" else activeLibraryCategory,
-                back = if (localPage) null else ({ openLibraryCategory = null }),
-                downloads = if (localPage && selectedTab == AppleMusicTab.LIBRARY) ({ openLibraryCategory = "Downloaded" }) else null,
-                onPlayNext = { song ->
-                    val qTrack = com.aman.auramusic.playback.PlaybackQueueCoordinator.createTrack(song)
-                    val res = com.aman.auramusic.playback.PlaybackQueueCoordinator.playNext(qTrack)
-                    val msg = when (res) {
-                        is com.aman.auramusic.playback.QueueActionResult.Added -> res.message
-                        is com.aman.auramusic.playback.QueueActionResult.AlreadyQueued -> res.message
-                    }
-                    android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
-                },
-                onAddToQueue = { song ->
-                    val qTrack = com.aman.auramusic.playback.PlaybackQueueCoordinator.createTrack(song)
-                    val res = com.aman.auramusic.playback.PlaybackQueueCoordinator.addToQueue(qTrack)
-                    val msg = when (res) {
-                        is com.aman.auramusic.playback.QueueActionResult.Added -> res.message
-                        is com.aman.auramusic.playback.QueueActionResult.AlreadyQueued -> res.message
-                    }
-                    android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
-                },
-                settings = { openSettings = true },
-                reload = {
-                    if (androidx.core.content.ContextCompat.checkSelfPermission(context, audioPermission) ==
-                        android.content.pm.PackageManager.PERMISSION_GRANTED) musicViewModel.loadSongs(forceRefresh = true)
-                    else audioPermissionLauncher.launch(audioPermission)
-                }, play = { song, queue -> requestPlayback(song, queue) })
-            }
+            activeLibraryCategory in listOf("Pinned Folder","Local","Local Songs","FLAC","History","Most Played","Recently Liked","Top Artists") -> LocalLibraryDestination(activeLibraryCategory, bottomOverlayPadding)
             activeArtist != null -> {
                 val isArtistSaved = libraryArtists.any { it.first.equals(activeArtist, ignoreCase = true) }
                 ArtistDetailPage(
@@ -2615,6 +2641,12 @@ fun AppleMusicShell(
                 listState = newListState
             )
             selectedTab == AppleMusicTab.LIBRARY -> com.aman.auramusic.ui.themes.ThemedLibraryScreen(
+                deviceSongs = deviceOnlineSongs,
+                deviceFolders = offlineFolderMap,
+                playDevice = { song, queue -> requestPlayback(song, queue) },
+                folderShortcut = studio.pinnedFolder?.takeUnless { it in studio.hidden || !audioGranted }?.let { path ->
+                    { PinnedFolderShortcut(path, path in folders, { openLibraryCategory = "Pinned Folder" }, { studio.pinFolder(null) }) }
+                },
                 contentPadding = bottomOverlayPadding,
                 onPlaylistClick = { title, subtitle ->
                     if (activeThemeTokens.preset == ThemePreset.APPLE_MUSIC && subtitle == "Mood & Genre") {
