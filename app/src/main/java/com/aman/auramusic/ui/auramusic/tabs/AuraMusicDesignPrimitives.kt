@@ -31,9 +31,15 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -67,24 +73,24 @@ fun AuraMusicArtworkImage(
     } else {
         tokens.cardBorder
     }
-    val baseGradient = if (fallbackColors.size >= 2) {
-        Brush.linearGradient(fallbackColors)
-    } else {
-        Brush.linearGradient(listOf(tokens.elevatedSurface, tokens.surface))
+    val baseGradient = remember(fallbackColors, tokens.elevatedSurface, tokens.surface) {
+        Brush.linearGradient(if (fallbackColors.size >= 2) fallbackColors else listOf(tokens.elevatedSurface, tokens.surface))
     }
+    val note = rememberVectorPainter(Icons.Rounded.MusicNote)
+    val tint = remember(tokens.tertiaryText) { ColorFilter.tint(tokens.tertiaryText.copy(alpha = 0.55f)) }
     Box(
         modifier = modifier
             .clip(shape)
             .background(baseGradient)
-            .then(if (showBorder) Modifier.border(0.8.dp, borderColor, shape) else Modifier),
+            .then(if (showBorder) Modifier.border(0.8.dp, borderColor, shape) else Modifier)
+            .drawBehind {
+                val side = 22.dp.roundToPx().toFloat().coerceAtMost(size.minDimension)
+                translate((size.width - side) / 2f, (size.height - side) / 2f) {
+                    with(note) { draw(Size(side, side), colorFilter = tint) }
+                }
+            },
         contentAlignment = Alignment.Center
     ) {
-        Icon(
-            imageVector = Icons.Rounded.MusicNote,
-            contentDescription = null,
-            tint = tokens.tertiaryText.copy(alpha = 0.55f),
-            modifier = Modifier.size(22.dp)
-        )
         if (!artworkUrl.isNullOrBlank()) {
             AsyncImage(
                 model = artworkUrl,
@@ -229,101 +235,6 @@ fun AuraMusicEditorialCard(
                 fontSize = 12.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-@Composable
-fun AuraMusicTallHeroCard(
-    badge: String,
-    title: String,
-    subtitle: String,
-    artworkUrl: String?,
-    fallbackColors: List<Color>,
-    cornerRadius: Dp,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val tokens = ThemeProvider.tokens
-    val shape = RoundedCornerShape(cornerRadius)
-    Box(
-        modifier = modifier
-            .width(214.dp)
-            .height(268.dp)
-            .clip(shape)
-            .background(
-                if (fallbackColors.size >= 2) Brush.linearGradient(fallbackColors)
-                else Brush.linearGradient(listOf(tokens.accent, tokens.elevatedSurface))
-            )
-            .border(0.8.dp, tokens.cardBorder, shape)
-            .clickable(onClick = onClick)
-    ) {
-        if (!artworkUrl.isNullOrBlank()) {
-            AsyncImage(
-                model = artworkUrl,
-                contentDescription = title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-        }
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0f to Color.Black.copy(alpha = 0.14f),
-                        0.45f to Color.Black.copy(alpha = 0.25f),
-                        1f to Color.Black.copy(alpha = 0.86f)
-                    )
-                )
-        )
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .fillMaxWidth()
-                .padding(14.dp)
-        ) {
-            Text(
-                text = badge.uppercase(),
-                color = Color.White.copy(alpha = 0.78f),
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 1.4.sp
-            )
-            Spacer(modifier = Modifier.height(3.dp))
-            Text(
-                text = title.replace("\n", " "),
-                color = Color.White,
-                fontSize = 19.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                lineHeight = 22.sp
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = subtitle,
-                color = Color.White.copy(alpha = 0.80f),
-                fontSize = 12.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(12.dp)
-                .size(32.dp)
-                .clip(CircleShape)
-                .background(Color.Black.copy(alpha = 0.48f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.PlayArrow,
-                contentDescription = "Play",
-                tint = Color.White,
-                modifier = Modifier.size(19.dp)
             )
         }
     }

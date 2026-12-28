@@ -52,10 +52,13 @@ private val SpotifyBrowseColors = listOf(
 
 internal fun spotifyBrowseColor(seed: String): Color = SpotifyBrowseColors[Math.floorMod(seed.hashCode(), SpotifyBrowseColors.size)]
 @Composable
-internal fun SpotifyAvatar(name: String, size: Dp, modifier: Modifier = Modifier) {
-    val initial = name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "L"
-    Box(modifier.size(size).clip(CircleShape).background(spotifyBrowseColor(name.ifBlank { "aura_music" })), contentAlignment = Alignment.Center) {
-        Text(initial, color = Color.Black, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.44f).sp, maxLines = 1)
+internal fun SpotifySettingsAvatar(onClick: () -> Unit) {
+    Box(
+        Modifier.size(32.dp).clip(CircleShape).spotifyPress(onClick, onClickLabel = "Settings")
+            .background(spotifyBrowseColor("Aura")),
+        contentAlignment = Alignment.Center
+    ) {
+        Text("A", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 14.08.sp, maxLines = 1)
     }
 }
 @Composable
@@ -223,7 +226,7 @@ internal fun SpotifyTitle(title: String, onClick: (() -> Unit)? = null) {
 internal fun SpotifyHeader(title: String, settings: () -> Unit, actions: @Composable RowScope.() -> Unit = {}) {
     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp).heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        SpotifyAvatar("Aura", 32.dp, Modifier.clip(CircleShape).spotifyPress(settings, onClickLabel = "Settings"))
+        SpotifySettingsAvatar(settings)
         Text(title, Modifier.weight(1f).padding(start = 12.dp).semantics { heading() },
             color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1,
             overflow = TextOverflow.Ellipsis)
@@ -261,8 +264,8 @@ internal fun SpotifySong(song: OnlineSong, play: () -> Unit, more: (() -> Unit)?
 }
 
 internal fun List<OnlineSong>.spotifyItems(
-    current: String?, play: (OnlineSong, List<OnlineSong>) -> Unit, more: (String, String) -> Unit
-) = take(24).mapIndexed { i, song ->
+    current: String?, play: (OnlineSong, List<OnlineSong>) -> Unit, more: (String, String) -> Unit, limit: Int = 24
+) = take(limit).mapIndexed { i, song ->
     SpotifyItem(i.toString() + "-" + song.id, song.title, song.artist, song.artworkUrl,
         current = current == song.id, onLongClick = { more(song.title, song.artist) }) { play(song, this) }
 }

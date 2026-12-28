@@ -42,6 +42,7 @@ class VlcPlayerManager(context: Context) {
     interface PlayerListener {
         fun onProgress(position: Long, duration: Long)
         fun onPlaybackState(isPlaying: Boolean)
+        fun onPlayingConfirmed() {}
         fun onFailure() {}
         fun onEnd()
     }
@@ -345,7 +346,10 @@ class VlcPlayerManager(context: Context) {
                     Log.d("AuraPlaybackDebug", "VLC Event.Playing (was transitioning: $isTransitioning)")
                     isTransitioning = false
                     hasStartedCurrentMedia = true
-                    dispatchToActive { it.onPlaybackState(true) }
+                    dispatchToActive {
+                        it.onPlayingConfirmed()
+                        it.onPlaybackState(true)
+                    }
                     updatePlaybackState()
                     // Apply pending seek if any
                     pendingSeekMs?.let {

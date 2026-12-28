@@ -1,7 +1,7 @@
 # Aura Music
 
 <p align="center">
-  <img src="app/src/main/res/drawable/aura_logo.png" alt="Aura Music logo" width="120" />
+  <img src="app/src/main/res/drawable-nodpi/aura_logo.png" alt="Aura Music logo" width="120" />
 </p>
 
 <p align="center">

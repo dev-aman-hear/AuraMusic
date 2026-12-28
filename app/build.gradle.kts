@@ -137,8 +137,45 @@ android {
     }
 }
 
+val extendedIconSources by configurations.creating {
+    isCanBeConsumed = false
+    isTransitive = false
+}
+
+val selectMaterialIcons by tasks.registering(Sync::class) {
+    val archives = project.objects.fileCollection().from(extendedIconSources)
+    from(zipTree(archives.elements.map { it.single().asFile }))
+    into(layout.buildDirectory.dir("generated/materialIcons"))
+    includeEmptyDirs = false
+    fun icons(style: String, names: String) {
+        names.trim().split(Regex("\\s+")).forEach { name ->
+            include("commonMain/androidx/compose/material/icons/$style/$name.kt")
+        }
+    }
+    icons("automirrored/rounded", "ArrowForwardIos CompareArrows OpenInNew PlaylistAdd PlaylistPlay QueueMusic Sort ViewList VolumeDown VolumeUp")
+    icons("filled", "Pause SkipNext SkipPrevious")
+    icons("outlined", "Explore GridView LibraryMusic")
+    icons("rounded", """
+        AddCircleOutline Album AllInclusive ArrowDownward ArrowUpward AutoAwesome BarChart Bedtime
+        BluetoothAudio Bolt BookmarkAdd BookmarkAdded BrightnessAuto Cancel ChevronRight Code ContentCopy
+        DarkMode DeleteOutline DeleteSweep DirectionsCar Download DownloadDone DragHandle DragIndicator
+        Earbuds Equalizer ErrorOutline Explore FastForward FastRewind FilterCenterFocus Folder FolderOpen
+        FormatQuote Gavel GraphicEq GridView Groups Headphones HighQuality History Image IosShare
+        LibraryAdd LibraryAddCheck LibraryMusic LightMode Link Lyrics Mic MoreHoriz MusicNote NewReleases
+        OpenInNew Palette Pause PhoneAndroid PhotoLibrary PlayCircle Public PushPin QrCode2 QrCodeScanner
+        Radio Remove Repeat RepeatOne RestartAlt Shuffle SkipNext SkipPrevious Smartphone Speaker
+        SpeakerGroup StarBorder Storage SwapHoriz SwapVert Sync Timer Translate Tune Tv VolumeUp Watch
+        Wifi
+    """)
+}
+
+kotlin.sourceSets.named("main") {
+    kotlin.srcDir(selectMaterialIcons)
+}
+
 dependencies {
-    implementation("androidx.compose.material:material-icons-extended")
+    implementation("androidx.compose.material:material-icons-core")
+    extendedIconSources("androidx.compose.material:material-icons-extended-android:1.7.8:sources@jar")
     implementation("androidx.graphics:graphics-path:1.0.1")
     implementation("org.videolan.android:libvlc-all:4.0.0-eap29") {
         exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib")
@@ -159,7 +196,6 @@ dependencies {
     implementation("androidx.media3:media3-common:1.7.1")
     implementation("androidx.media3:media3-datasource:1.7.1")
     implementation("androidx.media3:media3-datasource-okhttp:1.7.1")
-    implementation("androidx.media3:media3-session:1.7.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.nanohttpd:nanohttpd-websocket:2.3.1")
     implementation("com.pierfrancescosoffritti.androidyoutubeplayer:core:13.0.0")
@@ -187,9 +223,6 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.1")
     implementation("com.google.android.gms:play-services-auth:21.3.0")
 
-    // Permissions
-    implementation("com.google.accompanist:accompanist-permissions:0.37.3")
-
     // Hilt
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
@@ -201,9 +234,7 @@ dependencies {
     ksp(libs.room.compiler)
     implementation(libs.androidx.work.runtime.ktx)
 
-    // Retrofit & Network
-    implementation(libs.retrofit)
-    implementation(libs.retrofit.gson)
+    // Network
     implementation(libs.okhttp.logging)
 
     androidTestImplementation("androidx.test:runner:1.5.2")

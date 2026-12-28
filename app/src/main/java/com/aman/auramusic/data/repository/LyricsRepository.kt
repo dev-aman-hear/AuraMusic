@@ -1,5 +1,6 @@
 package com.aman.auramusic.data.repository
 
+import com.aman.auramusic.util.BoundedCache
 import com.aman.auramusic.data.model.LyricLine
 import com.aman.auramusic.data.model.Song
 import com.aman.auramusic.online.lyrics.network.LrclibService
@@ -7,14 +8,15 @@ import com.aman.auramusic.online.model.toLyricLines
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.util.concurrent.ConcurrentHashMap
 
 class LyricsRepository(
     private val lrclibService: LrclibService = LrclibService()
 ) {
-    private val memoryCache = ConcurrentHashMap<String, List<LyricLine>>()
+    private val memoryCache = BoundedCache<String, List<LyricLine>>(32)
 
-    fun getCachedLyrics(song: Song): List<LyricLine> {
+    fun peekLyrics(song: Song): List<LyricLine> = memoryCache[buildCacheKey(song)].orEmpty()
+
+    private fun getCachedLyrics(song: Song): List<LyricLine> {
         val cacheKey = buildCacheKey(song)
         memoryCache[cacheKey]?.let { return it }
 

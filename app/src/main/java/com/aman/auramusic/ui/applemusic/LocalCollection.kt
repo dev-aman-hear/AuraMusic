@@ -143,20 +143,21 @@ internal fun LocalCollection(
         }
     }
     val browsing = mode != "Songs" && group == null
+    val groups = if (browsing) remember(buckets) { orderedLibraryGroups(buckets) } else emptyList()
     val rows = remember(filteredSource, buckets, group, query, browsing, order, reversed, mode, folderMap) {
         val term = query.trim()
         fun matches(song: OnlineSong) = term.isEmpty() || song.matchesLibraryQuery(term, folder(song))
         val matchingRows = if (browsing) {
-            matchingLibraryGroups(buckets, ::matches)
+            matchingLibraryGroups(groups, ::matches)
         } else {
             val source = group?.let { buckets[it].orEmpty() } ?: filteredSource
-            source.filter(::matches)
+            if (term.isEmpty()) source else source.filter(::matches)
         }
         sortLibrarySongs(matchingRows, order, reversed)
     }
     val totalMinutes = remember(songs) { (songs.sumOf { it.durationSeconds } / 60L).toInt() }
-    val albumCount = remember(songs) { songs.map { it.album.ifBlank { "Unknown album" } }.distinct().size }
-    val artistCount = remember(songs) { songs.map { it.artist.ifBlank { "Unknown artist" } }.distinct().size }
+    val albumCount = remember(songs) { songs.mapTo(HashSet()) { it.album.ifBlank { "Unknown album" } }.size }
+    val artistCount = remember(songs) { songs.mapTo(HashSet()) { it.artist.ifBlank { "Unknown artist" } }.size }
     val flacCount = remember(songs) { songs.count { it.format.equals("flac", ignoreCase = true) } }
     val quickPlay = remember(songs) { songs.take(10) }
     val displayTitle = group?.substringAfterLast('/')
@@ -530,7 +531,7 @@ internal fun LocalCollection(
                                 "$count $trackWord"
                             ).joinToString(" · ")
                             "Artists" -> {
-                                val aCount = list.map { it.album.ifBlank { "Unknown album" } }.distinct().size
+                                val aCount = remember(list) { list.mapTo(HashSet()) { it.album.ifBlank { "Unknown album" } }.size }
                                 if (aCount > 1) "$aCount albums · $count $trackWord" else "$count $trackWord"
                             }
                             else -> "$count $trackWord"
@@ -540,9 +541,7 @@ internal fun LocalCollection(
                     }
                     val formatTag = if (!browsing) song.format.trim().uppercase().takeIf { it.isNotBlank() && it.length <= 5 } else null
                     val durationTag = if (!browsing && song.durationSeconds > 0) {
-                        val m = song.durationSeconds / 60
-                        val s = song.durationSeconds % 60
-                        "%d:%02d".format(m, s)
+                        song.durationFormatted
                     } else null
                     val isArtistCard = browsing && mode == "Artists"
 
@@ -749,11 +748,29 @@ internal fun LocalCollection(
     }
 }
 
+internal fun rankLibraryTracks(
+    tracks: List<OnlineSong>,
+    artists: Boolean,
+    count: (String) -> Int
+): List<OnlineSong> {
+    val ranked = tracks.asSequence().distinctBy { it.id }
+        .map { it to count(it.id) }
+        .filter { artists || it.second > 0 }
+        .sortedByDescending { it.second }
+        .map { it.first }
+    return if (artists) ranked.distinctBy { it.artist.trim().lowercase() }.toList() else ranked.toList()
+}
+
 internal fun sortLibrarySongs(input: List<OnlineSong>, order: Int, reverse: Boolean): List<OnlineSong> {
     val sorted = when(order) {
-        1 -> input.sortedBy { it.title.lowercase() }
-        2 -> input.sortedBy { it.artist.lowercase() }
-        3 -> input.sortedBy { it.album.lowercase() }
+        in 1..3 -> input.map { song ->
+            val field = when (order) {
+                1 -> song.title
+                2 -> song.artist
+                else -> song.album
+            }
+            field.lowercase() to song
+        }.sortedBy { it.first }.map { it.second }
         4 -> input.sortedByDescending { it.durationSeconds }
         else -> input
     }

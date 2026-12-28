@@ -1,7 +1,6 @@
 package com.aman.auramusic.viewmodel
 
 import android.app.Application
-import android.graphics.BitmapFactory
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -149,9 +148,6 @@ class PlayerViewModel @Inject constructor(
         private set
 
     var isPlaying by mutableStateOf(false)
-        private set
-
-    var isOnlinePlaying by mutableStateOf(false)
         private set
 
     var dominantColor by mutableIntStateOf(0xFF1E1E1E.toInt())
@@ -372,7 +368,6 @@ class PlayerViewModel @Inject constructor(
         val pm = playerManager ?: return
         val service = playbackService ?: return
         
-        isOnlinePlaying = false
         PlaybackQueueCoordinator.playTrackBySong(song)
         service.play(song)
         
@@ -391,86 +386,6 @@ class PlayerViewModel @Inject constructor(
         checkIsFavorite(song)
         recordPlayback(song)
         saveLastSong(song, startPosition)
-    }
-
-    fun startOnlinePlayback(
-        song: OnlineSong,
-        isPlaying: Boolean,
-        onPlayPause: () -> Unit,
-        onNext: () -> Unit,
-        onPrevious: () -> Unit,
-        onSeekTo: ((Long) -> Unit)? = null
-    ) {
-        currentSong = null
-        currentSongId = null
-        isOnlinePlaying = isPlaying
-        if (!isServiceBound) {
-            val intent = Intent(getApplication(), PlaybackService::class.java)
-            getApplication<Application>().startService(intent)
-            viewModelScope.launch {
-                var attempts = 0
-                while (!isServiceBound && attempts < 10) {
-                    delay(100)
-                    attempts++
-                }
-                playbackService?.startOnlinePlayback(song, isPlaying, onPlayPause, onNext, onPrevious, onSeekTo)
-            }
-        } else {
-            playbackService?.startOnlinePlayback(song, isPlaying, onPlayPause, onNext, onPrevious, onSeekTo)
-        }
-    }
-
-    fun restoreOnlineState(
-        song: OnlineSong,
-        onPlayPause: () -> Unit,
-        onNext: () -> Unit,
-        onPrevious: () -> Unit,
-        onSeekTo: ((Long) -> Unit)? = null
-    ) {
-        currentSong = null
-        currentSongId = null
-        isOnlinePlaying = false
-        if (!isServiceBound) {
-            viewModelScope.launch {
-                var attempts = 0
-                while (!isServiceBound && attempts < 10) {
-                    delay(100)
-                    attempts++
-                }
-                if (isServiceBound) {
-                    playbackService?.startOnlinePlayback(song, false, onPlayPause, onNext, onPrevious, onSeekTo)
-                }
-            }
-        } else {
-            playbackService?.startOnlinePlayback(song, false, onPlayPause, onNext, onPrevious, onSeekTo)
-        }
-    }
-
-    fun updateOnlinePlaybackState(
-        song: OnlineSong,
-        isPlaying: Boolean,
-        positionMs: Long = 0L,
-        durationMs: Long = 0L
-    ) {
-        isOnlinePlaying = isPlaying
-        playbackService?.updateOnlinePlaybackState(song, isPlaying, positionMs, durationMs)
-    }
-
-    fun updateOnlineLyrics(song: OnlineSong, lyrics: List<LyricLine>) {
-        playbackService?.updateOnlineLyrics(song, lyrics)
-    }
-
-    fun onOnlineProgressUpdate(song: OnlineSong, positionMs: Long, durationMs: Long = 0L) {
-        playbackService?.updateOnlinePosition(positionMs, durationMs)
-    }
-
-    fun onOnlineSeek(song: OnlineSong, positionMs: Long) {
-        playbackService?.onOnlineSeek(positionMs)
-    }
-
-    fun stopOnlinePlayback() {
-        isOnlinePlaying = false
-        playbackService?.stopOnlinePlayback()
     }
 
     private fun recordPlayback(song: Song) {
@@ -530,16 +445,14 @@ class PlayerViewModel @Inject constructor(
                         duration = song.duration
                         playbackService?.prepare(song, lastPos)
                         
-                        viewModelScope.launch(Dispatchers.IO) {
-                            val artwork = runCatching {
-                                getApplication<Application>().contentResolver.openInputStream(android.net.Uri.parse(song.artworkUri))?.use { input ->
-                                    BitmapFactory.decodeStream(input)
-                                }
-                            }.getOrNull()
+                        viewModelScope.launch {
+                            val manager = notificationManager ?: return@launch
+                            val artwork = kotlinx.coroutines.withContext(Dispatchers.IO) { manager.loadArtwork(song) }
+                            if (currentSongId != song.id || playbackService?.currentSong?.id != song.id || pm.isPlaying()) return@launch
                             pm.setMetadata(song.title, song.artist, song.album, song.duration, artwork)
-                            notificationManager?.show(song, false, pm.getSessionToken())
+                            manager.show(song, false, pm.getSessionToken(), artwork)
                         }
-                        
+
                         extractColor(song)
                         checkIsFavorite(song)
                         loadLyrics(song)

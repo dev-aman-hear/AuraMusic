@@ -68,7 +68,10 @@ fun SpotifyHomeScreen(
     var filter by rememberSaveable { mutableStateOf("All") }
     val scope = rememberCoroutineScope()
     val current = LocalSpotifyId.current
-    val all = (recentlyPlayedSongs + homeFeed.trendingSongs + liveSongs + homeFeed.newThisWeek).distinctBy { it.id }
+    val all = remember(recentlyPlayedSongs, homeFeed.trendingSongs, liveSongs, homeFeed.newThisWeek) {
+        (recentlyPlayedSongs.asSequence() + homeFeed.trendingSongs + liveSongs + homeFeed.newThisWeek)
+            .distinctBy { it.id }.toList()
+    }
     fun cards(songs: List<OnlineSong>) = songs.spotifyItems(current, onOnlineSongClick, onMoreClick)
     val playlists = homeFeed.updatedPlaylists.mapIndexed { index, item ->
         SpotifyItem("playlist" + index, item.title, item.subtitle, item.artworkUrl) { onCardClick(item.title, item.subtitle) }
@@ -76,13 +79,13 @@ fun SpotifyHomeScreen(
     val artists = liveArtists.mapIndexed { index, pair ->
         SpotifyItem("artist" + index, pair.first, "", pair.second, round = true) { onArtistClick(pair.first) }
     }
-    val shortcuts = cards(all).take(16)
+    val shortcuts = if (filter == "All") all.spotifyItems(current, onOnlineSongClick, onMoreClick, limit = 16) else emptyList()
     val palette = rememberArtworkPalette(all.firstOrNull()?.artworkUrl, true, true)
     val wash by animateColorAsState(SpotifyDesign.wash(palette.topBg, 0.45f), tween(420), label = "spotify-wash")
     Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(wash, SpotifyDesign.base),
         endY = with(androidx.compose.ui.platform.LocalDensity.current) { 320.dp.toPx() })).statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            SpotifyAvatar("Aura", 32.dp, Modifier.clip(CircleShape).spotifyPress(onProfileClick, onClickLabel = "Settings"))
+            SpotifySettingsAvatar(onProfileClick)
             SpotifyChips(listOf("All", "Music", "Playlists", "Artists"), filter) {
                 filter = if (it == filter) "All" else it
                 scope.launch { listState.scrollToItem(0) }

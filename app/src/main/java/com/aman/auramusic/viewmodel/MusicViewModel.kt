@@ -103,6 +103,8 @@ class MusicViewModel @Inject constructor(
         AppSettings()
     )
 
+    private var scanJob: kotlinx.coroutines.Job? = null
+
     init {
         loadSongs()
     }
@@ -123,18 +125,21 @@ class MusicViewModel @Inject constructor(
     }
 
     fun loadSongs(forceRefresh: Boolean = false) {
-        if (!forceRefresh && _songs.value.isNotEmpty()) return
-
-        viewModelScope.launch(Dispatchers.IO) {
+        if (!forceRefresh && (_songs.value.isNotEmpty() || scanJob?.isActive == true)) return
+        scanJob?.cancel()
+        scanJob = viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             _isLoading.value = true
             try {
-                _songs.value = repository.getAllSongs()
-            } catch (_: Exception) {
-                // Handle error
+                _songs.value = kotlinx.coroutines.withContext(Dispatchers.IO) { repository.getAllSongs() }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                android.util.Log.w("MusicViewModel", "Unable to scan music library", failure)
             } finally {
-                _isLoading.value = false
+                if (scanJob == coroutineContext[kotlinx.coroutines.Job]) _isLoading.value = false
             }
         }
+        scanJob?.start()
     }
 
     fun updateUsername(name: String) {

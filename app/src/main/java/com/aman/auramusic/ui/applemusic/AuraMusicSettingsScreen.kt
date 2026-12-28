@@ -225,6 +225,7 @@ fun AuraMusicSettingsScreen(
     onRemoveHistoryItem: (OnlineSong) -> Unit = {},
     onClearHistory: () -> Unit = {},
     historyTimestamps: Map<String, Long> = emptyMap(),
+    listenDetails: Map<String, ListenDetail> = emptyMap(),
     currentTrackId: String? = null,
     modifier: Modifier = Modifier
 ) {
@@ -533,6 +534,7 @@ fun AuraMusicSettingsScreen(
                     contentPadding = contentPadding,
                     history = recentlyPlayedSongs,
                     historyTimestamps = historyTimestamps,
+                    listenDetails = listenDetails,
                     currentTrackId = currentTrackId,
                     onPlaySong = onPlaySong,
                     onRemoveItem = onRemoveHistoryItem,
@@ -3217,6 +3219,7 @@ private fun HistorySettingsPage(
     contentPadding: PaddingValues,
     history: List<OnlineSong>,
     historyTimestamps: Map<String, Long>,
+    listenDetails: Map<String, ListenDetail>,
     currentTrackId: String?,
     onPlaySong: (OnlineSong, List<OnlineSong>) -> Unit,
     onRemoveItem: (OnlineSong) -> Unit,
@@ -3226,9 +3229,11 @@ private fun HistorySettingsPage(
     var filter by rememberSaveable { mutableStateOf("All") }
     var confirmClear by remember { mutableStateOf(false) }
 
-    val filtered = remember(history, searchText, filter) {
+    val filtered = remember(history, searchText, filter, listenDetails) {
         history.filter { s ->
             val matchFilter = when (filter) {
+                "Completed" -> listenDetails[s.id]?.outcome == ListenOutcome.COMPLETED
+                "Skipped" -> listenDetails[s.id]?.outcome == ListenOutcome.SKIPPED
                 "Local" -> s.source == com.aman.auramusic.online.model.AudioSource.LOCAL || s.extractorTier == "Offline Download"
                 "Online" -> s.source != com.aman.auramusic.online.model.AudioSource.LOCAL && s.extractorTier != "Offline Download"
                 "Lossless" -> {
@@ -3325,6 +3330,8 @@ private fun HistorySettingsPage(
                     if (hasLocal) add("Local")
                     if (hasOnline) add("Online")
                     if (hasLossless) add("Lossless")
+                    add("Completed")
+                    add("Skipped")
                 }
                 if (chips.size > 1) {
                     Row(
@@ -3437,9 +3444,7 @@ private fun HistorySettingsPage(
                         dateSongs.forEachIndexed { index, song ->
                             val active = song.id == currentTrackId
                             val fmt = song.format.trim().uppercase().takeIf { it.isNotBlank() && it.length <= 5 }
-                            val playedTime = if (dateLabel == "Today" || dateLabel == "Yesterday") {
-                                historyTimeLabel(historyTimestamps[song.id])
-                            } else null
+                            val playedTime = historyTimeLabel(historyTimestamps[song.id])
                             val duration = if (song.durationSeconds > 0) "%d:%02d".format(song.durationSeconds / 60, song.durationSeconds % 60) else null
                             if (index > 0) HorizontalDivider(Modifier.padding(start = 74.dp), color = tokens.divider)
                             Row(
@@ -3489,6 +3494,16 @@ private fun HistorySettingsPage(
                                                     .padding(horizontal = 4.dp, vertical = 1.dp)
                                             )
                                         }
+                                    }
+                                    listenDetails[song.id]?.let { detail ->
+                                        val elapsed = com.aman.auramusic.online.model.PlaybackState.formatTimeMs(detail.elapsedMs)
+                                        val outcome = when (detail.outcome) {
+                                            ListenOutcome.COMPLETED -> "Completed"
+                                            ListenOutcome.SKIPPED -> "Skipped"
+                                            ListenOutcome.PARTIAL -> null
+                                        }
+                                        Text(listOfNotNull("Listened $elapsed", outcome).joinToString(" · "),
+                                            color = tokens.secondaryText, fontSize = 12.sp)
                                     }
                                 }
                                 if (duration != null) {

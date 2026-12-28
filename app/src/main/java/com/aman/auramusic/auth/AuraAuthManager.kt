@@ -46,7 +46,7 @@ data class AuraAuthState(
 class AuraAuthManager(private val context: Context) {
 
     private val prefs = context.getSharedPreferences("aura_auth_prefs", Context.MODE_PRIVATE)
-    private val credentialManager = CredentialManager.create(context)
+    private val credentialManager by lazy { CredentialManager.create(context) }
 
     private val _state = MutableStateFlow(loadInitialState())
     val state: StateFlow<AuraAuthState> = _state.asStateFlow()

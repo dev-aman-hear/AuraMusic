@@ -33,6 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.aman.auramusic.online.lyrics.model.activeLyricIndex
 import com.aman.auramusic.online.lyrics.model.SongLyrics
 import com.aman.auramusic.ui.theme.LocalAuraGlassConfig
 import com.aman.auramusic.ui.theme.auraMusicDockGlass
@@ -72,17 +73,7 @@ internal fun LiveLyricStrip(
         if (hideWhenEmpty) return
     }
 
-    val activeIndex = remember(syncedLines, positionMs) {
-        if (syncedLines.isEmpty()) -1
-        else {
-            var idx = -1
-            for (i in syncedLines.indices) {
-                if (syncedLines[i].startMs <= positionMs + 120L) idx = i else break
-            }
-            if (idx < 0) 0 else idx
-        }
-    }
-
+    val activeIndex = syncedLines.activeLyricIndex(positionMs + 120L)
     val activeLine = if (activeIndex in syncedLines.indices) syncedLines[activeIndex] else null
     val currentText = activeLine?.lineText ?: "No synced lyrics"
     val nextText = if (showNextLine && activeIndex >= 0 && activeIndex + 1 < syncedLines.size) {

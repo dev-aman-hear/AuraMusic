@@ -6,9 +6,14 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
+import androidx.core.graphics.drawable.toBitmap
+import coil.imageLoader
+import coil.request.CachePolicy
+import coil.request.ImageRequest
+import coil.size.Scale
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import android.media.session.MediaSession
-import androidx.core.net.toUri
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.media.app.NotificationCompat.MediaStyle
@@ -130,72 +135,36 @@ class PlaybackNotificationManager(private val context: Context) {
         )
     }
 
-    private val artworkCache = android.util.LruCache<String, Bitmap>(20)
-
-    fun loadArtworkFast(song: Song): Bitmap? {
-        val uri = song.artworkUri
-        if (uri.isNullOrBlank()) {
-            if (song.id == -1L) {
-                return runCatching { com.aman.auramusic.util.ArtworkExtractor.getArtwork(context, song.uri) }.getOrNull()
-            }
-            return null
-        }
-        artworkCache.get(uri)?.let { return it }
-        if (uri.startsWith("http://") || uri.startsWith("https://")) {
-            return null // Do not perform blocking network calls on main/calling thread
-        }
-        return runCatching {
-            context.contentResolver.openInputStream(uri.toUri())?.use { input ->
-                BitmapFactory.decodeStream(input)
-            }
-        }.getOrNull()?.also { bitmap ->
-            artworkCache.put(uri, bitmap)
-        }
+    private val artworkCache = object : android.util.LruCache<String, Bitmap>(6 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
     }
+    private val artworkLocks = Array(8) { Mutex() }
 
-    fun loadArtwork(song: Song): Bitmap? {
-        val uri = song.artworkUri
-        if (uri.isNullOrBlank()) {
-            if (song.id == -1L) {
-                return com.aman.auramusic.util.ArtworkExtractor.getArtwork(context, song.uri)
+    private fun artworkKey(song: Song) = song.artworkUri?.takeIf { it.isNotBlank() }
+        ?: if (song.id == -1L) "embedded:${song.uri}" else null
+
+    fun loadArtworkFast(song: Song): Bitmap? = artworkKey(song)?.let(artworkCache::get)
+
+    fun trimArtwork() = artworkCache.evictAll()
+
+    suspend fun loadArtwork(song: Song): Bitmap? {
+        val key = artworkKey(song) ?: return null
+        return artworkLocks[key.hashCode() and artworkLocks.lastIndex].withLock {
+            artworkCache.get(key)?.let { return@withLock it }
+            val bitmap = if (song.artworkUri.isNullOrBlank()) {
+                com.aman.auramusic.util.ArtworkExtractor.getArtwork(context, song.uri)
+            } else {
+                val request = ImageRequest.Builder(context)
+                    .data(song.artworkUri)
+                    .size(512, 512)
+                    .scale(Scale.FIT)
+                    .allowHardware(false)
+                    .memoryCachePolicy(CachePolicy.DISABLED)
+                    .build()
+                context.imageLoader.execute(request).drawable?.toBitmap()
             }
-            return null
+            bitmap?.also { artworkCache.put(key, it) }
         }
-        return loadArtwork(uri)
-    }
-
-    fun loadArtwork(artworkUri: String?): Bitmap? {
-        if (artworkUri.isNullOrBlank()) return null
-        artworkCache.get(artworkUri)?.let { return it }
-
-        if (artworkUri.startsWith("http://") || artworkUri.startsWith("https://")) {
-            val bitmap = runCatching {
-                val url = java.net.URL(artworkUri)
-                val connection = url.openConnection() as java.net.HttpURLConnection
-                connection.connectTimeout = 5000
-                connection.readTimeout = 5000
-                connection.instanceFollowRedirects = true
-                connection.doInput = true
-                connection.connect()
-                connection.inputStream.use { stream ->
-                    BitmapFactory.decodeStream(stream)
-                }
-            }.getOrNull()
-            if (bitmap != null) {
-                artworkCache.put(artworkUri, bitmap)
-            }
-            return bitmap
-        }
-
-        val bitmap = runCatching {
-            context.contentResolver.openInputStream(artworkUri.toUri())?.use { input ->
-                BitmapFactory.decodeStream(input)
-            }
-        }.getOrNull()
-        if (bitmap != null) {
-            artworkCache.put(artworkUri, bitmap)
-        }
-        return bitmap
     }
 
     companion object {

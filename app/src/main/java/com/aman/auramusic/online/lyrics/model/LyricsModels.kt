@@ -47,13 +47,16 @@ data class SongLyrics(
     val isEmpty: Boolean
         get() = lines.isEmpty() && plainLyrics.isNullOrBlank()
 
-    fun findActiveLineIndex(positionMs: Long): Int {
-        if (lines.isEmpty()) return -1
-        for (i in lines.indices.reversed()) {
-            if (positionMs >= lines[i].startMs) {
-                return i
-            }
-        }
-        return 0
+    fun findActiveLineIndex(positionMs: Long): Int = lines.activeLyricIndex(positionMs)
+}
+
+internal fun List<LyricsLine>.activeLyricIndex(positionMs: Long, beforeFirst: Int = 0): Int {
+    if (isEmpty()) return -1
+    var low = 0
+    var high = size
+    while (low < high) {
+        val mid = (low + high) ushr 1
+        if (this[mid].startMs <= positionMs) low = mid + 1 else high = mid
     }
+    return if (low == 0) beforeFirst else low - 1
 }

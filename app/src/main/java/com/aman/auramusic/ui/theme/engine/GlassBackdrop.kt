@@ -16,6 +16,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,7 +68,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
-import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.ceil
 
 @Stable
@@ -80,7 +81,8 @@ class GlassBackdropState {
     internal var legacy: Boolean = false
     internal var legacyFrost: ImageBitmap? by mutableStateOf(null)
     internal var legacyScale: Float = 1f
-    internal val legacyPanels = AtomicInteger(0)
+    internal var activePanels by mutableIntStateOf(0)
+    internal val hasPanels by derivedStateOf(structuralEqualityPolicy()) { activePanels > 0 }
     internal val legacyDirty = Channel<Unit>(Channel.CONFLATED)
 }
 
@@ -223,7 +225,7 @@ private fun LegacyGlassCapture(state: GlassBackdropState) {
         while (isActive) {
             state.legacyDirty.receive()
             delay(LegacyGlassSettleMs)
-            if (!state.sampling || state.legacyPanels.get() == 0) continue
+            if (!state.sampling || state.activePanels == 0) continue
             captureLegacyGlass(state, scratch, density, layoutDirection, blurPx, saturation, buffers)
             delay(LegacyGlassIntervalMs)
         }
@@ -377,7 +379,7 @@ fun Modifier.glassBackdropSource(state: GlassBackdropState): Modifier {
         .onGloballyPositioned { state.sourceOrigin = it.positionInRoot() }
         .drawWithContent {
             val layer = state.layer
-            if (layer != null && state.sampling && !state.recording) {
+            if (layer != null && state.sampling && state.hasPanels && !state.recording) {
                 state.recording = true
                 try {
                     layer.record(size = size.toIntSize()) {
@@ -411,6 +413,11 @@ fun Modifier.glassFrost(
             onDrawFallback()
             drawContent()
         }
+    }
+    DisposableEffect(state) {
+        state.activePanels++
+        if (state.legacy) state.legacyDirty.trySend(Unit)
+        onDispose { state.activePanels-- }
     }
     val lookVeil = if (followsLook) glassLookVeil(MaterialTheme.colorScheme.background) else null
     if (state.legacy || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
@@ -504,11 +511,6 @@ private fun Modifier.legacyGlassFrost(
     onDrawFallback: DrawScope.() -> Unit
 ): Modifier {
     var panelOrigin by remember { mutableStateOf(Offset.Zero) }
-    DisposableEffect(state) {
-        state.legacyPanels.incrementAndGet()
-        state.legacyDirty.trySend(Unit)
-        onDispose { state.legacyPanels.decrementAndGet() }
-    }
     return this
         .onGloballyPositioned { panelOrigin = it.positionInRoot() }
         .drawWithContent {

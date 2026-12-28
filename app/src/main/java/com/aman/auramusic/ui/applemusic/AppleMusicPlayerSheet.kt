@@ -15,6 +15,7 @@ import coil.request.ImageRequest
 import coil.request.SuccessResult
 import com.aman.auramusic.ui.theme.engine.glassBackdropSource
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -156,6 +157,8 @@ internal data class ArtworkPaletteColors(
 
 private object ArtworkPaletteCache {
     private const val MAX_ENTRIES = 64
+    private val locks = Array(8) { kotlinx.coroutines.sync.Mutex() }
+    fun lockFor(key: String) = locks[key.hashCode() and locks.lastIndex]
     private val cache = object : LinkedHashMap<String, ArtworkPaletteColors>(MAX_ENTRIES, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ArtworkPaletteColors>?): Boolean =
             size > MAX_ENTRIES
@@ -211,42 +214,35 @@ internal fun rememberArtworkPalette(
             target = fallback
             return@LaunchedEffect
         }
-        val cached = ArtworkPaletteCache.get(artworkUrl)
-        if (cached != null) {
-            target = cached
-            return@LaunchedEffect
-        }
-        val extracted = withContext(Dispatchers.IO) {
-            runCatching {
-                val request = ImageRequest.Builder(context)
-                    .data(artworkUrl)
-                    .size(96)
-                    .allowHardware(false)
-                    .build()
-                val result = context.imageLoader.execute(request) as? SuccessResult ?: return@runCatching null
-                val bitmap = (result.drawable as? BitmapDrawable)?.bitmap ?: return@runCatching null
-                val palette = Palette.from(bitmap).maximumColorCount(8).generate()
-                val dom = Color(palette.getDominantColor(fallback.topBg.toArgb()))
-                val darkMuted = Color(palette.getDarkMutedColor(fallback.midBg.toArgb()))
-                val darkVibrant = Color(palette.getDarkVibrantColor(fallback.bottomBg.toArgb()))
-                val vibrant = Color(palette.getVibrantColor(fallback.accent.toArgb()))
-                val lightVibrant = Color(palette.getLightVibrantColor(vibrant.toArgb()))
-                fun darken(c: Color, factor: Float): Color =
-                    Color(c.red * factor, c.green * factor, c.blue * factor, 1f)
-                ArtworkPaletteColors(
-                    topBg = darken(dom, 0.38f),
-                    midBg = darken(darkMuted, 0.28f),
-                    bottomBg = darken(darkVibrant, 0.20f),
-                    accent = lightVibrant.copy(alpha = 0.95f),
-                    glow = vibrant.copy(alpha = 0.28f)
-                )
-            }.getOrNull()
-        }
-        if (extracted != null) {
-            ArtworkPaletteCache.put(artworkUrl, extracted)
-            target = extracted
-        } else {
-            target = fallback
+        target = ArtworkPaletteCache.get(artworkUrl) ?: ArtworkPaletteCache.lockFor(artworkUrl).withLock {
+            ArtworkPaletteCache.get(artworkUrl)?.let { return@withLock it }
+            val extracted = withContext(Dispatchers.IO) {
+                runCatching {
+                    val request = ImageRequest.Builder(context)
+                        .data(artworkUrl)
+                        .size(96)
+                        .allowHardware(false)
+                        .build()
+                    val result = context.imageLoader.execute(request) as? SuccessResult ?: return@runCatching null
+                    val bitmap = (result.drawable as? BitmapDrawable)?.bitmap ?: return@runCatching null
+                    val palette = Palette.from(bitmap).maximumColorCount(8).generate()
+                    val dom = Color(palette.getDominantColor(fallback.topBg.toArgb()))
+                    val darkMuted = Color(palette.getDarkMutedColor(fallback.midBg.toArgb()))
+                    val darkVibrant = Color(palette.getDarkVibrantColor(fallback.bottomBg.toArgb()))
+                    val vibrant = Color(palette.getVibrantColor(fallback.accent.toArgb()))
+                    val lightVibrant = Color(palette.getLightVibrantColor(vibrant.toArgb()))
+                    fun darken(c: Color, factor: Float): Color =
+                        Color(c.red * factor, c.green * factor, c.blue * factor, 1f)
+                    ArtworkPaletteColors(
+                        topBg = darken(dom, 0.38f),
+                        midBg = darken(darkMuted, 0.28f),
+                        bottomBg = darken(darkVibrant, 0.20f),
+                        accent = lightVibrant.copy(alpha = 0.95f),
+                        glow = vibrant.copy(alpha = 0.28f)
+                    )
+                }.getOrNull()
+            }
+            extracted?.also { ArtworkPaletteCache.put(artworkUrl, it) } ?: fallback
         }
     }
 

@@ -4,7 +4,6 @@
 -dontwarn org.codehaus.mojo.animal_sniffer.**
 -dontwarn okio.**
 -dontwarn okhttp3.**
--dontwarn retrofit2.**
 
 -keep class com.google.gson.reflect.TypeToken { *; }
 -keep class * extends com.google.gson.reflect.TypeToken

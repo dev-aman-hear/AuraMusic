@@ -1,5 +1,6 @@
 package com.aman.auramusic.online.network.piped
 
+import com.aman.auramusic.util.BoundedCache
 import com.aman.auramusic.online.model.AudioSource
 import com.aman.auramusic.online.model.OnlineSong
 import com.aman.auramusic.online.model.OnlinePlaylist
@@ -144,10 +145,10 @@ class PipedService(
      * browse the collection and load its real track list.
      */
     private val moodCategoryCache = mutableListOf<MoodGenreCategory>()
-    private val categoryArtCache = ConcurrentHashMap<String, String>()
-    private val categoryArtMisses = java.util.Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
-    private val categoryBrowseCache = ConcurrentHashMap<String, CategoryBrowsePage>()
-    private val collectionTrackCountCache = ConcurrentHashMap<String, Int>()
+    private val categoryArtCache = BoundedCache<String, String>(256)
+    private val categoryArtMisses = BoundedCache<String, Boolean>(128)
+    private val categoryBrowseCache = BoundedCache<String, CategoryBrowsePage>(24)
+    private val collectionTrackCountCache = BoundedCache<String, Int>(256)
     private val categoryArtSemaphore = Semaphore(4)
     private val albumCountSemaphore = Semaphore(4)
 
@@ -1395,26 +1396,16 @@ class PipedService(
     suspend fun fetchCategoryPreviewArtwork(browseId: String, params: String? = null): String? {
         val key = "$browseId|${params.orEmpty()}"
         categoryArtCache[key]?.let { return it }
-        if (categoryArtMisses.contains(key)) return null
+        if (categoryArtMisses[key] == true) return null
         return categoryArtSemaphore.withPermit {
             categoryArtCache[key]?.let { return@withPermit it }
             val page = fetchCategoryBrowsePage(browseId, params)
-            val allItems = page.shelves.asSequence().flatMap { it.items.asSequence() }
-            val bestUrl = allItems
-                .filter { it.artworkUrl.isNotBlank() }
-                .sortedBy {
-                    when (it.kind) {
-                        BrowseItemKind.ARTIST -> 0
-                        BrowseItemKind.PLAYLIST, BrowseItemKind.ALBUM -> 1
-                        BrowseItemKind.SONG -> 2
-                    }
-                }
-                .firstOrNull()
-                ?.artworkUrl
+            val bestUrl = page.previewArtwork()
             if (!bestUrl.isNullOrBlank()) {
                 categoryArtCache[key] = bestUrl
+                categoryArtMisses.remove(key)
             } else if (page.shelves.isNotEmpty()) {
-                categoryArtMisses.add(key)
+                categoryArtMisses[key] = true
             }
             bestUrl
         }
@@ -1687,3 +1678,14 @@ data class CategoryBrowsePage(
     val title: String,
     val shelves: List<BrowseShelf>
 )
+
+internal fun CategoryBrowsePage.previewArtwork(): String? = shelves.asSequence()
+    .flatMap { it.items.asSequence() }
+    .filter { it.artworkUrl.isNotBlank() }
+    .minByOrNull {
+        when (it.kind) {
+            BrowseItemKind.ARTIST -> 0
+            BrowseItemKind.PLAYLIST, BrowseItemKind.ALBUM -> 1
+            BrowseItemKind.SONG -> 2
+        }
+    }?.artworkUrl

@@ -22,7 +22,7 @@ import java.util.concurrent.TimeUnit
 class OnlineMusicRepository(
     private val sharedClient: OkHttpClient = defaultHttpClient,
     private val jioSaavnService: JioSaavnService = JioSaavnService(sharedClient),
-    private val pipedService: PipedService = PipedService(sharedClient),
+    internal val pipedService: PipedService = PipedService(sharedClient),
     private val dualTierExtractor: DualTierStreamExtractor = DualTierStreamExtractor(
         client = sharedClient,
         pipedFallback = pipedService

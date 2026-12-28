@@ -1,5 +1,6 @@
 package com.aman.auramusic.online.player
 
+import com.aman.auramusic.util.BoundedCache
 import android.content.Context
 import com.aman.auramusic.online.lyrics.model.LyricsLine
 import com.aman.auramusic.online.lyrics.model.SongLyrics
@@ -11,7 +12,6 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.URLEncoder
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /**
@@ -30,7 +30,7 @@ class LyricsManager(
         val expiresAtMs: Long
     )
 
-    private val lyricsCache = ConcurrentHashMap<String, CachedLyrics>()
+    private val lyricsCache = BoundedCache<String, CachedLyrics>(48)
 
     suspend fun getOrFetchLyrics(song: OnlineSong): SongLyrics = withContext(Dispatchers.IO) {
         val cacheKey = buildCacheKey(song)

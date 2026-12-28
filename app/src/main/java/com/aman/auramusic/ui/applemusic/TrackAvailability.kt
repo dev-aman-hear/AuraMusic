@@ -33,7 +33,7 @@ internal fun trackAvailability(song: OnlineSong, download: DownloadEntity?, read
     return if (song.source == AudioSource.LOCAL) "Unavailable" else "Online"
 }
 
-private fun Context.readableAudio(location: String): Boolean = try {
+internal fun Context.readableAudio(location: String): Boolean = try {
     when {
         location.startsWith("content://") -> contentResolver.openInputStream(Uri.parse(location))?.use { it.read() != -1 } == true
         location.startsWith("file://") -> Uri.parse(location).path?.let { readableFile(File(it)) } == true

@@ -13,13 +13,12 @@ import kotlinx.coroutines.launch
 class DownloadCoordinator(context: Context) {
 
     private val repository = DownloadRepository(context)
-    private val queueManager = DownloadQueueManager(context)
+    private val queueManager by lazy { DownloadQueueManager(context) }
     val stateManager = DownloadStateManager(context)
-    val localResolver = LocalMediaResolver(context)
+    val localResolver by lazy { LocalMediaResolver(context) }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     val allDownloads: Flow<List<DownloadEntity>> = stateManager.allDownloads
-    val downloadsBySongId: Flow<Map<String, DownloadEntity>> = stateManager.downloadsBySongId
 
     fun recoverAndVerifyOnStartup() {
         scope.launch {

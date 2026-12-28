@@ -143,7 +143,6 @@ fun ThemedHomeScreen(
         onOnlineSongClick = onOnlineSongClick,
         onArtistClick = onArtistClick,
         onSectionClick = onSectionClick,
-        onScrollMinimizeChange = onScrollMinimizeChange,
         onProfileClick = onProfileClick,
         listState = listState,
         modifier = modifier

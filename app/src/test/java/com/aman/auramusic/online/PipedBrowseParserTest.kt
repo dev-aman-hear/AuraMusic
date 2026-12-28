@@ -1,6 +1,10 @@
 package com.aman.auramusic.online
 
 import com.aman.auramusic.online.network.piped.BrowseItemKind
+import com.aman.auramusic.online.network.piped.BrowseSectionItem
+import com.aman.auramusic.online.network.piped.BrowseShelf
+import com.aman.auramusic.online.network.piped.CategoryBrowsePage
+import com.aman.auramusic.online.network.piped.previewArtwork
 import com.aman.auramusic.online.network.piped.PipedService
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -9,6 +13,18 @@ import org.junit.Test
 class PipedBrowseParserTest {
 
     private val pipedService = PipedService()
+
+    @Test fun previewPrefersArtistsThenFirstCollectionAcrossShelves() {
+        fun item(kind: BrowseItemKind, art: String) = BrowseSectionItem(kind, art, art, "", art)
+        val page = CategoryBrowsePage("Browse", listOf(
+            BrowseShelf("A", listOf(item(BrowseItemKind.ARTIST, " "), item(BrowseItemKind.SONG, "song"))),
+            BrowseShelf("B", listOf(item(BrowseItemKind.ALBUM, "album"), item(BrowseItemKind.PLAYLIST, "playlist")))
+        ))
+        assertEquals("album", page.previewArtwork())
+        val artist = BrowseShelf("C", listOf(item(BrowseItemKind.ARTIST, "artist")))
+        assertEquals("artist", page.copy(shelves = page.shelves + artist).previewArtwork())
+        assertEquals(null, page.copy(shelves = emptyList()).previewArtwork())
+    }
 
     @Test
     fun parseMoodAndGenresExtractsColorsEndpointsAndDeduplicates() {
