@@ -157,6 +157,14 @@ internal class ListeningHistory(context: Context) {
     fun completed() = record { complete(it) }
     fun checkpoint() = record { checkpoint(it) }
     fun remove(id: String?) = record { remove(id) }
+    fun reload() {
+        if (closed) return
+        writer.launch {
+            val loaded = AppleMusicLibraryStore.loadHistory(app)
+            tracker = ListenTracker(loaded)
+            state.value = loaded
+        }
+    }
     fun close() {
         select(null)
         closed = true

@@ -37,5 +37,15 @@ class SettingsNavigationTest {
         val entries = settingsLinks(true).flatten()
         assertFalse(entries.any { it.route == AuraMusicSettingsRoute.SPOTIFY || it.route == AuraMusicSettingsRoute.PARTY })
         assertTrue(entries.any { it.route == AuraMusicSettingsRoute.LOCAL })
+        assertTrue(entries.any { it.route == AuraMusicSettingsRoute.BACKUP })
+    }
+
+    @Test fun backupIsVisibleAndSearchableInBothModes() {
+        for (local in listOf(false, true)) {
+            val links = settingsLinks(local)
+            assertTrue(settingsGroups(links, "").flatten().any { it.route == AuraMusicSettingsRoute.BACKUP })
+            assertTrue(settingsGroups(links, "backup encrypt").flatten().any { it.route == AuraMusicSettingsRoute.BACKUP })
+            assertTrue(settingsGroups(links, "m3u playlist").flatten().any { it.route == AuraMusicSettingsRoute.BACKUP })
+        }
     }
 }

@@ -149,6 +149,20 @@ class OnlinePlaybackManager(
         _lyricsOffsetMs.value = 0L
     }
 
+    internal fun reloadLyricsOffset(song: OnlineSong): Long {
+        val loaded = lyricsManager.getOffsetMs(song)
+        val state = _playbackState.value
+        if (state.currentSong?.id == song.id && state.currentSong.source == song.source) {
+            lyricsOffsetGeneration++
+            activeLyricsOffsetMs = loaded
+            _lyricsOffsetMs.value = loaded
+            val effectivePos = LyricsOffsets.effectivePositionMs(state.currentPositionMs, loaded)
+            val newIdx = state.currentLyrics?.findActiveLineIndex(effectivePos) ?: -1
+            _playbackState.update { it.copy(activeLyricsLineIndex = newIdx) }
+        }
+        return loaded
+    }
+
     internal fun setLyricsOffsetMs(song: OnlineSong, offsetMs: Long): Long {
         val saved = lyricsManager.setOffsetMs(song, offsetMs)
         val state = _playbackState.value

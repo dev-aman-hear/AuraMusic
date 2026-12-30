@@ -88,6 +88,10 @@ internal class PaletteStore(context: Context) {
         prefs.edit().putString(key, value.encode()).apply()
         library = value
     }
+
+    fun reload() {
+        library = PaletteLibrary.decode(prefs.getString(key, null))
+    }
 }
 
 internal val LocalPaletteStore = staticCompositionLocalOf<PaletteStore?> { null }

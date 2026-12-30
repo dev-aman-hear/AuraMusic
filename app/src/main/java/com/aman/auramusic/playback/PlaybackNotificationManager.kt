@@ -71,7 +71,9 @@ class PlaybackNotificationManager(private val context: Context) {
         val contentIntent = PendingIntent.getActivity(
             context,
             0,
-            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            Intent(context, MainActivity::class.java)
+                .setAction(SystemLaunchAction.OPEN_PLAYER.action)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val playPauseIntent = actionIntent(PlaybackActionReceiver.ACTION_PLAY_PAUSE, 1)
@@ -94,21 +96,21 @@ class PlaybackNotificationManager(private val context: Context) {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .addAction(
                 NotificationCompat.Action(
-                    android.R.drawable.ic_media_previous,
+                    R.drawable.aura_music_player_ic_player_previous,
                     "Previous",
                     previousIntent
                 )
             )
             .addAction(
                 NotificationCompat.Action(
-                    if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
+                    if (isPlaying) R.drawable.aura_music_player_ic_player_pause else R.drawable.aura_music_player_ic_player_play,
                     if (isPlaying) "Pause" else "Play",
                     playPauseIntent
                 )
             )
             .addAction(
                 NotificationCompat.Action(
-                    android.R.drawable.ic_media_next,
+                    R.drawable.aura_music_player_ic_player_next,
                     "Next",
                     nextIntent
                 )
@@ -127,6 +129,28 @@ class PlaybackNotificationManager(private val context: Context) {
             )
 
         return builder.build()
+    }
+
+    fun createResumeNotification(): android.app.Notification {
+        ensureChannel()
+        val contentIntent = PendingIntent.getActivity(
+            context,
+            0,
+            Intent(context, MainActivity::class.java)
+                .setAction(SystemLaunchAction.OPEN_PLAYER.action)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.aura_launcher_fg)
+            .setContentTitle(context.getString(R.string.app_name))
+            .setContentText(context.getString(R.string.widget_resuming))
+            .setContentIntent(contentIntent)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .build()
     }
 
     fun clear() {

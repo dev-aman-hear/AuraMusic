@@ -163,6 +163,7 @@ internal enum class AuraMusicSettingsRoute(val title: String) {
     NAV_BAR("Navigation Bar"),
     MINI_PLAYER("Media player bar"),
     LIBRARY_CONTENT("Library & Content"),
+    BACKUP("Backup & Restore"),
     LYRICS("Lyrics"),
     HISTORY("History"),
     STATS("Stats"),
@@ -227,6 +228,8 @@ fun AuraMusicSettingsScreen(
 
     onDownloadFolder: () -> Unit,
     onClearAllDownloads: () -> Unit = {},
+    localSongs: List<com.aman.auramusic.data.model.Song> = emptyList(),
+    onBackupRestored: (Set<com.aman.auramusic.backup.BackupSection>) -> Unit = {},
     onAppleImport: () -> Unit,
     onSpotifyImport: () -> Unit,
     onImportSpotifyPlaylist: (com.aman.auramusic.spotify.SpotifyPlaylist) -> Unit = {},
@@ -549,6 +552,13 @@ fun AuraMusicSettingsScreen(
                     onOpenFolders = { navigate(AuraMusicSettingsRoute.FOLDERS, from = current) }
                 )
 
+                AuraMusicSettingsRoute.BACKUP -> BackupRestoreSettingsPage(
+                    contentPadding = contentPadding,
+                    localSongs = localSongs,
+                    onRestored = onBackupRestored,
+                    tokens = tokens
+                )
+
                 AuraMusicSettingsRoute.HISTORY -> HistorySettingsPage(
                     tokens = tokens,
                     contentPadding = contentPadding,
@@ -655,6 +665,8 @@ internal fun settingsLinks(local: Boolean): List<List<SettingsEntry>> {
         listOfNotNull(
             SettingsEntry(AuraMusicSettingsRoute.LIBRARY_CONTENT, R.drawable.aura_settings_glyph_library,
                 Color(0xffff9500), keywords = "offline downloads storage dashboard usage quality bitrate cache limit partials folder local music unmetered wifi lyrics cache"),
+            SettingsEntry(AuraMusicSettingsRoute.BACKUP, R.drawable.aura_settings_glyph_library,
+                Color(0xff5856d6), keywords = "backup restore export import m3u m3u8 playlist json encrypt password portable migrate transfer settings library"),
             if (local) null else SettingsEntry(AuraMusicSettingsRoute.SPOTIFY, R.drawable.aura_settings_glyph_spotify,
                 Color(0xff1db954), keywords = "spotify import playlist made for you login", searchOnly = true),
             SettingsEntry(AuraMusicSettingsRoute.HISTORY, R.drawable.aura_settings_glyph_history,
@@ -671,7 +683,7 @@ internal fun settingsLinks(local: Boolean): List<List<SettingsEntry>> {
             audio.copy(route = AuraMusicSettingsRoute.AUDIO_QUALITY, title = "Audio Quality", keywords = "quality & sound audio quality bitrate kbps playback streaming skip silence normalization replaygain replay gain album track clipping preamp 8d spatial headphones", searchOnly = true),
             audio.copy(route = AuraMusicSettingsRoute.AUDIO_TRANSITIONS, title = "Song Transitions", keywords = "crossfade fade duration gapless transition album", searchOnly = true),
             audio.copy(route = AuraMusicSettingsRoute.AUDIO_QUEUE, title = "Queue & Autoplay", keywords = "shuffle repeat queue persistent skip error autoplay similar search", searchOnly = true),
-            audio.copy(route = AuraMusicSettingsRoute.AUDIO_BEHAVIOUR, title = "Playback & Output", keywords = "bluetooth resume mute pause screen duration recents stop smart match offline local lossless flac", searchOnly = true),
+            audio.copy(route = AuraMusicSettingsRoute.AUDIO_BEHAVIOUR, title = "Playback & Output", keywords = "bluetooth resume mute pause screen duration recents stop smart match offline local lossless flac media button headset skip seek sleep timer fade", searchOnly = true),
             playerLinks[1].option("Lyrics & Alignment", "font serif mono sans text small medium large left center right align focus blur live strip above scrubber next line karaoke word sweep motion reduced timing offset sync lrc ttml import lyrics cache", 0),
             playerLinks[1].option("Live Lyric Strip", "mini player strip pill glass next line auto hide", 0),
             look.option("Animated Cover Art", "motion live artwork player"),
@@ -2209,10 +2221,48 @@ private fun AudioBehaviourSettingsPage(tokens: ThemeTokens, contentPadding: Padd
         }
         item("output_label") { AuraMusicSectionLabel("OUTPUT & BLUETOOTH", tokens) }
         item("output_card") {
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            var btMode by remember {
+                mutableStateOf(
+                    com.aman.auramusic.playback.BluetoothMediaButtonMode.fromKey(
+                        prefs.getString(com.aman.auramusic.playback.BluetoothMediaButtonMode.PREF_KEY, null)
+                    )
+                )
+            }
+            var sleepFade by remember { mutableStateOf(com.aman.auramusic.playback.SleepTimerController.isFadeEnabled(ctx)) }
             AuraMusicSettingsCard(tokens) {
                 PrefOptionSwitch(prefs, "bluetooth", "Resume on Bluetooth", "Resume a paused track when Bluetooth audio connects", tokens)
                 HorizontalDivider(color = tokens.divider)
                 PrefOptionSwitch(prefs, "mute", "Pause when muted", "Pause when media volume reaches zero", tokens)
+                HorizontalDivider(color = tokens.divider)
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Headset & Bluetooth buttons", color = tokens.primaryText, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Text(btMode.description, color = tokens.secondaryText, fontSize = 12.5.sp)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        com.aman.auramusic.playback.BluetoothMediaButtonMode.entries.forEach { option ->
+                            val selected = btMode == option
+                            androidx.compose.material3.FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    btMode = option
+                                    prefs.edit().putString(com.aman.auramusic.playback.BluetoothMediaButtonMode.PREF_KEY, option.key).apply()
+                                },
+                                label = { Text(option.label, maxLines = 1, fontSize = 12.sp) },
+                                modifier = Modifier.weight(1f),
+                                shape = CircleShape,
+                                colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = tokens.accent,
+                                    selectedLabelColor = tokens.onAccent
+                                )
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(color = tokens.divider)
+                AuraMusicSwitchRow("Sleep timer fade-out", "10-second fade on local VLC playback", sleepFade, tokens) { enabled ->
+                    sleepFade = enabled
+                    com.aman.auramusic.playback.SleepTimerController.setFadeEnabled(ctx, enabled)
+                }
             }
         }
         item("display_label") { AuraMusicSectionLabel("PLAYER BEHAVIOUR", tokens) }

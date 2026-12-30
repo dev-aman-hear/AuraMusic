@@ -154,7 +154,9 @@ private fun <T> PersistLibraryChanges(value: T, save: (T) -> Unit) {
 
 @Composable
 fun AppleMusicShell(
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    pendingLaunchAction: kotlinx.coroutines.flow.StateFlow<com.aman.auramusic.playback.SystemLaunchAction?>? = null,
+    onLaunchActionConsumed: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -1528,6 +1530,148 @@ fun AppleMusicShell(
     val displaySong = if (localOnlyMode) {
         currentSong?.takeIf { it.source == AudioSource.LOCAL || it.extractorTier == "Offline Download" }
     } else currentSong ?: recentSnapshot.firstOrNull()
+    val externalSong by musicViewModel.externalSongToPlay.collectAsStateWithLifecycle()
+    LaunchedEffect(externalSong) {
+        val ext = externalSong ?: return@LaunchedEffect
+        val mapped = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            projectDeviceLibrary(listOf(ext), emptySet()) { applyLibraryEdits(context.applicationContext, it) }.tracks.firstOrNull()
+        }
+        musicViewModel.clearExternalSong()
+        if (mapped != null) {
+            playbackManager.playSong(mapped, listOf(mapped))
+            isPlayerExpanded = true
+        }
+    }
+    val launchActionState = pendingLaunchAction?.collectAsStateWithLifecycle()?.value
+    LaunchedEffect(launchActionState) {
+        val action = launchActionState ?: return@LaunchedEffect
+        when (action) {
+            com.aman.auramusic.playback.SystemLaunchAction.OPEN_PLAYER -> {
+                openSettings = false
+                openPartyMode = false
+                isPlayerExpanded = true
+            }
+            com.aman.auramusic.playback.SystemLaunchAction.OPEN_SEARCH -> {
+                openSettings = false
+                openPartyMode = false
+                openLibraryCategory = null
+                selectedTab = AppleMusicTab.SEARCH
+            }
+            com.aman.auramusic.playback.SystemLaunchAction.OPEN_LIBRARY -> {
+                openSettings = false
+                openPartyMode = false
+                openLibraryCategory = null
+                selectedTab = AppleMusicTab.LIBRARY
+            }
+            com.aman.auramusic.playback.SystemLaunchAction.OPEN_LIKED -> {
+                openSettings = false
+                openPartyMode = false
+                openLibraryCategory = null
+                selectedTab = AppleMusicTab.LIBRARY
+                openPlaylist = "Liked Songs" to "${visibleLiked.size} Songs"
+            }
+            com.aman.auramusic.playback.SystemLaunchAction.RESUME_LAST -> {
+                if (currentSong != null) {
+                    if (!playbackState.isPlaying) playbackManager.togglePlayPause()
+                } else if (displaySong != null) {
+                    playbackManager.playSong(displaySong, if (options.getBoolean("persistent", true)) recentSnapshot else listOf(displaySong))
+                }
+                isPlayerExpanded = true
+            }
+        }
+        onLaunchActionConsumed()
+    }
+    LaunchedEffect(currentSong?.id) {
+        val lastPlayed = com.aman.auramusic.online.util.LastPlayedStore
+        val hasLast = currentSong != null || lastPlayed.getLastOnlineSong(context) != null || lastPlayed.getLastOfflineSongId(context) != -1L
+        com.aman.auramusic.widget.AuraShortcuts.updateDynamicShortcuts(context, hasLast)
+    }
+    androidx.compose.runtime.DisposableEffect(currentSong?.id, device.references) {
+        val previous = com.aman.auramusic.playback.PlaybackActionRegistry.onFavorite
+        com.aman.auramusic.playback.PlaybackActionRegistry.onFavorite = {
+            coroutineScope.launch(kotlinx.coroutines.Dispatchers.Main.immediate) {
+                val active = playbackManager.playbackState.value.currentSong
+                if (active != null) {
+                    val existingIdx = device.references.indexOf(likedSongs, active)
+                    if (existingIdx >= 0) likedSongs.removeAt(existingIdx)
+                    else {
+                        likedSongs.add(0, active)
+                        downloadLiked(active)
+                    }
+                }
+            }
+        }
+        onDispose {
+            com.aman.auramusic.playback.PlaybackActionRegistry.onFavorite = previous
+        }
+    }
+    fun handleBackupRestored(
+        sections: Set<com.aman.auramusic.backup.BackupSection>,
+        paletteStore: com.aman.auramusic.ui.theme.engine.PaletteStore?
+    ) {
+        if (com.aman.auramusic.backup.BackupSection.LIBRARY in sections) {
+            coroutineScope.launch {
+                val loaded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    Triple(
+                        Triple(
+                            AppleMusicLibraryStore.loadSongs(context, "liked_songs"),
+                            AppleMusicLibraryStore.loadSongs(context, "library_songs"),
+                            AppleMusicLibraryStore.loadLocalOnlyMode(context)
+                        ),
+                        AppleMusicLibraryStore.loadPairs(context, "library_albums"),
+                        AppleMusicLibraryStore.loadPairs(context, "library_artists")
+                    )
+                }
+                likedSongs.clear(); likedSongs.addAll(loaded.first.first)
+                librarySongs.clear(); librarySongs.addAll(loaded.first.second)
+                libraryAlbums.clear(); libraryAlbums.addAll(loaded.second)
+                libraryArtists.clear(); libraryArtists.addAll(loaded.third)
+                localOnlyMode = loaded.first.third
+                playbackManager.setLocalOnly(localOnlyMode)
+                if (canReadAudio()) musicViewModel.loadSongs(forceRefresh = true)
+            }
+        }
+        if (com.aman.auramusic.backup.BackupSection.PLAYLISTS in sections) {
+            coroutineScope.launch {
+                val pairs = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    AppleMusicLibraryStore.loadPairs(context, "library_playlists")
+                }
+                libraryPlaylists.clear(); libraryPlaylists.addAll(pairs)
+            }
+        }
+        if (com.aman.auramusic.backup.BackupSection.HISTORY_AND_COUNTS in sections) {
+            playbackManager.listening.reload()
+        }
+        if (com.aman.auramusic.backup.BackupSection.APPEARANCE in sections) {
+            studio.reload()
+            paletteStore?.reload()
+            dynamicColorsEnabled = AppleMusicLibraryStore.loadDynamicColors(context)
+            lyricBlurEnabled = AppleMusicLibraryStore.loadLyricBlur(context)
+            lyricSize = AppleMusicLibraryStore.loadLyricSize(context)
+            animatedArtwork = AppleMusicLibraryStore.animatedArtwork(context)
+            squareArtwork = AppleMusicLibraryStore.squareArtwork(context)
+            appSkin = ThemeRepository.loadPreset(context).legacySkin
+            themeMode = ThemeRepository.loadThemeMode(context)
+            navBarStyle = ThemeRepository.loadNavBarStyle(context)
+            navStudioSettings = ThemeRepository.loadNavStudioSettings(context)
+            val loadedGlass = ThemeRepository.loadGlassLookLevel(context)
+            AuraGlassLook.sync(loadedGlass)
+            glassLookLevel = loadedGlass
+            glassRefractionEnabled = ThemeRepository.loadGlassRefraction(context)
+            glassConfig = ThemeRepository.loadAuraGlassConfig(context)
+        }
+        if (com.aman.auramusic.backup.BackupSection.AUDIO in sections) {
+            playbackManager.changeBitrate(AppleMusicLibraryStore.loadAudioQualityBitrate(context))
+            com.aman.auramusic.playback.SleepTimerController.ensureLoaded(context)
+        }
+        if (com.aman.auramusic.backup.BackupSection.LYRICS_SYNC in sections) {
+            currentSong?.let { active -> playbackManager.reloadLyricsOffset(active) }
+        }
+        if (com.aman.auramusic.backup.BackupSection.LOCAL_TAGS in sections) {
+            editRevision++
+            if (canReadAudio()) musicViewModel.loadSongs(forceRefresh = true)
+        }
+    }
     val handleTogglePlayPause: () -> Unit = {
         if (currentSong != null) {
             playbackManager.togglePlayPause()
@@ -1846,7 +1990,9 @@ fun AppleMusicShell(
                     }
                 }
             )
-            openSettings -> AuraMusicSettingsScreen(
+            openSettings -> {
+                val paletteStore = com.aman.auramusic.ui.theme.engine.LocalPaletteStore.current
+                AuraMusicSettingsScreen(
                 startInFolders = reviewFolders,
                 contentPadding = bottomOverlayPadding,
                 onBack = { openSettings = false },
@@ -1975,6 +2121,8 @@ fun AppleMusicShell(
                 onDisconnectYouTube = { authManager.disconnectYouTube() },
                 onDownloadFolder = { openSettings = false; selectedTab = AppleMusicTab.LIBRARY; openLibraryCategory = "Downloaded" },
                 onClearAllDownloads = { downloadCoordinator.clearAllDownloads() },
+                localSongs = scannedSongs,
+                onBackupRestored = { sections -> handleBackupRestored(sections, paletteStore) },
                 onAppleImport = { importSheetApple = true },
                 onSpotifyImport = { importSheetApple = false },
                 onImportSpotifyPlaylist = { playlist ->
@@ -2030,6 +2178,7 @@ fun AppleMusicShell(
                 listenDetails = listeningHistory.details,
                 currentTrackId = currentSong?.id
             )
+            }
             activeLibraryCategory == LIBRARY_EXPLORER -> LibraryExplorer(
                 songs = rawDeviceSongs, padding = bottomOverlayPadding, loading = libraryLoading,
                 onBack = { openLibraryCategory = null },

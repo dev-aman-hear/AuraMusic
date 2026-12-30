@@ -18,13 +18,19 @@ import com.aman.auramusic.online.player.losslessAudio
 import com.aman.auramusic.online.player.playbackOptions
 import com.aman.auramusic.online.player.equalizerGainAt
 import kotlinx.coroutines.launch
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.view.KeyEvent
 import androidx.core.net.toUri
 import com.aman.auramusic.R
 import org.videolan.libvlc.LibVLC
@@ -87,6 +93,7 @@ class VlcPlayerManager(context: Context) {
     @Volatile private var pcmFailedForMedia = false
     @Volatile private var currentVolume = 100
     @Volatile private var replayOutputScale = 1.0
+    @Volatile private var sleepFadeMultiplier = 1f
     private val playerLock = Any()
 
     private val options = appContext.playbackOptions()
@@ -380,26 +387,163 @@ class VlcPlayerManager(context: Context) {
         }
     }
 
+    private val mediaButtonHandler = Handler(Looper.getMainLooper())
+    private var headsetTapCount = 0
+    private val headsetTapRunnable = Runnable {
+        val count = headsetTapCount
+        headsetTapCount = 0
+        when (count) {
+            1 -> triggerPlayPause()
+            2 -> PlaybackActionRegistry.onNext?.invoke()
+            in 3..Int.MAX_VALUE -> PlaybackActionRegistry.onPrevious?.invoke()
+        }
+    }
+
     init {
         mediaSession.setCallback(object : MediaSession.Callback() {
-            override fun onPlay() {
-                val setPlaying = PlaybackActionRegistry.onSetPlaying
-                if (setPlaying != null) setPlaying(true)
-                else if (!isPlaying() && !isTransitioning) PlaybackActionRegistry.onPlayPause?.invoke() ?: togglePlayPause()
-            }
-            override fun onPause() {
-                PlaybackActionRegistry.onSetPlaying?.invoke(false) ?: pause()
-            }
+            override fun onPlay() { triggerPlay() }
+            override fun onPause() { triggerPause() }
+            override fun onStop() { triggerStop() }
             override fun onSkipToNext() { PlaybackActionRegistry.onNext?.invoke() }
             override fun onSkipToPrevious() { PlaybackActionRegistry.onPrevious?.invoke() }
+            override fun onFastForward() { triggerSeekBy(SEEK_STEP_MS) }
+            override fun onRewind() { triggerSeekBy(-SEEK_STEP_MS) }
             override fun onSeekTo(pos: Long) { PlaybackActionRegistry.onSeekTo?.invoke(pos) ?: seekTo(pos) }
+            override fun onMediaButtonEvent(mediaButtonIntent: Intent): Boolean {
+                return if (handleMediaButtonEvent(mediaButtonIntent)) true
+                else super.onMediaButtonEvent(mediaButtonIntent)
+            }
             override fun onCustomAction(action: String, extras: android.os.Bundle?) {
                 if (action.equals("lyric", ignoreCase = true)) {
                     PlaybackActionRegistry.onLyricToggle?.invoke()
                 }
             }
         })
-        mediaSession.isActive = true
+        mediaSession.isActive = false
+    }
+
+    private fun triggerPlay() {
+        val setPlaying = PlaybackActionRegistry.onSetPlaying
+        if (setPlaying != null) setPlaying(true)
+        else if (!isPlaying() && !isTransitioning) PlaybackActionRegistry.onPlayPause?.invoke() ?: togglePlayPause()
+    }
+
+    private fun triggerPause() {
+        PlaybackActionRegistry.onSetPlaying?.invoke(false) ?: pause()
+    }
+
+    private fun triggerPlayPause() {
+        PlaybackActionRegistry.onPlayPause?.invoke() ?: togglePlayPause()
+    }
+
+    private fun triggerStop() {
+        PlaybackActionRegistry.onStop?.invoke() ?: (PlaybackActionRegistry.onSetPlaying?.invoke(false) ?: pause())
+    }
+
+    private fun triggerSeekBy(deltaMs: Long) {
+        val seekBy = PlaybackActionRegistry.onSeekBy
+        if (seekBy != null) {
+            seekBy(deltaMs)
+            return
+        }
+        val dur = duration()
+        val target = (position() + deltaMs).let {
+            if (dur > 0L) it.coerceIn(0L, dur) else it.coerceAtLeast(0L)
+        }
+        PlaybackActionRegistry.onSeekTo?.invoke(target) ?: seekTo(target)
+    }
+
+    private fun handleHeadsetMultiTap() {
+        val update = Runnable {
+            mediaButtonHandler.removeCallbacks(headsetTapRunnable)
+            headsetTapCount += 1
+            if (headsetTapCount >= 3) {
+                headsetTapCount = 0
+                PlaybackActionRegistry.onPrevious?.invoke()
+            } else {
+                mediaButtonHandler.postDelayed(headsetTapRunnable, HEADSET_TAP_WINDOW_MS)
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            update.run()
+        } else {
+            mediaButtonHandler.post(update)
+        }
+    }
+
+    fun handleMediaButtonEvent(intent: Intent?): Boolean {
+        if (intent == null || intent.action != Intent.ACTION_MEDIA_BUTTON) return false
+        val keyEvent = extractKeyEvent(intent) ?: return false
+        val keyCode = keyEvent.keyCode
+        val supported = when (keyCode) {
+            KeyEvent.KEYCODE_MEDIA_PLAY,
+            KeyEvent.KEYCODE_MEDIA_PAUSE,
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+            KeyEvent.KEYCODE_MEDIA_STOP,
+            KeyEvent.KEYCODE_MEDIA_NEXT,
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS,
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,
+            KeyEvent.KEYCODE_MEDIA_REWIND,
+            KeyEvent.KEYCODE_HEADSETHOOK -> true
+            else -> false
+        }
+        if (!supported) return false
+        if (keyEvent.action != KeyEvent.ACTION_DOWN || keyEvent.repeatCount > 0) return true
+
+        val mode = BluetoothMediaButtonMode.fromKey(options.getString(BluetoothMediaButtonMode.PREF_KEY, null))
+        when (keyCode) {
+            KeyEvent.KEYCODE_MEDIA_PLAY -> triggerPlay()
+            KeyEvent.KEYCODE_MEDIA_PAUSE -> triggerPause()
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> triggerPlayPause()
+            KeyEvent.KEYCODE_MEDIA_STOP -> triggerStop()
+            KeyEvent.KEYCODE_MEDIA_NEXT -> {
+                if (mode == BluetoothMediaButtonMode.SEEK_10S) triggerSeekBy(SEEK_STEP_MS)
+                else PlaybackActionRegistry.onNext?.invoke()
+            }
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
+                if (mode == BluetoothMediaButtonMode.SEEK_10S) triggerSeekBy(-SEEK_STEP_MS)
+                else PlaybackActionRegistry.onPrevious?.invoke()
+            }
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> triggerSeekBy(SEEK_STEP_MS)
+            KeyEvent.KEYCODE_MEDIA_REWIND -> triggerSeekBy(-SEEK_STEP_MS)
+            KeyEvent.KEYCODE_HEADSETHOOK -> {
+                if (mode == BluetoothMediaButtonMode.DOUBLE_TAP_NEXT_TRIPLE_PREV) handleHeadsetMultiTap()
+                else triggerPlayPause()
+            }
+        }
+        return true
+    }
+
+    @Suppress("DEPRECATION")
+    private fun extractKeyEvent(intent: Intent): KeyEvent? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
+        } else {
+            intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT)
+        }
+
+    fun setSessionActivity(pendingIntent: PendingIntent?) {
+        if (isReleasedFlag) return
+        runCatching { mediaSession.setSessionActivity(pendingIntent) }
+    }
+
+    fun clearSession() {
+        sleepFadeMultiplier = 1f
+        applyOutputVolume()
+        currentLyricInfoJson = null
+        mediaButtonHandler.removeCallbacks(headsetTapRunnable)
+        headsetTapCount = 0
+        if (!isReleasedFlag) {
+            runCatching {
+                mediaSession.setPlaybackState(
+                    PlaybackState.Builder()
+                        .setState(PlaybackState.STATE_NONE, 0L, 0f)
+                        .setActions(0L)
+                        .build()
+                )
+                mediaSession.isActive = false
+            }
+        }
     }
 
     private fun attachEventListener(mp: MediaPlayer) {
@@ -469,16 +613,20 @@ class VlcPlayerManager(context: Context) {
 
     fun getSessionToken(): MediaSession.Token = mediaSession.sessionToken
 
-    fun updatePlaybackState() {
-        val state = try {
-            val mp = _mediaPlayer
-            if (mp == null || mp.isReleased) PlaybackState.STATE_NONE
-            else if (mp.isPlaying) PlaybackState.STATE_PLAYING 
-            else PlaybackState.STATE_PAUSED
-        } catch (_: Exception) {
-            PlaybackState.STATE_NONE
-        }
-        
+    private fun buildPlaybackStateActions(): Long =
+        PlaybackState.ACTION_PLAY or
+            PlaybackState.ACTION_PAUSE or
+            PlaybackState.ACTION_PLAY_PAUSE or
+            PlaybackState.ACTION_STOP or
+            PlaybackState.ACTION_SKIP_TO_NEXT or
+            PlaybackState.ACTION_SKIP_TO_PREVIOUS or
+            PlaybackState.ACTION_FAST_FORWARD or
+            PlaybackState.ACTION_REWIND or
+            PlaybackState.ACTION_SEEK_TO
+
+    private fun pushPlaybackState(state: Int, positionMs: Long) {
+        if (isReleasedFlag) return
+        val speed = if (state == PlaybackState.STATE_PLAYING) 1f else 0f
         val lyricAction = PlaybackState.CustomAction.Builder(
             "lyric",
             "Lyric",
@@ -486,41 +634,29 @@ class VlcPlayerManager(context: Context) {
         ).build()
 
         val playbackState = PlaybackState.Builder()
-            .setState(state, position(), 1f)
-            .setActions(
-                PlaybackState.ACTION_PLAY or
-                PlaybackState.ACTION_PAUSE or
-                PlaybackState.ACTION_PLAY_PAUSE or
-                PlaybackState.ACTION_SKIP_TO_NEXT or
-                PlaybackState.ACTION_SKIP_TO_PREVIOUS or
-                PlaybackState.ACTION_SEEK_TO
-            )
+            .setState(state, positionMs.coerceAtLeast(0L), speed)
+            .setActions(buildPlaybackStateActions())
             .addCustomAction(lyricAction)
             .build()
         mediaSession.setPlaybackState(playbackState)
     }
 
-    fun updateSessionPlaybackState(isPlaying: Boolean, positionMs: Long) {
-        val state = if (isPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED
-        val lyricAction = PlaybackState.CustomAction.Builder(
-            "lyric",
-            "Lyric",
-            if (isLyricActive) R.drawable.ic_notification_lyric_open else R.drawable.ic_notification_lyric
-        ).build()
+    fun updatePlaybackState() {
+        val state = try {
+            val mp = _mediaPlayer
+            if (mp == null || mp.isReleased) PlaybackState.STATE_NONE
+            else if (mp.isPlaying) PlaybackState.STATE_PLAYING
+            else PlaybackState.STATE_PAUSED
+        } catch (_: Exception) {
+            PlaybackState.STATE_NONE
+        }
+        pushPlaybackState(state, position())
+    }
 
-        val playbackState = PlaybackState.Builder()
-            .setState(state, positionMs.coerceAtLeast(0L), 1f)
-            .setActions(
-                PlaybackState.ACTION_PLAY or
-                PlaybackState.ACTION_PAUSE or
-                PlaybackState.ACTION_PLAY_PAUSE or
-                PlaybackState.ACTION_SKIP_TO_NEXT or
-                PlaybackState.ACTION_SKIP_TO_PREVIOUS or
-                PlaybackState.ACTION_SEEK_TO
-            )
-            .addCustomAction(lyricAction)
-            .build()
-        mediaSession.setPlaybackState(playbackState)
+    fun updateSessionPlaybackState(isPlaying: Boolean, positionMs: Long) {
+        if (!isReleasedFlag) mediaSession.isActive = true
+        val state = if (isPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED
+        pushPlaybackState(state, positionMs)
     }
 
     private var currentLyricInfoJson: String? = null
@@ -555,7 +691,10 @@ class VlcPlayerManager(context: Context) {
         builder.putString("ucar.media.metadata.UCAR_ARTIST", artist)
 
         val metadata = builder.build()
-        mediaSession.setMetadata(metadata)
+        if (!isReleasedFlag) {
+            mediaSession.isActive = true
+            mediaSession.setMetadata(metadata)
+        }
     }
 
     fun prepare(path: String, positionMs: Long = 0L, lossless: Boolean = losslessAudio(path), owner: Owner = Owner.LOCAL) {
@@ -589,6 +728,7 @@ class VlcPlayerManager(context: Context) {
             }
             val media = createMedia(path)
             try { mp.media = media } finally { media.release() }
+            mediaSession.isActive = true
             setVolume(currentVolume)
             pendingSeekMs = if (positionMs > 0) positionMs else null
         } catch (t: Throwable) {
@@ -648,6 +788,7 @@ class VlcPlayerManager(context: Context) {
                 dispatchToActive { it.onFailure() }
                 return
             }
+            mediaSession.isActive = true
             setVolume(100)
             mp.play()
         } catch (t: Throwable) {
@@ -725,13 +866,19 @@ class VlcPlayerManager(context: Context) {
         pauseOnStart = true
         val starting = isTransitioning
         isTransitioning = false
-        val mp = _mediaPlayer ?: return
+        val mp = _mediaPlayer
+        if (mp == null) {
+            sleepFadeMultiplier = 1f
+            return
+        }
         abandonAudioFocus()
         if (isPlaying() || starting) {
             runCatching { mp.pause() }.onFailure { Log.w("AuraPlaybackDebug", "VLC pause failed", it) }
             dispatchToActive { it.onPlaybackState(false) }
             updatePlaybackState()
         }
+        sleepFadeMultiplier = 1f
+        applyOutputVolume()
     }
 
     fun togglePlayPause() {
@@ -797,13 +944,20 @@ class VlcPlayerManager(context: Context) {
         else mp.time = positionMs.coerceAtLeast(0L)
     }
 
+    fun setSleepFadeMultiplier(multiplier: Float) {
+        val clamped = if (multiplier.isFinite()) multiplier.coerceIn(0f, 1f) else 1f
+        if (sleepFadeMultiplier == clamped) return
+        sleepFadeMultiplier = clamped
+        applyOutputVolume()
+    }
+
     fun setVolume(volume: Int) {
         currentVolume = volume.coerceIn(0, 100)
         applyOutputVolume()
     }
 
     private fun applyOutputVolume() {
-        val scaled = (currentVolume * replayOutputScale).toInt().coerceIn(0, 100)
+        val scaled = (currentVolume * replayOutputScale * sleepFadeMultiplier).toInt().coerceIn(0, 100)
         val sink = pcm
         if (sink != null) sink.volume = scaled
         else _mediaPlayer?.volume = scaled
@@ -812,6 +966,9 @@ class VlcPlayerManager(context: Context) {
     fun release() {
         Log.d("AuraPlaybackDebug", "VlcPlayerManager.release() called")
         isTransitioning = false
+        sleepFadeMultiplier = 1f
+        mediaButtonHandler.removeCallbacks(headsetTapRunnable)
+        headsetTapCount = 0
         abandonAudioFocus()
         val vlcToRelease = synchronized(playerLock) {
             if (isReleasedFlag) return
@@ -825,7 +982,10 @@ class VlcPlayerManager(context: Context) {
             activePfd = null
             _libVLC.also { _libVLC = null }
         }
-        runCatching { mediaSession.release() }
+        runCatching {
+            mediaSession.isActive = false
+            mediaSession.release()
+        }
         // Release the shared engine only after all its native players are done.
         if (vlcToRelease != null) {
             cleanup.invokeOnCompletion {
@@ -835,5 +995,10 @@ class VlcPlayerManager(context: Context) {
             }
         }
         cleanup.complete()
+    }
+
+    companion object {
+        private const val SEEK_STEP_MS = 10_000L
+        private const val HEADSET_TAP_WINDOW_MS = 450L
     }
 }

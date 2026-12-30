@@ -61,6 +61,12 @@ internal class PlayerStudio(context: Context) {
         }
         editor.apply()
     }
+    fun reload() {
+        values.clear()
+        prefs.all.forEach { (key, value) -> if (value is Int) values[key] = value }
+        hidden = prefs.getStringSet("hidden", emptySet()).orEmpty().toSet()
+        pinnedFolder = prefs.getString("pinnedFolder", null)
+    }
     fun glass(base: AuraGlassStyle): AuraGlassStyle {
         if (values.keys.none { it.startsWith("g.") }) return base
         return base.copy(
