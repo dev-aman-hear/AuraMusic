@@ -1,5 +1,8 @@
 package com.aman.auramusic.ui.theme.engine
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -7,6 +10,37 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ThemeEngineTest {
+
+    @Test
+    fun allBasePresetsMeetWcagContrastInBothModes() {
+        for (preset in ThemePreset.entries) {
+            for (isDark in listOf(true, false)) {
+                val t = ThemePaletteFactory.tokensFor(preset, isDark)
+                val label = "${preset.name}/${if (isDark) "dark" else "light"}"
+                for (surface in listOf(t.background, t.surface, t.elevatedSurface, t.cardBackground)) {
+                    assertWcagAa("$label primaryText", t.primaryText, surface)
+                    assertWcagAa("$label secondaryText", t.secondaryText, surface)
+                    assertWcagAa("$label tertiaryText", t.tertiaryText, surface)
+                    assertWcagAa("$label accent", t.accent, surface)
+                    assertWcagAa("$label accentSecondary", t.accentSecondary, surface)
+                }
+                assertWcagAa("$label onAccent/accent", t.onAccent, t.accent)
+                assertWcagAa("$label buttonContent/button", t.buttonContent, t.buttonBackground)
+                assertWcagAa("$label playbackPrimary", t.playbackPrimaryContent, t.playbackPrimaryButton)
+                assertWcagAa("$label chipSelected", t.chipSelectedText, t.chipSelectedBackground)
+                val navBg = t.navBarBackground.compositeOver(t.background)
+                assertWcagAa("$label activeNavigation", t.activeNavigation, navBg)
+            }
+        }
+    }
+
+    private fun assertWcagAa(label: String, fg: Color, bg: Color) {
+        val compositedFg = if (fg.alpha < 1f) fg.compositeOver(bg) else fg
+        val l1 = compositedFg.luminance() + 0.05f
+        val l2 = bg.luminance() + 0.05f
+        val ratio = maxOf(l1, l2) / minOf(l1, l2)
+        assertTrue("$label contrast $ratio < 4.5 ($fg on $bg)", ratio >= 4.5f)
+    }
 
     @Test
     fun allPresetsProduceDistinctDarkAndLightTokens() {

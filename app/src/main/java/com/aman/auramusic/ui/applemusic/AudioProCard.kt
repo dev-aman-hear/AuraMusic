@@ -238,7 +238,11 @@ private fun ProDocuments(expanded: Boolean, tokens: ThemeTokens, current: () -> 
         TextButton(enabled = !busy, onClick = { create.launch("Aura-Audio-Pro.json") }) { Text("Export", color = tokens.accent) }
     }
     preview?.let { preset ->
-        AlertDialog(onDismissRequest = { preview = null }, title = { Text("Replace Audio Pro settings?") },
+        AlertDialog(onDismissRequest = { preview = null },
+            containerColor = tokens.dialogBackground,
+            titleContentColor = tokens.primaryText,
+            textContentColor = tokens.secondaryText,
+            title = { Text("Replace Audio Pro settings?") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(if (preset.enabled) "Turns Audio Pro on globally" else "Turns Audio Pro off globally")

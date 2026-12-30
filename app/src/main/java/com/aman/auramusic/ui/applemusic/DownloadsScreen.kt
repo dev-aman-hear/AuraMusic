@@ -19,14 +19,19 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.semantics.Role
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ArrowDownward
@@ -235,7 +240,7 @@ fun AuraDownloadsPage(
                         icon = Icons.AutoMirrored.Rounded.ArrowBack,
                         contentDescription = "Back",
                         onClick = onBack,
-                        size = 40.dp,
+                        size = 48.dp,
                         iconSize = 20.dp
                     )
                     Row(
@@ -244,6 +249,7 @@ fun AuraDownloadsPage(
                     ) {
                         Row(
                             modifier = Modifier
+                                .widthIn(max = 172.dp)
                                 .clip(CircleShape)
                                 .background(tokens.cardBackground)
                                 .border(0.5.dp, tokens.divider, CircleShape)
@@ -258,7 +264,9 @@ fun AuraDownloadsPage(
                             Icon(
                                 Icons.Rounded.FolderOpen,
                                 contentDescription = null,
-                                tint = if (safDirectoryUri != null && !safWritable) androidx.compose.ui.graphics.Color(0xFFFF9500) else tokens.accent,
+                                tint = if (safDirectoryUri != null && !safWritable) {
+                                    if (tokens.isDark) androidx.compose.ui.graphics.Color(0xFFFFB340) else androidx.compose.ui.graphics.Color(0xFFB45309)
+                                } else tokens.accent,
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
@@ -277,7 +285,7 @@ fun AuraDownloadsPage(
                         if (downloads.isNotEmpty()) {
                             Box(
                                 modifier = Modifier
-                                    .size(36.dp)
+                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                                     .clip(CircleShape)
                                     .background(tokens.cardBackground)
                                     .border(0.5.dp, tokens.divider, CircleShape)
@@ -301,10 +309,7 @@ fun AuraDownloadsPage(
                     Text(
                         text = "Downloaded",
                         color = tokens.primaryText,
-                        fontSize = 34.sp,
-                        lineHeight = 40.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.6).sp
+                        style = ThemeProvider.typography.screenHeader
                     )
                     Text(
                         text = "${library.size} offline songs · ${formatBytes(totalStorageBytes)} used",
@@ -485,7 +490,7 @@ fun AuraDownloadsPage(
                                         inner()
                                     }
                                     if (query.isNotEmpty()) {
-                                        IconButton(onClick = { query = "" }, modifier = Modifier.size(28.dp)) {
+                                        IconButton(onClick = { query = "" }, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
                                             Icon(Icons.Rounded.Cancel, "Clear search", tint = tokens.secondaryText, modifier = Modifier.size(18.dp))
                                         }
                                     }
@@ -493,25 +498,32 @@ fun AuraDownloadsPage(
                             }
                         )
                         Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            modifier = Modifier.horizontalScroll(rememberScrollState()).selectableGroup(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             listOf("Newest", "Title", "Artist", "Size", "Duration").forEachIndexed { i, label ->
                                 val selected = sort == i
                                 Box(
                                     modifier = Modifier
+                                        .heightIn(min = 48.dp)
                                         .clip(CircleShape)
-                                        .background(if (selected) tokens.accent else tokens.cardBackground)
-                                        .border(0.5.dp, if (selected) tokens.accent else tokens.divider, CircleShape)
-                                        .clickable { studio.set("libraryDownloads", i) }
-                                        .padding(horizontal = 14.dp, vertical = 7.dp)
+                                        .selectable(selected = selected, role = Role.RadioButton) { studio.set("libraryDownloads", i) },
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Text(
-                                        text = label,
-                                        color = if (selected) tokens.onAccent else tokens.primaryText,
-                                        fontSize = 13.sp,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(if (selected) tokens.accent else tokens.cardBackground)
+                                            .border(0.5.dp, if (selected) tokens.accent else tokens.divider, CircleShape)
+                                            .padding(horizontal = 14.dp, vertical = 7.dp)
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            color = if (selected) tokens.onAccent else tokens.primaryText,
+                                            fontSize = 13.sp,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -722,28 +734,28 @@ private fun DownloadRowItem(
                 )
             }
             if (onMoveToFront != null) {
-                IconButton(onClick = onMoveToFront, modifier = Modifier.size(32.dp)) {
+                IconButton(onClick = onMoveToFront, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
                     Icon(Icons.Rounded.ArrowUpward, contentDescription = "Move to front", tint = tokens.accent, modifier = Modifier.size(18.dp))
                 }
             }
             if (onMoveDown != null && onMoveToFront == null) {
-                IconButton(onClick = onMoveDown, modifier = Modifier.size(32.dp)) {
+                IconButton(onClick = onMoveDown, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
                     Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move down", tint = tokens.secondaryText, modifier = Modifier.size(18.dp))
                 }
             }
             when (status) {
-                DownloadStatus.DOWNLOADING -> IconButton(onClick = onPause, modifier = Modifier.size(36.dp)) {
+                DownloadStatus.DOWNLOADING -> IconButton(onClick = onPause, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
                     Icon(Icons.Rounded.Pause, contentDescription = "Pause", tint = tokens.primaryText, modifier = Modifier.size(20.dp))
                 }
-                DownloadStatus.PAUSED -> IconButton(onClick = onResume, modifier = Modifier.size(36.dp)) {
+                DownloadStatus.PAUSED -> IconButton(onClick = onResume, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
                     Icon(Icons.Rounded.PlayArrow, contentDescription = "Resume", tint = tokens.accent, modifier = Modifier.size(20.dp))
                 }
-                DownloadStatus.FAILED, DownloadStatus.FILE_MISSING -> IconButton(onClick = onRetry, modifier = Modifier.size(36.dp)) {
+                DownloadStatus.FAILED, DownloadStatus.FILE_MISSING -> IconButton(onClick = onRetry, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
                     Icon(Icons.Rounded.Refresh, contentDescription = "Retry", tint = tokens.accent, modifier = Modifier.size(20.dp))
                 }
                 else -> Unit
             }
-            IconButton(onClick = onDelete, modifier = Modifier.size(36.dp)) {
+            IconButton(onClick = onDelete, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
                 Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete", tint = tokens.tertiaryText, modifier = Modifier.size(19.dp))
             }
         }

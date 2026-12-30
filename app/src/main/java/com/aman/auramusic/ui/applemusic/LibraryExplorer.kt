@@ -97,8 +97,9 @@ internal fun LibraryExplorer(
             IconButton(onClick = { back() }) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = t.primaryText)
             }
-            Text("Explore library", Modifier.weight(1f), color = t.primaryText, fontSize = 23.sp,
-                fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("Explore library", Modifier.weight(1f), color = t.primaryText,
+                style = ThemeProvider.typography.sectionTitle, fontWeight = FontWeight.Bold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
             IconButton(onClick = onScan, enabled = !loading) {
                 Icon(Icons.Rounded.Refresh, "Scan device again", tint = if (loading) t.tertiaryText else t.accent)
             }
@@ -169,7 +170,24 @@ internal fun LibraryExplorer(
                         category == ExplorerCategory.Duplicates -> "No potential duplicates found."
                         else -> "No tracks to show."
                     }
-                    Text(message, Modifier.padding(vertical = 24.dp), color = t.secondaryText)
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 40.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (search.isNotBlank()) Icons.Rounded.Search else Icons.Rounded.MusicNote,
+                            contentDescription = null,
+                            tint = t.tertiaryText,
+                            modifier = Modifier.size(36.dp)
+                        )
+                        Text(
+                            text = message,
+                            color = t.secondaryText,
+                            style = ThemeProvider.typography.cardSubtitle,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        )
+                    }
                 }
             }
         }

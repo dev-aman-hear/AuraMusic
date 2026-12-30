@@ -261,28 +261,46 @@ fun AuraThemeProvider(
     val colorScheme = if (isDark) {
         darkColorScheme(
             primary = tokens.accent,
-            secondary = tokens.accentSecondary,
-            background = tokens.background,
-            surface = tokens.surface,
-            surfaceVariant = tokens.elevatedSurface,
             onPrimary = tokens.onAccent,
+            secondary = tokens.accentSecondary,
+            onSecondary = tokens.accentSecondary.contrastingInk(),
+            background = tokens.background,
             onBackground = tokens.primaryText,
+            surface = tokens.surface,
             onSurface = tokens.primaryText,
+            surfaceVariant = tokens.elevatedSurface,
             onSurfaceVariant = tokens.secondaryText,
-            outline = tokens.divider
+            surfaceContainerLowest = tokens.background,
+            surfaceContainerLow = tokens.surface,
+            surfaceContainer = tokens.surface,
+            surfaceContainerHigh = tokens.dialogBackground,
+            surfaceContainerHighest = tokens.elevatedSurface,
+            error = Color(0xFFFF6961),
+            onError = Color.Black,
+            outline = tokens.tertiaryText,
+            outlineVariant = tokens.divider
         )
     } else {
         lightColorScheme(
             primary = tokens.accent,
-            secondary = tokens.accentSecondary,
-            background = tokens.background,
-            surface = tokens.surface,
-            surfaceVariant = tokens.elevatedSurface,
             onPrimary = tokens.onAccent,
+            secondary = tokens.accentSecondary,
+            onSecondary = tokens.accentSecondary.contrastingInk(),
+            background = tokens.background,
             onBackground = tokens.primaryText,
+            surface = tokens.surface,
             onSurface = tokens.primaryText,
+            surfaceVariant = tokens.elevatedSurface,
             onSurfaceVariant = tokens.secondaryText,
-            outline = tokens.divider
+            surfaceContainerLowest = tokens.background,
+            surfaceContainerLow = tokens.surface,
+            surfaceContainer = tokens.surface,
+            surfaceContainerHigh = tokens.dialogBackground,
+            surfaceContainerHighest = tokens.elevatedSurface,
+            error = Color(0xFFB91C1C),
+            onError = Color.White,
+            outline = tokens.tertiaryText,
+            outlineVariant = tokens.divider
         )
     }
 
@@ -298,9 +316,7 @@ fun AuraThemeProvider(
         LocalAuraGlassConfig provides resolvedGlassConfig
     ) {
         MaterialTheme(
-            colorScheme = if (palette == null) colorScheme else colorScheme.copy(
-                onSecondary = tokens.accentSecondary.contrastingInk()
-            ),
+            colorScheme = colorScheme,
             typography = typography.toMaterialTypography(),
             content = content
         )

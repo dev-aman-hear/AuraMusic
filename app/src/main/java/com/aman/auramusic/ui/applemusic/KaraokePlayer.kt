@@ -1,5 +1,6 @@
 package com.aman.auramusic.ui.applemusic
 
+import android.animation.ValueAnimator
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -177,7 +178,7 @@ internal fun KaraokePlayer(
                 prevLine?.let { line ->
                     Text(
                         text = line.text,
-                        color = Color.White.copy(alpha = 0.28f),
+                        color = Color.White.copy(alpha = 0.48f),
                         fontFamily = fontStyle.fontFamily(),
                         fontSize = 20.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -187,7 +188,7 @@ internal fun KaraokePlayer(
                     )
                 }
                 if (currentLine.isInstrumental) {
-                    Canvas(Modifier.width(96.dp).height(44.dp)) {
+                    Canvas(Modifier.width(96.dp).height(44.dp).semantics { contentDescription = "Instrumental break" }) {
                         val span = (currentLine.endMs - currentLine.startMs).coerceAtLeast(1L)
                         val fraction = ((clock.longValue - currentLine.startMs).toFloat() / span).coerceIn(0f, 1f)
                         repeat(3) { dot ->
@@ -233,8 +234,8 @@ internal fun KaraokePlayer(
         AnimatedVisibility(
             visible = controlsVisible,
             modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth(),
-            enter = fadeIn(tween(motion.focusMs.coerceAtLeast(120))),
-            exit = fadeOut(tween(motion.focusMs.coerceAtLeast(120)))
+            enter = fadeIn(tween(if (ValueAnimator.areAnimatorsEnabled()) motion.focusMs.coerceAtLeast(120) else 0)),
+            exit = fadeOut(tween(if (ValueAnimator.areAnimatorsEnabled()) motion.focusMs.coerceAtLeast(120) else 0))
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -257,8 +258,8 @@ internal fun KaraokePlayer(
         AnimatedVisibility(
             visible = controlsVisible,
             modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
-            enter = fadeIn(tween(motion.focusMs.coerceAtLeast(120))),
-            exit = fadeOut(tween(motion.focusMs.coerceAtLeast(120)))
+            enter = fadeIn(tween(if (ValueAnimator.areAnimatorsEnabled()) motion.focusMs.coerceAtLeast(120) else 0)),
+            exit = fadeOut(tween(if (ValueAnimator.areAnimatorsEnabled()) motion.focusMs.coerceAtLeast(120) else 0))
         ) {
             Column(
                 modifier = Modifier.fillMaxWidth(),

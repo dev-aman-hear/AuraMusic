@@ -1,5 +1,6 @@
 package com.aman.auramusic.ui.themes.applemusic
 
+import android.animation.ValueAnimator
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -30,6 +31,9 @@ import androidx.compose.ui.unit.dp
 
 @Composable
 internal fun rememberShimmerBrush(baseColor: Color): Brush {
+    if (!ValueAnimator.areAnimatorsEnabled()) {
+        return Brush.linearGradient(colors = listOf(baseColor.copy(alpha = 0.10f), baseColor.copy(alpha = 0.10f)))
+    }
     val transition = rememberInfiniteTransition(label = "aura-shimmer")
     val shift by transition.animateFloat(
         initialValue = -300f,

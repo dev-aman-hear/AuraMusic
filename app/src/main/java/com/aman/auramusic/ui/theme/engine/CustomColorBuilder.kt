@@ -138,19 +138,28 @@ internal fun CustomColorBuilder() {
                 Swatch(Color(palette.accent))
                 Swatch(Color(palette.secondary))
                 Text(title, color = tokens.primaryText, modifier = Modifier.weight(1f))
-                TextButton(onClick = {
-                    accent = palette.accent
-                    secondary = palette.secondary
-                    name = ""
-                    store.update(library.select(skin, title))
-                }) { Text(if (selected == title) "Active" else "Apply") }
-                TextButton(onClick = { deleting = title }) { Text("Delete") }
+                TextButton(
+                    onClick = {
+                        accent = palette.accent
+                        secondary = palette.secondary
+                        name = ""
+                        store.update(library.select(skin, title))
+                    },
+                    modifier = Modifier.semantics { contentDescription = if (selected == title) "$title active" else "Apply $title" }
+                ) { Text(if (selected == title) "Active" else "Apply") }
+                TextButton(
+                    onClick = { deleting = title },
+                    modifier = Modifier.semantics { contentDescription = "Delete $title" }
+                ) { Text("Delete") }
             }
         }
     }
     deleting?.let { title ->
         AlertDialog(
             onDismissRequest = { deleting = null },
+            containerColor = tokens.dialogBackground,
+            titleContentColor = tokens.primaryText,
+            textContentColor = tokens.secondaryText,
             title = { Text("Delete $title?") },
             text = { Text("Any skin using this palette will return to its default colors.") },
             confirmButton = { TextButton(onClick = {

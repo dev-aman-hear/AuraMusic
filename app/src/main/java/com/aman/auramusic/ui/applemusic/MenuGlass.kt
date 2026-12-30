@@ -72,7 +72,8 @@ internal fun Modifier.menuGlassPane(
     val config = LocalMenuConfig.current ?: LocalAuraGlassConfig.current
     val style = LocalAuraGlassStyle.current
     val radius = style.blurDp ?: 0f
-    val neutral = if (dark) Color(0xff17171c) else Color(0xfffafafc)
+    val themeTokens = com.aman.auramusic.ui.theme.engine.ThemeProvider.tokens
+    val neutral = if (dark) Color(0xff17171c) else themeTokens.elevatedSurface
     val pane = shadow(if (style.depthEffect) 24.dp else 14.dp, shape, clip = false,
         ambientColor = Color.Black.copy(.18f), spotColor = Color.Black.copy(if (dark) .38f else .22f)).clip(shape)
     if (radius <= 0f || !config.isTranslucent) return pane.background(neutral)

@@ -20,6 +20,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import com.aman.auramusic.R
@@ -2971,20 +2974,22 @@ private fun AccountSettingsPage(
     val signedIn = authState.displayName.isNotBlank() || authState.email.isNotBlank()
     val ytConnected = authState.youtubeAccessToken.isNotBlank()
     val spotifyFeed by com.aman.auramusic.spotify.SpotifyAccount.feed.collectAsState()
+    val dangerColor = androidx.compose.material3.MaterialTheme.colorScheme.error
+    val successColor = if (tokens.isDark) Color(0xFF30D158) else Color(0xFF116932)
     var confirmSignOut by remember { mutableStateOf(false) }
     var confirmYtDisconnect by remember { mutableStateOf(false) }
 
     if (confirmSignOut) {
         AlertDialog(
             onDismissRequest = { confirmSignOut = false },
-            containerColor = tokens.cardBackground,
+            containerColor = tokens.dialogBackground,
             titleContentColor = tokens.primaryText,
             textContentColor = tokens.secondaryText,
             title = { Text("Sign out?") },
             text = { Text("You can sign back in anytime. Local songs and downloads stay on your device.") },
             confirmButton = {
                 TextButton(onClick = { confirmSignOut = false; onSignOut() }) {
-                    Text("Sign out", color = Color(0xFFFF3B30), fontWeight = FontWeight.SemiBold)
+                    Text("Sign out", color = dangerColor, fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
@@ -2995,14 +3000,14 @@ private fun AccountSettingsPage(
     if (confirmYtDisconnect) {
         AlertDialog(
             onDismissRequest = { confirmYtDisconnect = false },
-            containerColor = tokens.cardBackground,
+            containerColor = tokens.dialogBackground,
             titleContentColor = tokens.primaryText,
             textContentColor = tokens.secondaryText,
             title = { Text("Disconnect YouTube Music?") },
             text = { Text("Account sync will stop until you reconnect YouTube Music.") },
             confirmButton = {
                 TextButton(onClick = { confirmYtDisconnect = false; onDisconnectYouTube() }) {
-                    Text("Disconnect", color = Color(0xFFFF3B30), fontWeight = FontWeight.SemiBold)
+                    Text("Disconnect", color = dangerColor, fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
@@ -3049,7 +3054,7 @@ private fun AccountSettingsPage(
                             modifier = Modifier
                                 .clip(CircleShape)
                                 .background(
-                                    if (signedIn) Color(0xFF34C759).copy(alpha = 0.15f)
+                                    if (signedIn) successColor.copy(alpha = 0.15f)
                                     else tokens.accent.copy(alpha = 0.14f)
                                 )
                                 .clickable { if (!signedIn) onContinueWithGoogle() }
@@ -3057,7 +3062,7 @@ private fun AccountSettingsPage(
                         ) {
                             Text(
                                 text = if (signedIn) "Active" else "Sign in",
-                                color = if (signedIn) Color(0xFF34C759) else tokens.accent,
+                                color = if (signedIn) successColor else tokens.accent,
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -3082,11 +3087,11 @@ private fun AccountSettingsPage(
                                     .weight(1f)
                                     .height(40.dp)
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(Color(0xFFFF3B30).copy(alpha = 0.14f))
+                                    .background(dangerColor.copy(alpha = 0.14f))
                                     .clickable { confirmSignOut = true },
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text("Sign Out", color = Color(0xFFFF3B30), fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                                Text("Sign Out", color = dangerColor, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
@@ -3118,14 +3123,14 @@ private fun AccountSettingsPage(
                         modifier = Modifier
                             .clip(CircleShape)
                             .background(
-                                if (ytConnected) Color(0xFFFF3B30).copy(alpha = 0.14f)
+                                if (ytConnected) dangerColor.copy(alpha = 0.14f)
                                 else tokens.accent.copy(alpha = 0.14f)
                             )
                             .padding(horizontal = 12.dp, vertical = 6.dp)
                     ) {
                         Text(
                             text = if (ytConnected) "Remove" else "Connect",
-                            color = if (ytConnected) Color(0xFFFF3B30) else tokens.accent,
+                            color = if (ytConnected) dangerColor else tokens.accent,
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -3299,7 +3304,7 @@ private fun LibraryContentSettingsPage(
 
     if (confirm.isNotEmpty()) AlertDialog(
         onDismissRequest = { confirm = "" },
-        containerColor = tokens.cardBackground,
+        containerColor = tokens.dialogBackground,
         titleContentColor = tokens.primaryText,
         textContentColor = tokens.secondaryText,
         title = { Text("Clear $confirm cache?") },
@@ -3311,15 +3316,16 @@ private fun LibraryContentSettingsPage(
             TextButton({ confirm = "" }) { Text("Cancel", color = tokens.secondaryText) }
         }
     )
+    val dangerColor = androidx.compose.material3.MaterialTheme.colorScheme.error
     if (confirmClearDownloads) AlertDialog(
         onDismissRequest = { confirmClearDownloads = false },
-        containerColor = tokens.cardBackground,
+        containerColor = tokens.dialogBackground,
         titleContentColor = tokens.primaryText,
         textContentColor = tokens.secondaryText,
         title = { Text("Clear all downloads?") },
         text = { Text("All downloaded offline songs and queued downloads will be removed. Local device audio files stay untouched.") },
         confirmButton = {
-            TextButton({ confirmClearDownloads = false; onClearAllDownloads() }) { Text("Clear all", color = Color(0xFFFF3B30)) }
+            TextButton({ confirmClearDownloads = false; onClearAllDownloads() }) { Text("Clear all", color = dangerColor) }
         },
         dismissButton = {
             TextButton({ confirmClearDownloads = false }) { Text("Cancel", color = tokens.secondaryText) }
@@ -3328,7 +3334,7 @@ private fun LibraryContentSettingsPage(
     pendingCap?.let { nextCap ->
         AlertDialog(
             onDismissRequest = { pendingCap = null },
-            containerColor = tokens.cardBackground,
+            containerColor = tokens.dialogBackground,
             titleContentColor = tokens.primaryText,
             textContentColor = tokens.secondaryText,
             title = { Text("Lower audio cache limit?") },
@@ -3438,8 +3444,8 @@ private fun LibraryContentSettingsPage(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Clear all downloads", color = Color(0xFFFF3B30), fontSize = 15.5.sp, fontWeight = FontWeight.Medium)
-                        Text("Remove", color = Color(0xFFFF3B30).copy(alpha = 0.8f), fontSize = 13.5.sp)
+                        Text("Clear all downloads", color = dangerColor, fontSize = 15.5.sp, fontWeight = FontWeight.Medium)
+                        Text("Remove", color = dangerColor, fontSize = 13.5.sp)
                     }
                 }
             }
@@ -3502,6 +3508,10 @@ private fun LibraryContentSettingsPage(
                         },
                         valueRange = 0f..capChoices.lastIndex.toFloat(),
                         steps = capChoices.size - 2,
+                        modifier = Modifier.semantics {
+                            contentDescription = "Audio cache limit"
+                            stateDescription = if (cap == 0) "Automatic" else "$cap MB"
+                        },
                         colors = androidx.compose.material3.SliderDefaults.colors(
                             thumbColor = tokens.accent,
                             activeTrackColor = tokens.accent
@@ -3602,17 +3612,18 @@ private fun HistorySettingsPage(
         }
     }
 
+    val dangerColor = androidx.compose.material3.MaterialTheme.colorScheme.error
     if (confirmClear) {
         AlertDialog(
             onDismissRequest = { confirmClear = false },
-            containerColor = tokens.cardBackground,
+            containerColor = tokens.dialogBackground,
             titleContentColor = tokens.primaryText,
             textContentColor = tokens.secondaryText,
             title = { Text("Clear listening history?") },
             text = { Text("All ${history.size} items in Recently Played will be removed. Your saved songs and downloads stay untouched.") },
             confirmButton = {
                 TextButton(onClick = { confirmClear = false; onClearAll() }) {
-                    Text("Clear", color = Color(0xFFFF3B30), fontWeight = FontWeight.SemiBold)
+                    Text("Clear", color = dangerColor, fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
@@ -3749,12 +3760,12 @@ private fun HistorySettingsPage(
                         modifier = Modifier
                             .height(42.dp)
                             .clip(RoundedCornerShape(13.dp))
-                            .background(Color(0xFFFF3B30).copy(alpha = 0.12f))
+                            .background(dangerColor.copy(alpha = 0.12f))
                             .clickable { confirmClear = true }
                             .padding(horizontal = 14.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Rounded.DeleteOutline, "Clear history", tint = Color(0xFFFF3B30), modifier = Modifier.size(19.dp))
+                        Icon(Icons.Rounded.DeleteOutline, "Clear history", tint = dangerColor, modifier = Modifier.size(19.dp))
                     }
                 }
             }

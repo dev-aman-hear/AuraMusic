@@ -105,7 +105,7 @@ internal fun SmartPlaylistPage(
     Column(Modifier.fillMaxSize().background(colors.background).statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = leave) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = colors.primaryText) }
-            Text(current?.name ?: SMART_PLAYLISTS, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
+            Text(current?.name ?: SMART_PLAYLISTS, Modifier.weight(1f), style = ThemeProvider.typography.sectionTitle,
                 fontWeight = FontWeight.Bold, color = colors.primaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (rules != null && (current != null || rules.orEmpty().size < SMART_LIMIT)) {
                 TextButton({ editing = true }) { Text(if (current == null) "New" else "Edit", color = colors.accent) }
@@ -147,6 +147,7 @@ internal fun SmartPlaylistPage(
         editing = false
     }
     if (deleting && current != null) AlertDialog(onDismissRequest = { deleting = false },
+        containerColor = colors.dialogBackground, titleContentColor = colors.primaryText, textContentColor = colors.secondaryText,
         title = { Text("Delete ${current.name}?") }, text = { Text("Only this rule set will be deleted. Your songs and regular playlists will stay unchanged.") },
         confirmButton = { TextButton({ store(rules.orEmpty() - current); deleting = false; selected = null }) { Text("Delete") } },
         dismissButton = { TextButton({ deleting = false }) { Text("Cancel") } })
@@ -171,7 +172,10 @@ private fun SmartRuleEditor(original: SmartPlaylist?, rules: List<SmartPlaylist>
     val rule = draft.copy(name = draft.name.trim(), artist = draft.artist.trim(), album = draft.album.trim(), genre = draft.genre.trim())
     val issue = rule.problem(rules, original)
     val preview = smartMatches(library, rule.copy(name = ""), true)
-    AlertDialog(onDismissRequest = cancel, title = { Text(if (original == null) "New Smart Playlist" else "Edit rules") },
+    val dialogColors = ThemeProvider.tokens
+    AlertDialog(onDismissRequest = cancel, containerColor = dialogColors.dialogBackground,
+        titleContentColor = dialogColors.primaryText, textContentColor = dialogColors.secondaryText,
+        title = { Text(if (original == null) "New Smart Playlist" else "Edit rules") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(draft.name, { draft = draft.copy(name = it.take(60)) }, label = { Text("Name") }, singleLine = true)
@@ -250,7 +254,7 @@ private fun ForgottenFavoritesPage(
     Column(Modifier.fillMaxSize().background(colors.background).statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = colors.primaryText) }
-            Text(FORGOTTEN_FAVORITES, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
+            Text(FORGOTTEN_FAVORITES, style = ThemeProvider.typography.sectionTitle, fontWeight = FontWeight.Bold,
                 color = colors.primaryText)
         }
         val empty = when {
