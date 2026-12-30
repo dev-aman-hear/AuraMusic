@@ -65,8 +65,9 @@ object ArtworkExtractor {
     }
 }
 
-internal fun artworkSampleSize(width: Int, height: Int): Int {
+internal fun artworkSampleSize(width: Int, height: Int, maxEdge: Int = 512): Int {
+    require(maxEdge >= 2)
     var sample = 1
-    while (maxOf(width, height) > 512L * sample) sample *= 2
+    while (maxOf(width, height) > maxEdge.toLong() * sample) sample *= 2
     return sample
 }

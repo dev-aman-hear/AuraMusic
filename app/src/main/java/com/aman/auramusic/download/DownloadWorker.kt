@@ -35,11 +35,11 @@ class DownloadWorker(
         val encryptedUrl = inputData.getString(KEY_ENCRYPTED_URL).orEmpty()
         val streamUrl = inputData.getString(KEY_STREAM_URL).orEmpty()
 
-        val existing = repository.getById(songId)
-        if (existing?.statusEnum() == DownloadStatus.COMPLETED && fileManager.isLocalFilePresent(existing)) {
+        val existing = repository.getById(songId) ?: return Result.success()
+        if (existing.statusEnum() == DownloadStatus.COMPLETED && fileManager.isLocalFilePresent(existing)) {
             return Result.success()
         }
-        if (existing?.statusEnum() == DownloadStatus.PAUSED) {
+        if (existing.statusEnum() == DownloadStatus.PAUSED) {
             return Result.success()
         }
 
@@ -89,13 +89,23 @@ class DownloadWorker(
                 partFile = partFile
             )
             if (attempt.isSuccess) {
-                val expectedLength = attempt.getOrDefault(-1L)
-                val verification = fileManager.verifyDownloadedFile(partFile, expectedLength, resolved.mimeType)
+                val (expectedLength, exactLength) = attempt.getOrThrow()
+                val verification = fileManager.verifyDownloadedFile(
+                    partFile = partFile,
+                    expectedContentLength = expectedLength,
+                    fallbackMimeType = resolved.mimeType,
+                    exactLength = exactLength
+                )
                 if (verification.isFailure) {
                     fileManager.deletePartFile(songId)
                     val msg = verification.exceptionOrNull()?.localizedMessage ?: "Audio verification failed."
                     repository.updateStatus(songId, DownloadStatus.FAILED, msg)
                     return Result.failure()
+                }
+                val latest = repository.getById(songId)
+                if (isStopped || latest == null || latest.statusEnum() == DownloadStatus.PAUSED) {
+                    if (latest == null) fileManager.deletePartFile(songId)
+                    return Result.success()
                 }
                 val info = verification.getOrThrow()
                 val commit = fileManager.commitPartFile(
@@ -137,21 +147,46 @@ class DownloadWorker(
         url: String,
         fallbackMime: String,
         partFile: java.io.File
-    ): kotlin.Result<Long> {
+    ): kotlin.Result<Pair<Long, Boolean>> {
         return try {
             val existingBytes = if (partFile.exists()) partFile.length() else 0L
             val reqBuilder = Request.Builder().url(url).get()
             if (existingBytes > 0L) {
                 reqBuilder.header("Range", "bytes=$existingBytes-")
             }
-            val expectedTotal = httpClient.newCall(reqBuilder.build()).execute().use { resp ->
-                if (resp.code == 416 && partFile.exists()) {
-                    partFile.delete()
-                    error("HTTP 416 Range Not Satisfiable (cleared stale partial file)")
+            val result = httpClient.newCall(reqBuilder.build()).execute().use { resp ->
+                val bodyLen = resp.body?.contentLength() ?: -1L
+                val rangeCheck = validateContentRange(
+                    statusCode = resp.code,
+                    contentRangeHeader = resp.header("Content-Range"),
+                    bodyLength = bodyLen,
+                    requestedOffset = existingBytes
+                )
+                val append: Boolean
+                val baseOffset: Long
+                val totalExpected: Long
+                val exactLength: Boolean
+                when (rangeCheck) {
+                    is RangeCheck.Reject -> {
+                        if (partFile.exists() && (resp.code == 416 || (resp.code == 206 && existingBytes > 0L))) {
+                            partFile.delete()
+                        }
+                        error(rangeCheck.reason)
+                    }
+                    is RangeCheck.Append -> {
+                        append = true
+                        baseOffset = existingBytes
+                        totalExpected = rangeCheck.expectedTotal
+                        exactLength = rangeCheck.exactLength
+                    }
+                    is RangeCheck.Restart -> {
+                        append = false
+                        baseOffset = 0L
+                        totalExpected = rangeCheck.expectedTotal
+                        exactLength = rangeCheck.exactLength
+                    }
                 }
-                if (!resp.isSuccessful && resp.code != 206) {
-                    error("HTTP ${resp.code}")
-                }
+
                 val contentType = resp.header("Content-Type")?.lowercase().orEmpty()
                 if (contentType.contains("text/html") ||
                     contentType.contains("application/json") ||
@@ -160,12 +195,7 @@ class DownloadWorker(
                     error("Server returned $contentType instead of audio ($fallbackMime)")
                 }
 
-                val isResumed = resp.code == 206 && existingBytes > 0L
-                val append = isResumed
-                val baseOffset = if (isResumed) existingBytes else 0L
                 val body = resp.body ?: error("Empty response body")
-                val bodyLen = body.contentLength()
-                val totalExpected = if (bodyLen > 0L) baseOffset + bodyLen else -1L
 
                 var downloaded = baseOffset
                 var lastReportedPct = -1
@@ -190,9 +220,9 @@ class DownloadWorker(
                     }
                     out.flush()
                 }
-                totalExpected
+                totalExpected to exactLength
             }
-            kotlin.Result.success(expectedTotal)
+            kotlin.Result.success(result)
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {

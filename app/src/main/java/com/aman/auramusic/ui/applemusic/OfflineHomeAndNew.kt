@@ -258,6 +258,25 @@ private fun MutableList<OfflineMoodMix>.addMix(id: String, title: String, label:
     }
 }
 
+internal fun groupOfflineAlbums(tracks: List<OnlineSong>): List<OfflineAlbumGroup> {
+    val releases = tracks.groupBy { it.album.trim().ifBlank { "Unknown album" } }
+    return releases.flatMap { (title, tracksOnAlbum) ->
+        val artists = tracksOnAlbum.groupBy { it.albumArtist.orEmpty().trim().lowercase() }
+        artists.values.map { songs ->
+            val artist = songs.first().albumArtist?.trim()?.takeIf { it.isNotBlank() }
+                ?: songs.firstOrNull { it.artist.isNotBlank() }?.artist.orEmpty()
+            val ordered = if (songs.any { it.discNumber > 0 || it.trackNumber > 0 }) {
+                songs.sortedWith(compareBy<OnlineSong> { it.discNumber.coerceAtLeast(1) }
+                    .thenBy { it.trackNumber.takeIf { n -> n > 0 } ?: Int.MAX_VALUE })
+            } else songs
+            OfflineAlbumGroup(
+                if (artists.size == 1) title else "$title \u00b7 ${artist.ifBlank { "Unknown artist" }}",
+                artist, ordered.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl.orEmpty(), ordered
+            )
+        }
+    }.sortedWith(compareByDescending<OfflineAlbumGroup> { it.songs.size }.thenBy { it.title.lowercase() })
+}
+
 internal class OfflineLibraryIndex(private val offlineTracks: List<OnlineSong>, folderMap: Map<String, String>) {
     private val byId = offlineTracks.associateBy { it.id }
     private val byStream by lazy { offlineTracks.associateBy { it.streamUrl } }
@@ -271,18 +290,7 @@ internal class OfflineLibraryIndex(private val offlineTracks: List<OnlineSong>, 
         ?: song.streamUrl.takeIf { it.isNotBlank() }?.let { byStream[it] }
         ?: byKey[metadataKey(song)]
 
-    private val albums = offlineTracks
-        .groupBy { it.album.trim().ifBlank { "Unknown album" } }
-        .entries
-        .sortedWith(compareByDescending<Map.Entry<String, List<OnlineSong>>> { it.value.size }.thenBy { it.key.lowercase() })
-        .map { (title, list) ->
-            OfflineAlbumGroup(
-                title = title,
-                artist = list.firstOrNull { it.artist.isNotBlank() }?.artist.orEmpty(),
-                artworkUrl = list.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl.orEmpty(),
-                songs = list
-            )
-        }
+    private val albums = groupOfflineAlbums(offlineTracks)
 
     private val artists = buildArtistGroups(offlineTracks)
 
@@ -333,10 +341,18 @@ internal fun rememberOfflineLibrary(
     recent: List<OnlineSong>,
     playCounts: SharedPreferences
 ): OfflineLibraryData {
-    val index = remember(tracks, folderMap) { OfflineLibraryIndex(tracks, folderMap) }
-    return remember(index, liked, recent, playCounts) {
-        index.project(liked, recent) { playCounts.getInt(it, 0) }
+    var index by remember(tracks, folderMap) { mutableStateOf<OfflineLibraryIndex?>(null) }
+    androidx.compose.runtime.LaunchedEffect(tracks, folderMap) {
+        index = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { OfflineLibraryIndex(tracks, folderMap) }
     }
+    val ready = index ?: return OfflineLibraryData.Empty
+    var result by remember(ready) { mutableStateOf(OfflineLibraryData.Empty) }
+    androidx.compose.runtime.LaunchedEffect(ready, liked, recent, playCounts) {
+        result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            ready.project(liked, recent) { playCounts.getInt(it, 0) }
+        }
+    }
+    return result
 }
 
 @Composable

@@ -10,6 +10,7 @@ import android.graphics.Paint
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.net.Uri
+import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
@@ -74,11 +75,25 @@ internal enum class CardPalette(val label: String, val start: Int, val end: Int,
     DUSK("Dusk", 0xff783657.toInt(), 0xff211831.toInt()),
     TIDE("Tide", 0xff08575f.toInt(), 0xff0c172e.toInt()),
     PAPER("Paper", 0xffffebcd.toInt(), 0xffffc7b3.toInt(), 0xff3c2027.toInt()),
-    NOIR("Noir", 0xff313234.toInt(), 0xff09090a.toInt())
+    NOIR("Noir", 0xff313234.toInt(), 0xff09090a.toInt()),
+    EMBER("Ember", 0xff8a2b1c.toInt(), 0xff1e0e14.toInt()),
+    MOSS("Moss", 0xff1d4d3e.toInt(), 0xff0c1b18.toInt())
+}
+
+internal enum class CardFormat(val label: String, val widthPx: Int, val heightPx: Int) {
+    SQUARE("Square 1:1", 1600, 1600),
+    STORY("Story 9:16", 1080, 1920)
 }
 
 internal data class LyricCardSpec(
-    val title: String, val artist: String, val quote: String, val palette: CardPalette, val serif: Boolean
+    val title: String,
+    val artist: String,
+    val quote: String,
+    val palette: CardPalette,
+    val serif: Boolean,
+    val format: CardFormat = CardFormat.SQUARE,
+    val centered: Boolean = false,
+    val showBrand: Boolean = true
 ) : java.io.Serializable
 
 @Composable
@@ -127,7 +142,8 @@ internal fun LyricsStudio(song: OnlineSong, lyrics: SongLyrics?, close: () -> Un
             if (pending == null) {
                 pending = card
                 try {
-                    save.launch("Aura-lyrics.png")
+                    val suffix = if (card.format == CardFormat.STORY) "story" else "square"
+                    save.launch("Aura-lyrics-$suffix.png")
                 } catch (_: Exception) {
                     pending = null
                     notify("Could not open the file picker")
@@ -146,11 +162,14 @@ private fun CardEditor(
     val scope = rememberCoroutineScope()
     var selected by remember { mutableStateOf(if (lines.isEmpty()) emptyList<Int>() else listOf(0)) }
     var palette by remember { mutableStateOf(CardPalette.DUSK) }
+    var format by remember { mutableStateOf(CardFormat.SQUARE) }
     var serif by remember { mutableStateOf(false) }
+    var centered by remember { mutableStateOf(false) }
+    var showBrand by remember { mutableStateOf(true) }
     val quote = selected.joinToString("\n") { lines[it] }
     var sharing by remember { mutableStateOf(false) }
     val busy = sharing || saving
-    val card = LyricCardSpec(song.title.take(512), song.artist.take(512), quote, palette, serif)
+    val card = LyricCardSpec(song.title.take(512), song.artist.take(512), quote, palette, serif, format, centered, showBrand)
     var bitmap by remember(card) { mutableStateOf<Bitmap?>(null) }
     var error by remember(card) { mutableStateOf<String?>(null) }
     LaunchedEffect(card) {
@@ -203,8 +222,9 @@ private fun CardEditor(
             }
             LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 item {
+                    val ratio = format.widthPx.toFloat() / format.heightPx.toFloat()
                     Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-                        Box(Modifier.widthIn(max = 316.dp).fillMaxWidth().aspectRatio(1f)
+                        Box(Modifier.widthIn(max = if (format == CardFormat.STORY) 210.dp else 316.dp).fillMaxWidth().aspectRatio(ratio)
                             .clip(RoundedCornerShape(22.dp)).background(colors.cardBackground),
                             contentAlignment = Alignment.Center) {
                             when {
@@ -218,6 +238,11 @@ private fun CardEditor(
                 }
                 item {
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CardFormat.entries.forEach { option ->
+                            FilterChip(format == option, { format = option }, enabled = !busy, label = { Text(option.label) })
+                        }
+                    }
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         CardPalette.entries.forEach { option ->
                             FilterChip(palette == option, { palette = option }, enabled = !busy,
                                 leadingIcon = { Box(Modifier.size(16.dp).background(Color(option.start), CircleShape)) },
@@ -227,6 +252,14 @@ private fun CardEditor(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Serif lettering", Modifier.weight(1f), fontWeight = FontWeight.Medium)
                         Switch(serif, { serif = it }, enabled = !busy)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Center align text", Modifier.weight(1f), fontWeight = FontWeight.Medium)
+                        Switch(centered, { centered = it }, enabled = !busy)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Aura Music watermark", Modifier.weight(1f), fontWeight = FontWeight.Medium)
+                        Switch(showBrand, { showBrand = it }, enabled = !busy)
                     }
                     Text("Choose up to four lines", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(vertical = 8.dp))
                 }
@@ -257,28 +290,37 @@ private fun CardEditor(
 }
 
 private suspend fun renderCard(card: LyricCardSpec): Bitmap? {
-    val (title, artist, quote, palette, serif) = card
+    val (title, artist, quote, palette, serif, format, centered, showBrand) = card
     if (quote.length > 1200) return null
+    val w = format.widthPx
+    val h = format.heightPx
+    val story = format == CardFormat.STORY
+    val padX = if (story) 108 else 150
+    val contentW = w - padX * 2
+    val maxQuoteH = if (story) 1100 else 930
     val font = if (serif) Typeface.SERIF else Typeface.SANS_SERIF
+    val align = if (centered) Layout.Alignment.ALIGN_CENTER else Layout.Alignment.ALIGN_NORMAL
     fun layout(text: String, size: Float, face: Typeface, maxLines: Int = Int.MAX_VALUE): StaticLayout {
         val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             textSize = size
             typeface = face
             color = palette.ink
         }
-        val builder = StaticLayout.Builder.obtain(text, 0, text.length, paint, 1300)
-            .setLineSpacing(0f, 1.04f)
+        val builder = StaticLayout.Builder.obtain(text, 0, text.length, paint, contentW)
+            .setAlignment(align)
+            .setLineSpacing(0f, 1.06f)
         if (maxLines != Int.MAX_VALUE) builder.setMaxLines(maxLines).setEllipsize(TextUtils.TruncateAt.END)
         return builder.build()
     }
     val bold = Typeface.create(font, Typeface.BOLD)
-    val body = (116 downTo 44 step 4).asSequence().map { layout(quote, it.toFloat(), bold) }
-        .firstOrNull { it.height <= 930 } ?: return null
+    val startSize = if (story) 100 else 116
+    val body = (startSize downTo 40 step 4).asSequence().map { layout(quote, it.toFloat(), bold) }
+        .firstOrNull { it.height <= maxQuoteH } ?: return null
     currentCoroutineContext().ensureActive()
-    val image = Bitmap.createBitmap(1600, 1600, Bitmap.Config.ARGB_8888)
+    val image = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(image)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        shader = LinearGradient(0f, 0f, 1280f, 1600f, palette.start, palette.end, Shader.TileMode.CLAMP)
+        shader = LinearGradient(0f, 0f, w * 0.8f, h.toFloat(), palette.start, palette.end, Shader.TileMode.CLAMP)
     }
     canvas.drawPaint(paint)
     paint.shader = null
@@ -286,23 +328,29 @@ private suspend fun renderCard(card: LyricCardSpec): Bitmap? {
     paint.alpha = 20
     paint.style = Paint.Style.STROKE
     paint.strokeWidth = 3f
-    repeat(8) { canvas.drawCircle(1530f, 55f, 180f + it * 42f, paint) }
+    repeat(8) { canvas.drawCircle(w - 70f, 55f, 180f + it * 42f, paint) }
     paint.style = Paint.Style.FILL
     paint.alpha = 230
-    paint.typeface = Typeface.DEFAULT_BOLD
-    paint.textSize = 38f
-    paint.letterSpacing = .15f
-    canvas.drawText("AURA MUSIC", 150f, 176f, paint)
+    if (showBrand) {
+        paint.typeface = Typeface.DEFAULT_BOLD
+        paint.textSize = if (story) 32f else 38f
+        paint.letterSpacing = .15f
+        paint.textAlign = if (centered) Paint.Align.CENTER else Paint.Align.LEFT
+        canvas.drawText("AURA MUSIC", if (centered) w / 2f else padX.toFloat(), if (story) 210f else 176f, paint)
+    }
     fun draw(block: StaticLayout, y: Float) {
         canvas.save()
-        canvas.translate(150f, y)
+        canvas.translate(padX.toFloat(), y)
         block.draw(canvas)
         canvas.restore()
     }
-    draw(body, 745f - body.height / 2f)
-    canvas.drawRoundRect(150f, 1280f, 238f, 1288f, 4f, 4f, paint)
-    draw(layout(title.replace('\n', ' '), 54f, Typeface.DEFAULT_BOLD, 1), 1322f)
-    draw(layout(artist.replace('\n', ' '), 43f, Typeface.SANS_SERIF, 1), 1405f)
+    val centerY = if (story) h * 0.46f else 745f
+    draw(body, centerY - body.height / 2f)
+    val ruleY = if (story) 1530f else 1280f
+    val ruleLeft = if (centered) (w - 88f) / 2f else padX.toFloat()
+    canvas.drawRoundRect(ruleLeft, ruleY, ruleLeft + 88f, ruleY + 8f, 4f, 4f, paint)
+    draw(layout(title.replace('\n', ' '), if (story) 48f else 54f, Typeface.DEFAULT_BOLD, 1), ruleY + 42f)
+    draw(layout(artist.replace('\n', ' '), if (story) 38f else 43f, Typeface.SANS_SERIF, 1), ruleY + (if (story) 114f else 125f))
     return image
 }
 

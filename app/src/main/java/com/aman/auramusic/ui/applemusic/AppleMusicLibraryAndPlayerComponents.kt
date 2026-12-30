@@ -174,7 +174,10 @@ object AppleMusicLibraryStore {
                     bitrate = o.optString("bitrate"),
                     format = o.optString("format"),
                     extractorTier = o.optString("extractorTier"),
-                    audioCodec = o.optString("audioCodec")
+                    audioCodec = o.optString("audioCodec"),
+                    localSizeBytes = o.optLong("localSizeBytes", 0L),
+                    localDurationMs = o.optLong("localDurationMs", 0L),
+                    originalLocalTags = if (o.has("originalLocalTags")) o.optString("originalLocalTags") else null
                 )
                 ArtworkSmartCache.put("${song.title}|${song.artist}", song.artworkUrl)
                 ArtworkSmartCache.put(song.title, song.artworkUrl)

@@ -1,11 +1,11 @@
 package com.aman.auramusic.online.player
 
-import com.aman.auramusic.util.BoundedCache
 import android.content.Context
-import com.aman.auramusic.online.lyrics.model.LyricsLine
 import com.aman.auramusic.online.lyrics.model.SongLyrics
 import com.aman.auramusic.online.lyrics.network.LrclibService
+import com.aman.auramusic.online.lyrics.parser.LrcParser
 import com.aman.auramusic.online.model.OnlineSong
+import com.aman.auramusic.util.BoundedCache
 import com.google.gson.JsonParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -27,20 +27,45 @@ class LyricsManager(
 ) {
     private data class CachedLyrics(
         val lyrics: SongLyrics,
-        val expiresAtMs: Long
+        val expiresAtMs: Long,
+        val isCustom: Boolean = false
     )
 
-    private val lyricsCache = BoundedCache<String, CachedLyrics>(48)
+    private val cacheLock = Any()
+    private var lyricsCache = BoundedCache<String, CachedLyrics>(MEMORY_CACHE_CAPACITY)
+    private var cacheGeneration = 0L
 
     suspend fun getOrFetchLyrics(song: OnlineSong): SongLyrics = withContext(Dispatchers.IO) {
         val cacheKey = buildCacheKey(song)
         val now = System.currentTimeMillis()
-        lyricsCache[cacheKey]?.let { entry ->
-            if (now < entry.expiresAtMs) return@withContext entry.lyrics
-            lyricsCache.remove(cacheKey)
+        val hasInline = hasSongInlineLyrics(song)
+        val customOnDisk = !hasInline && LocalLyricsLoader.hasCustomLyrics(context, cacheKey)
+
+        val (startGeneration, cachedEntry) = synchronized(cacheLock) {
+            val entry = lyricsCache[cacheKey]
+            val fresh = if (entry != null && now >= entry.expiresAtMs) {
+                lyricsCache.remove(cacheKey)
+                null
+            } else {
+                entry
+            }
+            cacheGeneration to fresh
         }
+
+        if (cachedEntry != null && (cachedEntry.isCustom == customOnDisk || hasInline)) {
+            return@withContext cachedEntry.lyrics
+        }
+
         LocalLyricsLoader.loadLocalLyrics(context, song, cacheKey)?.let { local ->
-            lyricsCache[cacheKey] = CachedLyrics(local, now + POSITIVE_CACHE_TTL_MS)
+            synchronized(cacheLock) {
+                if (cacheGeneration == startGeneration) {
+                    lyricsCache[cacheKey] = CachedLyrics(
+                        lyrics = local,
+                        expiresAtMs = now + POSITIVE_CACHE_TTL_MS,
+                        isCustom = customOnDisk
+                    )
+                }
+            }
             return@withContext local
         }
 
@@ -56,8 +81,15 @@ class LyricsManager(
         }
 
         val ttl = if (!fetched.isEmpty) POSITIVE_CACHE_TTL_MS else NEGATIVE_CACHE_TTL_MS
-        lyricsCache[cacheKey] = CachedLyrics(fetched, now + ttl)
-        if (!fetched.isEmpty) {
+        val stored = synchronized(cacheLock) {
+            if (cacheGeneration == startGeneration) {
+                lyricsCache[cacheKey] = CachedLyrics(fetched, now + ttl, isCustom = false)
+                true
+            } else {
+                false
+            }
+        }
+        if (stored && !fetched.isEmpty) {
             LocalLyricsLoader.saveToDiskCache(context, cacheKey, fetched)
         }
         fetched
@@ -66,28 +98,108 @@ class LyricsManager(
     suspend fun getLocalLyrics(song: OnlineSong): SongLyrics? = withContext(Dispatchers.IO) {
         val cacheKey = buildCacheKey(song)
         val now = System.currentTimeMillis()
-        lyricsCache[cacheKey]?.let { entry ->
-            if (now < entry.expiresAtMs && !entry.lyrics.isEmpty) return@withContext entry.lyrics
+        val hasInline = hasSongInlineLyrics(song)
+        val customOnDisk = !hasInline && LocalLyricsLoader.hasCustomLyrics(context, cacheKey)
+
+        val (startGeneration, cachedEntry) = synchronized(cacheLock) {
+            val entry = lyricsCache[cacheKey]
+            val fresh = if (entry != null && now >= entry.expiresAtMs) {
+                lyricsCache.remove(cacheKey)
+                null
+            } else {
+                entry
+            }
+            cacheGeneration to fresh
         }
+
+        if (cachedEntry != null && !cachedEntry.lyrics.isEmpty && (cachedEntry.isCustom == customOnDisk || hasInline)) {
+            return@withContext cachedEntry.lyrics
+        }
+
         val local = LocalLyricsLoader.loadLocalLyrics(context, song, cacheKey) ?: return@withContext null
-        lyricsCache[cacheKey] = CachedLyrics(local, now + POSITIVE_CACHE_TTL_MS)
+        synchronized(cacheLock) {
+            if (cacheGeneration == startGeneration) {
+                lyricsCache[cacheKey] = CachedLyrics(
+                    lyrics = local,
+                    expiresAtMs = now + POSITIVE_CACHE_TTL_MS,
+                    isCustom = customOnDisk
+                )
+            }
+        }
         local
     }
 
     fun getCachedLyrics(song: OnlineSong): SongLyrics? {
         val key = buildCacheKey(song)
-        val entry = lyricsCache[key] ?: return null
-        if (System.currentTimeMillis() >= entry.expiresAtMs) {
-            lyricsCache.remove(key)
-            return null
+        synchronized(cacheLock) {
+            val entry = lyricsCache[key] ?: return null
+            if (System.currentTimeMillis() >= entry.expiresAtMs) {
+                lyricsCache.remove(key)
+                return null
+            }
+            return entry.lyrics
         }
-        return entry.lyrics
     }
+
+    fun invalidateSong(song: OnlineSong) {
+        val key = buildCacheKey(song)
+        synchronized(cacheLock) {
+            cacheGeneration++
+            lyricsCache.remove(key)
+        }
+    }
+
+    fun clearCache(): Long {
+        synchronized(cacheLock) {
+            cacheGeneration++
+            lyricsCache = BoundedCache(MEMORY_CACHE_CAPACITY)
+        }
+        return LocalLyricsLoader.clearDiskCache(context)
+    }
+
+    fun cacheStats(): LyricsCacheStats = LocalLyricsLoader.cacheStats(context)
+
+    fun importLocalLyrics(song: OnlineSong, rawText: String): SongLyrics? {
+        val cacheKey = buildCacheKey(song)
+        val imported = LocalLyricsLoader.importCustomLyrics(context, cacheKey, rawText) ?: return null
+        val resolved = imported.copy(
+            trackName = imported.trackName.ifBlank { song.title },
+            artistName = imported.artistName.ifBlank { song.artist },
+            durationSeconds = if (imported.durationSeconds > 0L) imported.durationSeconds else song.durationSeconds
+        )
+        synchronized(cacheLock) {
+            cacheGeneration++
+            lyricsCache[cacheKey] = CachedLyrics(
+                lyrics = resolved,
+                expiresAtMs = System.currentTimeMillis() + POSITIVE_CACHE_TTL_MS,
+                isCustom = true
+            )
+        }
+        return resolved
+    }
+
+    fun hasLocalLyrics(song: OnlineSong): Boolean =
+        LocalLyricsLoader.hasCustomLyrics(context, buildCacheKey(song))
+
+    fun removeLocalLyrics(song: OnlineSong): Boolean {
+        val removed = LocalLyricsLoader.removeCustomLyrics(context, buildCacheKey(song))
+        invalidateSong(song)
+        return removed
+    }
+
+    fun getOffsetMs(song: OnlineSong): Long =
+        LyricsSyncStore.getOffsetMs(context, buildCacheKey(song))
+
+    fun setOffsetMs(song: OnlineSong, offsetMs: Long): Long =
+        LyricsSyncStore.setOffsetMs(context, buildCacheKey(song), offsetMs)
 
     internal fun buildCacheKey(song: OnlineSong): String {
         val durationBucket = if (song.durationSeconds > 0L) (song.durationSeconds / 2L) * 2L else 0L
         return "${song.title.trim().lowercase()}::${song.artist.trim().lowercase()}::$durationBucket"
     }
+
+    private fun hasSongInlineLyrics(song: OnlineSong): Boolean =
+        song.syncedLyrics?.isEmpty == false || !song.lyrics.isNullOrBlank()
 
     private fun fetchNetEaseFallback(song: OnlineSong): SongLyrics? {
         return runCatching {
@@ -120,11 +232,18 @@ class LyricsManager(
                     ?.get("lyric")?.asString
             }?.takeIf { it.isNotBlank() } ?: return@runCatching null
 
-            val lines = parseLrcLines(rawLrc)
-            if (lines.isEmpty()) {
+            val parsed = LrcParser.parse(
+                lrcContent = rawLrc,
+                trackName = song.title,
+                artistName = song.artist,
+                durationSeconds = song.durationSeconds
+            )
+            if (parsed.isSynced) {
+                parsed
+            } else {
                 val plain = rawLrc.lines()
                     .map { it.replace(LRC_TIME_REGEX, "").trim() }
-                    .filter { it.isNotBlank() }
+                    .filter { it.isNotBlank() && !it.matches(METADATA_TAG_REGEX) }
                     .joinToString("\n")
                 if (plain.isBlank()) return@runCatching null
                 SongLyrics(
@@ -134,42 +253,14 @@ class LyricsManager(
                     isSynced = false,
                     plainLyrics = plain
                 )
-            } else {
-                SongLyrics(
-                    trackName = song.title,
-                    artistName = song.artist,
-                    durationSeconds = song.durationSeconds,
-                    lines = lines,
-                    isSynced = true
-                )
             }
         }.getOrNull()
     }
 
-    private fun parseLrcLines(lrc: String): List<LyricsLine> {
-        val result = mutableListOf<LyricsLine>()
-        for (rawLine in lrc.lines()) {
-            val match = LRC_TIME_REGEX.find(rawLine) ?: continue
-            val min = match.groupValues[1].toLongOrNull() ?: continue
-            val sec = match.groupValues[2].toLongOrNull() ?: continue
-            val frac = match.groupValues.getOrNull(3).orEmpty()
-            val ms = when (frac.length) {
-                0 -> 0L
-                1 -> (frac.toLongOrNull() ?: 0L) * 100L
-                2 -> (frac.toLongOrNull() ?: 0L) * 10L
-                else -> frac.take(3).toLongOrNull() ?: 0L
-            }
-            val startMs = min * 60_000L + sec * 1_000L + ms
-            val text = rawLine.replace(LRC_TIME_REGEX, "").trim()
-            if (text.isNotBlank()) {
-                result.add(LyricsLine(lineText = text, startMs = startMs))
-            }
-        }
-        return result.sortedBy { it.startMs }
-    }
-
     private companion object {
-        val LRC_TIME_REGEX = Regex("\\[(\\d{1,2}):(\\d{2})(?:\\.(\\d{1,3}))?]")
+        val LRC_TIME_REGEX = Regex("\\[(\\d{1,3}):([0-5]\\d)(?:\\.(\\d{1,3}))?]")
+        val METADATA_TAG_REGEX = Regex("\\[[a-zA-Z]{2,}:.*]")
+        const val MEMORY_CACHE_CAPACITY = 48
         const val POSITIVE_CACHE_TTL_MS = 24L * 60L * 60L * 1000L
         const val NEGATIVE_CACHE_TTL_MS = 15L * 60L * 1000L
     }

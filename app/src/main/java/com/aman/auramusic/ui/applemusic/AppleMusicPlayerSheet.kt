@@ -281,6 +281,7 @@ fun AppleMusicPlayerSheet(
     onSeekToLyricMs: (Long) -> Unit = {},
     lyricBlurEnabled: Boolean = true,
     lyricSize: String = "Medium",
+    lyricOffsetMs: Long = 0L,
     queueSongs: List<AppleMusicTrackUi> = emptyList(),
     applePlayhead: androidx.compose.runtime.State<Long>? = null,
     animatedArt: Boolean = true,
@@ -441,7 +442,7 @@ fun AppleMusicPlayerSheet(
             ) { page, reading ->
                 if (page == PlayerSheetMode.LYRICS) {
                     AppleMusicLyrics(lyrics, durationMs, applePlayhead?.value ?: positionMs, track.isPlaying && !track.isBuffering, lyricSize, lyricBlurEnabled, isLoadingLyrics,
-                        onSeekToLyricMs, reading, track.title, track.artist)
+                        onSeekToLyricMs, reading, track.title, track.artist, offsetMs = lyricOffsetMs)
                 } else {
                     AppleMusicQueue(queueSongs, currentQueueIndex, isShuffleEnabled, isRepeatEnabled, isRepeatOne,
                         onToggleShuffle, onToggleRepeat, onQueueItemClick, onMoveQueueItem, clearQueue, reading)
@@ -567,7 +568,8 @@ fun AppleMusicPlayerSheet(
                                     onSeekToLyricMs(ms)
                                 },
                                 lyricBlurEnabled = lyricBlurEnabled,
-                                lyricSize = lyricSize
+                                lyricSize = lyricSize,
+                                lyricOffsetMs = lyricOffsetMs
                             )
                         }
                         PlayerSheetMode.QUEUE -> SecondaryPlayerLayout(
@@ -1362,8 +1364,12 @@ fun LyricsPageContent(
     onSeekToLyricMs: (Long) -> Unit = {},
     lyricBlurEnabled: Boolean = true,
     lyricSize: String = "Medium",
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    lyricOffsetMs: Long = 0L
 ) {
+    val studio = LocalPlayerStudio.current
+    val fontStyle = resolveLyricFont(studio)
+    val motion = resolveLyricMotion(studio)
     val listState = rememberLazyListState()
     var tappedLine by remember(liveLines) { mutableIntStateOf(-1) }
     val apple = com.aman.auramusic.ui.theme.engine.ThemeProvider.tokens.preset == com.aman.auramusic.ui.theme.engine.ThemePreset.APPLE_MUSIC
@@ -1425,10 +1431,10 @@ fun LyricsPageContent(
                     itemsIndexed(liveLines) { index, line ->
                         val isActive = index == activeLine
                         val distance = if (activeLine >= 0) abs(index - activeLine).coerceIn(0, 4) else 1
-                        val blurDp = if ((!apple || synced) && !isActive && lyricBlurEnabled) (distance * 1.35f).dp else 0.dp
+                        val blurDp = if ((!apple || synced) && !isActive && lyricBlurEnabled && motion.allowBlur) (distance * 1.35f).dp else 0.dp
                         val alpha by animateFloatAsState(
                             if (isActive || (apple && !synced)) 1f else (0.44f - (distance * 0.05f)).coerceAtLeast(0.22f),
-                            tween(if (apple) AppleLyricsTokens.FOCUS_MS else 0, easing = AppleLyricsEase), label = "lyric-focus"
+                            tween(if (apple && motion.focusMs > 0) AppleLyricsTokens.FOCUS_MS else motion.focusMs, easing = AppleLyricsEase), label = "lyric-focus"
                         )
                         val lineSize = when {
                             !apple -> if (isActive) activeSp else inactiveSp
@@ -1440,6 +1446,7 @@ fun LyricsPageContent(
                             text = line,
                             color = Color.White.copy(alpha = alpha),
                             style = TextStyle(
+                                fontFamily = fontStyle.fontFamily(),
                                 fontSize = lineSize,
                                 lineHeight = lineSize * 1.22f,
                                 fontWeight = FontWeight.Bold,
@@ -1459,7 +1466,7 @@ fun LyricsPageContent(
                                 ) {
                                     tappedLine = index
                                     lyricTimestampsMs.getOrNull(index)?.let { ts ->
-                                        if (ts >= 0L) onSeekToLyricMs(ts)
+                                        if (ts >= 0L) onSeekToLyricMs((ts + lyricOffsetMs).coerceAtLeast(0L))
                                     }
                                 }
                         )

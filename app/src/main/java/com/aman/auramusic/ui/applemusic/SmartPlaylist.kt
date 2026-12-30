@@ -22,11 +22,11 @@ internal data class SmartPlaylist(
     val name: String = "", val artist: String = "", val album: String = "",
     val minSeconds: Int = 0, val maxSeconds: Int = 0, val minPlays: Int = 0,
     val likedOnly: Boolean = false, val historyOnly: Boolean = false, val offlineOnly: Boolean = false,
-    val sort: SmartSort = SmartSort.TITLE
+    val sort: SmartSort = SmartSort.TITLE, val genre: String = ""
 ) {
     fun problem(existing: List<SmartPlaylist>, original: SmartPlaylist?): String? = when {
         name.isBlank() -> "Enter a playlist name."
-        name.length > 60 || artist.length > 100 || album.length > 100 -> "Shorten the name or search text."
+        name.length > 60 || artist.length > 100 || album.length > 100 || genre.length > 100 -> "Shorten the name or search text."
         existing.any { it != original && it.name.equals(name.trim(), true) } -> "That name is already in use."
         minSeconds < 0 || maxSeconds < 0 || minPlays < 0 -> "Enter whole numbers only."
         maxSeconds != 0 && minSeconds > maxSeconds -> "Maximum duration must be at least the minimum."
@@ -36,6 +36,7 @@ internal data class SmartPlaylist(
     fun describe(): String = buildList {
         if (artist.isNotBlank()) add("Artist: $artist")
         if (album.isNotBlank()) add("Album: $album")
+        if (genre.isNotBlank()) add("Genre: $genre")
         if (likedOnly) add("Liked")
         if (historyOnly) add("In history")
         if (offlineOnly) add("On device")
@@ -110,7 +111,8 @@ internal class SmartLibrary(
                 (rule.minPlays == 0 || plays(song) >= rule.minPlays) &&
                 (rule.minSeconds == 0 || song.durationSeconds >= rule.minSeconds) &&
                 (rule.maxSeconds == 0 || song.durationSeconds in 1L..rule.maxSeconds.toLong()) &&
-                song.artist.contains(rule.artist, ignoreCase = true) && song.album.contains(rule.album, ignoreCase = true)
+                song.artist.contains(rule.artist, ignoreCase = true) && song.album.contains(rule.album, ignoreCase = true) &&
+                song.genre.orEmpty().contains(rule.genre, ignoreCase = true)
         }.sortedWith(order)
     }
 }
@@ -123,7 +125,7 @@ internal fun encodeSmartPlaylists(rules: List<SmartPlaylist>): String {
         rows.put(JSONObject().put("name", rule.name).put("artist", rule.artist).put("album", rule.album)
             .put("min", rule.minSeconds).put("max", rule.maxSeconds).put("plays", rule.minPlays)
             .put("liked", rule.likedOnly).put("history", rule.historyOnly).put("offline", rule.offlineOnly)
-            .put("sort", rule.sort.name))
+            .put("sort", rule.sort.name).put("genre", rule.genre))
     }
     return rows.toString()
 }
@@ -136,7 +138,8 @@ internal fun decodeSmartPlaylists(raw: String): List<SmartPlaylist> {
             val row = rows.getJSONObject(index)
             val rule = SmartPlaylist(row.getString("name"), row.getString("artist"), row.getString("album"),
                 row.getInt("min"), row.getInt("max"), row.getInt("plays"), row.getBoolean("liked"),
-                row.getBoolean("history"), row.getBoolean("offline"), SmartSort.valueOf(row.getString("sort")))
+                row.getBoolean("history"), row.getBoolean("offline"), SmartSort.valueOf(row.getString("sort")),
+                genre = if (row.has("genre")) row.getString("genre") else "")
             require(rule.problem(this, null) == null)
             add(rule)
         }

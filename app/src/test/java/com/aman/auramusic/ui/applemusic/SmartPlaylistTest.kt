@@ -25,6 +25,22 @@ class SmartPlaylistTest {
         assertTrue(library(favorites = emptyList()).matches(filter).isEmpty())
     }
 
+    @Test fun genreMatchesPartialTagsWithoutIncludingUntaggedTracks() {
+        val tagged = file.copy(genre = "Jazz Fusion")
+        val index = SmartLibrary(listOf(tagged), listOf(a, b), listOf(a), emptyList(), emptyMap<String, Int>(), false)
+        val filter = rule.copy(genre = "FuS")
+        assertEquals(listOf(tagged), index.matches(filter))
+        assertTrue(index.matches(filter.copy(artist = "Solo")).isEmpty())
+        assertEquals(listOf(b, tagged), index.matches(rule))
+        assertTrue(filter.describe().contains("Genre: FuS"))
+    }
+
+    @Test fun legacyRulesWithoutGenreKeepAllMatches() {
+        val raw = """[{"name":"Road trip","artist":"","album":"","min":0,"max":0,"plays":0,
+            "liked":false,"history":false,"offline":false,"sort":"TITLE"}]"""
+        assertEquals(listOf(rule), decodeSmartPlaylists(raw))
+    }
+
     @Test fun offlineFilesWinAndLocalOnlyNeverIncludesNetworkTracks() {
         assertEquals(listOf(b, c, file), library().matches(rule))
         assertEquals(listOf(file), library().matches(rule.copy(offlineOnly = true)))
@@ -69,7 +85,7 @@ class SmartPlaylistTest {
     }
 
     @Test fun savesOnlyRulesAndSupportsRenames() {
-        val edited = rule.copy(name = "Chill \"&\" more", artist = "One", album = "Two", minSeconds = 1,
+        val edited = rule.copy(name = "Chill \"&\" more", artist = "One", album = "Two", genre = "R&B", minSeconds = 1,
             maxSeconds = 360, minPlays = 2, likedOnly = true, offlineOnly = true, historyOnly = true, sort = SmartSort.PLAYS)
         assertNull(edited.problem(listOf(rule), rule))
         val raw = encodeSmartPlaylists(listOf(edited, rule))
@@ -80,6 +96,7 @@ class SmartPlaylistTest {
 
     @Test fun invalidRulesAndDuplicateNamesAreRejected() {
         assertNotNull(rule.copy(name = "  ").problem(emptyList(), null))
+        assertNotNull(rule.copy(genre = "x".repeat(101)).problem(emptyList(), null))
         assertNotNull(rule.copy(minSeconds = 12, maxSeconds = 11).problem(emptyList(), null))
         assertNotNull(rule.copy(name = " ROAD TRIP ").problem(listOf(rule), null))
         assertNull(rule.problem(listOf(rule), rule))

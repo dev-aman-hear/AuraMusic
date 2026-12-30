@@ -63,6 +63,12 @@ internal fun losslessAudio(path: String, description: String = ""): Boolean {
     return ext in codecs || description.lowercase().split(Regex("[^a-z0-9]+")).any { it in codecs }
 }
 
+internal fun decodedLossless(mime: String?, fallback: Boolean): Boolean = when (mime?.lowercase()) {
+    "audio/flac", "audio/x-flac", "audio/alac", "audio/x-alac", "audio/raw", "audio/wav", "audio/x-wav" -> true
+    "audio/mp4a-latm", "audio/aac", "audio/opus", "audio/mpeg", "audio/vorbis" -> false
+    else -> fallback
+}
+
 internal fun android.content.SharedPreferences.useEq(lossless: Boolean, prefix: String = "") =
     getBoolean(prefix + "equalizer", false) && !(lossless && getBoolean(prefix + "eq_bypass_lossless", false))
 
@@ -94,6 +100,8 @@ internal fun equalizerGainAt(bands: List<Int>, hz: Float): Float {
 }
 
 internal class StereoProcessor : BaseAudioProcessor() {
+    @Volatile var audioPro: AudioProSettings = AUDIO_PRO_OFF
+    private val proDsp = AudioProDsp()
     private class Curve(val gains: IntArray, val preamp: Float, val correction: Boolean)
     @Volatile private var curve = Curve(IntArray(EQ_BAND_FREQUENCIES_HZ.size), 0f, false)
     var preampDb: Float
@@ -169,6 +177,7 @@ internal class StereoProcessor : BaseAudioProcessor() {
             inputAudioFormat else AudioFormat.NOT_SET
 
     override fun onFlush() {
+        proDsp.reset()
         gain = 1.0
         phase = 0.0
         low.fill(0.0)
@@ -187,6 +196,8 @@ internal class StereoProcessor : BaseAudioProcessor() {
         val replay = replayScale
         val current = curve
         val sampleRate = inputAudioFormat.sampleRate
+        val pro = audioPro
+        proDsp.configure(pro, sampleRate)
         val bands = effectiveBands
         if (appliedCurve !== current || lastSampleRate != sampleRate) {
             for (i in bands.indices) {
@@ -204,7 +215,7 @@ internal class StereoProcessor : BaseAudioProcessor() {
         }
         val hasBandEq = bands.any { it != 0 }
         val legacyEq = !hasBandEq && (bass != 0 || middle != 0 || treble != 0)
-        if (replay == 1.0 && !pan && !level && !hasBandEq && !legacyEq) {
+        if (!pro.active && replay == 1.0 && !pan && !level && !hasBandEq && !legacyEq) {
             out.put(input).flip()
             gain = 1.0
             return
@@ -218,7 +229,8 @@ internal class StereoProcessor : BaseAudioProcessor() {
         val highGain = 10.0.pow(treble / 20.0)
         val a = 1 - exp(-2 * PI * 240 / inputAudioFormat.sampleRate)
         val b = 1 - exp(-2 * PI * 4000 / inputAudioFormat.sampleRate)
-        fun filtered(x: Int, channel: Int): Int {
+        fun quantize(value: Double) = if (pro.active) value else value.roundToInt().coerceIn(-32768, 32767).toDouble()
+        fun filtered(x: Int, channel: Int): Double {
             if (hasBandEq) {
                 var s = x * preamp
                 val sz1 = z1[channel]
@@ -230,19 +242,24 @@ internal class StereoProcessor : BaseAudioProcessor() {
                     sz2[i] = b2[i] * s - a2[i] * y
                     s = y
                 }
-                return s.roundToInt().coerceIn(-32768, 32767)
+                return quantize(s)
             }
-            if (!legacyEq) return if (replay == 1.0) x else (x * replay).roundToInt().coerceIn(-32768, 32767)
+            if (!legacyEq) return if (replay == 1.0) x.toDouble() else quantize(x * replay)
             low[channel] += a * (x - low[channel])
             body[channel] += b * (x - body[channel])
-            return (replay * (low[channel] * bassGain + (body[channel] - low[channel]) * midGain +
-                (x - body[channel]) * highGain)).roundToInt().coerceIn(-32768, 32767)
+            return quantize(replay * (low[channel] * bassGain + (body[channel] - low[channel]) * midGain +
+                (x - body[channel]) * highGain))
         }
         while (input.remaining() >= inputAudioFormat.bytesPerFrame) {
-            val left = filtered(input.short.toInt(), 0)
-            val right = if (stereo) filtered(input.short.toInt(), 1) else left
+            var left = filtered(input.short.toInt(), 0)
+            var right = if (stereo) filtered(input.short.toInt(), 1) else left
+            if (pro.active) {
+                proDsp.process(left / 32768.0, right / 32768.0, stereo)
+                left = (proDsp.left * 32768.0).coerceIn(-32768.0, 32767.0)
+                right = (proDsp.right * 32768.0).coerceIn(-32768.0, 32767.0)
+            }
             val peak = max(abs(left), abs(right))
-            gain = if (level) min(gain + release, min(1.0, 24000.0 / max(1, peak))) else 1.0
+            gain = if (level) min(gain + release, min(1.0, 24000.0 / max(1.0, peak))) else 1.0
             val balance = if (pan) sin(phase) * width else 0.0
             if (pan) phase = (phase + step) % (2 * PI)
             out.putShort((left * gain * (1 - max(0.0, balance))).toInt().toShort())

@@ -91,7 +91,8 @@ class PlaybackService : Service() {
     }
 
     private var isTaskRemoved = false
-    private var isInForeground = false
+    @Volatile private var isInForeground = false
+    private var detachJob: Job? = null
     private var localPlayerListener: VlcPlayerManager.PlayerListener? = null
     private var sleepTimerJob: Job? = null
     @Volatile private var sleepAtTrackEnd = false
@@ -111,27 +112,13 @@ class PlaybackService : Service() {
     private var currentOnlineDuration: Long = 0L
 
     private var wakeLock: android.os.PowerManager.WakeLock? = null
-    private var isScreenReceiverRegistered = false
-
-    private val screenReceiver = object : android.content.BroadcastReceiver() {
+    private var isRouteReceiverRegistered = false
+    private val routeReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            when (intent?.action) {
-                Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
-                    Log.d("AuraPlaybackDebug", "Screen turned on / user present, verifying playback and notification")
-                    if (isAnyPlaybackActive()) {
-                        acquireWakeLock()
-                        val activeLocal = currentSong
-                        val activeOnline = currentOnlineSong
-                        if (isOnlinePlaybackActive && activeOnline != null) {
-                            updateOnlineNotification(activeOnline, isOnlinePlaying)
-                        } else if (activeLocal != null) {
-                            startAsForeground(activeLocal, playerManager.isPlaying())
-                        }
-                    }
-                }
-                Intent.ACTION_SCREEN_OFF -> {
-                    Log.d("AuraPlaybackDebug", "Screen turned off")
-                }
+            if (intent?.action != android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY) return
+            when {
+                isOnlinePlaybackActive -> onlinePlaybackManager.pause()
+                currentSong != null -> playerManager.pauseIfOwner(VlcPlayerManager.Owner.LOCAL)
             }
         }
     }
@@ -165,9 +152,9 @@ class PlaybackService : Service() {
     }
 
     fun isAnyPlaybackActive(): Boolean {
-        val isLocalActive = !isOnlinePlaybackActive && ::playerManager.isInitialized && (playerManager.isPlaying() || playerManager.isTransitioning)
-        val isOnlineActive = isOnlinePlaybackActive && (isOnlinePlaying || (::onlinePlaybackManager.isInitialized && (onlinePlaybackManager.playbackState.value.isBuffering || onlinePlaybackManager.isTransitioning)))
-        return isLocalActive || isOnlineActive
+        if (isTaskRemoved) return false
+        if (isOnlinePlaybackActive) return ::onlinePlaybackManager.isInitialized && onlinePlaybackManager.hasActivePlaybackRequest
+        return ::playerManager.isInitialized && (playerManager.isPlaying() || playerManager.isTransitioning)
     }
 
     private fun getOnlineDisplaySong(song: OnlineSong? = currentOnlineSong): Song? {
@@ -177,6 +164,7 @@ class PlaybackService : Service() {
     }
 
     private fun setupOnlineActions() {
+        PlaybackActionRegistry.onSetPlaying = onlinePlaybackManager::setPlaying
         PlaybackActionRegistry.onPlayPause = { onlinePlaybackManager.togglePlayPause() }
         PlaybackActionRegistry.onNext = { PlaybackQueueCoordinator.playNextTrack(isManual = true) }
         PlaybackActionRegistry.onPrevious = { PlaybackQueueCoordinator.playPreviousTrack() }
@@ -193,6 +181,7 @@ class PlaybackService : Service() {
         }
 
         override fun onSongChanged(song: OnlineSong) {
+            if (isTaskRemoved) return
             Log.d("AuraPlaybackDebug", "PlaybackService onlinePlayerListener.onSongChanged: ${song.title}")
             isOnlinePlaybackActive = true
             currentSong = null
@@ -203,23 +192,17 @@ class PlaybackService : Service() {
             playerManager.pauseIfOwner(VlcPlayerManager.Owner.LOCAL)
             setupOnlineActions()
             val state = onlinePlaybackManager.playbackState.value
-            updateOnlinePlaybackState(song, state.isPlaying || state.isBuffering || onlinePlaybackManager.isTransitioning, state.currentPositionMs, currentOnlineDuration)
+            updateOnlinePlaybackState(song, onlinePlaybackManager.hasActivePlaybackRequest, state.currentPositionMs, currentOnlineDuration)
         }
 
         override fun onPlaybackStateChanged(song: OnlineSong, isPlaying: Boolean, positionMs: Long) {
+            if (isTaskRemoved || currentSong != null) return
             Log.d("AuraPlaybackDebug", "PlaybackService onlinePlayerListener.onPlaybackStateChanged: ${song.title}, isPlaying=$isPlaying, pos=$positionMs")
             isOnlinePlaybackActive = true
             currentOnlinePosition = positionMs
             setupOnlineActions()
-            updateOnlinePlaybackState(song, isPlaying = isPlaying, positionMs = positionMs, durationMs = currentOnlineDuration)
-            if (isPlaying) {
-                acquireWakeLock()
-            } else if (!isAnyPlaybackActive()) {
-                releaseWakeLock()
-            }
-            if (!isPlaying && !isAnyPlaybackActive() && isTaskRemoved) {
-                stopSelf()
-            }
+            val active = onlinePlaybackManager.hasActivePlaybackRequest
+            updateOnlinePlaybackState(song, active, positionMs, currentOnlineDuration)
         }
 
         override fun onProgressUpdate(song: OnlineSong, positionMs: Long, durationMs: Long) {
@@ -287,14 +270,13 @@ class PlaybackService : Service() {
         setupActions()
 
         try {
-            val filter = android.content.IntentFilter(Intent.ACTION_SCREEN_ON).apply {
-                addAction(Intent.ACTION_USER_PRESENT)
-                addAction(Intent.ACTION_SCREEN_OFF)
-            }
-            registerReceiver(screenReceiver, filter)
-            isScreenReceiverRegistered = true
-        } catch (e: Exception) {
-            Log.e("AuraPlaybackDebug", "Failed to register screenReceiver", e)
+            val filter = android.content.IntentFilter(android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+            androidx.core.content.ContextCompat.registerReceiver(
+                this, routeReceiver, filter, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+            isRouteReceiverRegistered = true
+        } catch (e: SecurityException) {
+            Log.e("AuraPlaybackDebug", "Failed to register audio route receiver", e)
         }
 
         serviceScope.launch {
@@ -302,6 +284,16 @@ class PlaybackService : Service() {
                 playerManager.smartAudioFocusEnabled = settings.smartAudioFocus
                 playerManager.isLyricActive = settings.lockscreenLyricsEnabled
                 notificationManager.isLyricActive = settings.lockscreenLyricsEnabled
+            }
+        }
+
+        serviceScope.launch {
+            onlinePlaybackManager.playbackState.collect { state ->
+                if (state.errorMessage == null || !isOnlinePlaybackActive || !isOnlinePlaying) return@collect
+                val song = state.currentSong ?: return@collect
+                if (currentOnlineSong?.id == song.id && currentOnlineSong?.source == song.source) {
+                    updateOnlinePlaybackState(song, false, state.currentPositionMs, state.durationMs)
+                }
             }
         }
 
@@ -336,6 +328,7 @@ class PlaybackService : Service() {
             }
 
             override fun onPlaybackState(isPlaying: Boolean) {
+                if (isTaskRemoved) return
                 Log.d("AuraPlaybackDebug", "PlaybackService onPlaybackState: isPlaying=$isPlaying, isTransitioning=${playerManager.isTransitioning}, currentSong=${currentSong?.title}")
                 if (!isOnlinePlaybackActive && !isPlaying) onlinePlaybackManager.listening.pause()
                 onlinePlaybackManager.notifyLocalPlaybackState(isPlaying)
@@ -355,9 +348,6 @@ class PlaybackService : Service() {
                             Log.d("AuraPlaybackDebug", "PlaybackService: Suppressing paused notification during transition")
                         }
                     }
-                }
-                if (!isPlaying && !isOnlinePlaybackActive && isTaskRemoved && !playerManager.isTransitioning) {
-                    stopSelf()
                 }
             }
 
@@ -443,7 +433,7 @@ class PlaybackService : Service() {
             lossless = com.aman.auramusic.online.player.losslessAudio(song.filePath, song.mimeType),
             owner = VlcPlayerManager.Owner.LOCAL
         )
-        startAsForeground(song, true)
+        startAsForeground(song, isAnyPlaybackActive())
     }
 
     fun prepare(song: Song, positionMs: Long) {
@@ -455,6 +445,7 @@ class PlaybackService : Service() {
             onlinePlaybackManager.listening.select(null)
             onlinePlaybackManager.listening.select("local_${song.id}")
         }
+        setupActions()
         currentSong = song
         playerManager.prepare(
             song.filePath,
@@ -496,8 +487,8 @@ class PlaybackService : Service() {
         positionMs: Long = 0L,
         durationMs: Long = 0L
     ) {
-        if (!isOnlinePlaybackActive) return
-        val songChanged = currentOnlineSong?.id != song.id
+        if (!isOnlinePlaybackActive || isTaskRemoved) return
+        val songChanged = currentOnlineSong?.id != song.id || currentOnlineSong?.source != song.source
         val playStateChanged = isOnlinePlaying != isPlaying
         currentOnlineSong = song
         isOnlinePlaying = isPlaying
@@ -596,7 +587,6 @@ class PlaybackService : Service() {
         cancelSleepTimer()
         if (::onlinePlaybackManager.isInitialized && isOnlinePlaybackActive) {
             onlinePlaybackManager.pause()
-            isOnlinePlaying = false
             currentOnlineSong?.let {
                 updateOnlinePlaybackState(it, isPlaying = false, positionMs = currentOnlinePosition, durationMs = currentOnlineDuration)
             }
@@ -612,24 +602,35 @@ class PlaybackService : Service() {
         Log.d("AuraPlaybackDebug", "stopOnlinePlayback called")
         isOnlinePlaybackActive = false
         currentOnlineSong = null
+        isOnlinePlaying = false
         currentOnlineDuration = 0L
         cachedOnlineLyrics = emptyList()
         currentOnlinePosition = 0L
         setupActions()
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        isInForeground = false
-        notificationManager.clear()
+        stopAsForeground(removeNotification = true)
     }
 
     private fun publishPlayback(song: Song, playing: Boolean, artwork: android.graphics.Bitmap?) {
+        if (isTaskRemoved) return
+        if (playing) {
+            detachJob?.cancel()
+            detachJob = null
+            acquireWakeLock()
+        } else if (!isAnyPlaybackActive()) {
+            releaseWakeLock()
+            if (isInForeground && detachJob?.isActive != true) {
+                detachJob = serviceScope.launch {
+                    kotlinx.coroutines.delay(10 * 60_000L)
+                    if (isInForeground && !isAnyPlaybackActive()) stopAsForeground(removeNotification = false)
+                }
+            }
+        }
         try {
             val token = playerManager.getSessionToken()
-            if (playing) {
+            if (playing && !isInForeground) {
                 promoteToForeground(notificationManager.createNotification(song, true, token, artwork))
-                acquireWakeLock()
             } else {
-                if (!isAnyPlaybackActive()) releaseWakeLock()
-                notificationManager.show(song, false, token, artwork)
+                notificationManager.show(song, playing, token, artwork)
             }
         } catch (e: RuntimeException) {
             Log.e("AuraPlaybackDebug", "Unable to publish media notification", e)
@@ -667,7 +668,7 @@ class PlaybackService : Service() {
             fastArtwork,
             lyricInfoJson = initialLyricInfo
         )
-        publishPlayback(displaySong, isPlaying || isOnlinePlaying, fastArtwork)
+        publishPlayback(displaySong, isPlaying, fastArtwork)
 
         // 2. Asynchronous high-resolution artwork & metadata update
         notificationJob = serviceScope.launch {
@@ -682,7 +683,7 @@ class PlaybackService : Service() {
             val lyricInfoJson = ColorOSLyricPayload.generateLyricInfoJson(displaySong, cachedOnlineLyrics)
             playerManager.setMetadata(displaySong.title, displaySong.artist, displaySong.album, displaySong.duration, artwork ?: fastArtwork, lyricInfoJson)
 
-            publishPlayback(displaySong, isPlaying || isOnlinePlaying, artwork ?: fastArtwork)
+            if (artwork != null && artwork !== fastArtwork) publishPlayback(displaySong, isPlaying, artwork)
 
             if (lyricInfoJson.isNotBlank()) {
                 retryJob = launch {
@@ -696,6 +697,7 @@ class PlaybackService : Service() {
     }
 
     private fun setupActions() {
+        PlaybackActionRegistry.onSetPlaying = null
         PlaybackActionRegistry.onPlayPause = { playerManager.togglePlayPause() }
         PlaybackActionRegistry.onNext = { playNext(isManual = true) }
         PlaybackActionRegistry.onPrevious = { playPrevious() }
@@ -720,11 +722,14 @@ class PlaybackService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == START_PLAYBACK) {
-            isTaskRemoved = false
+            if (isTaskRemoved) {
+                stopSelf(startId)
+                return START_NOT_STICKY
+            }
             val state = onlinePlaybackManager.playbackState.value
             val song = state.currentSong
             if (!isInForeground && currentSong == null && song != null) {
-                val active = state.isPlaying || state.isBuffering || onlinePlaybackManager.isTransitioning
+                val active = onlinePlaybackManager.hasActivePlaybackRequest
                 try {
                     promoteToForeground(notificationManager.createNotification(song.toSong(), active, playerManager.getSessionToken()))
                 } catch (e: RuntimeException) {
@@ -736,7 +741,7 @@ class PlaybackService : Service() {
                 if (!active) stopAsForeground(removeNotification = false)
             } else if (!isInForeground) {
                 val local = currentSong
-                if (local == null) stopSelf(startId) else startAsForeground(local, true)
+                if (local == null || !isAnyPlaybackActive()) stopSelf(startId) else startAsForeground(local, true)
             }
         } else if (intent != null && currentSong == null && currentOnlineSong == null) {
             onlinePlaybackManager.playbackState.value.currentSong?.let(onlinePlayerListener::onSongChanged)
@@ -748,10 +753,12 @@ class PlaybackService : Service() {
                         if (LastPlayedStore.getLastSourceType(this@PlaybackService) != LastPlayedStore.SOURCE_ONLINE) return@withContext null
                         val song = LastPlayedStore.getLastOnlineSong(this@PlaybackService) ?: return@withContext null
                         val queue = LastPlayedStore.getLastOnlineQueue(this@PlaybackService)
-                        if (queue.none { it.id == song.id }) return@withContext null
-                        Triple(song, LastPlayedStore.getLastPosition(this@PlaybackService), queue)
+                        if (com.aman.auramusic.online.util.PersistedQueue.needsLibrary(queue)) return@withContext null
+                        val restored = queue.firstOrNull { it.id == song.id && it.source == song.source }
+                            ?: return@withContext null
+                        Triple(restored, LastPlayedStore.getLastPosition(this@PlaybackService), queue)
                     }
-                    if (saved != null && currentSong == null && onlinePlaybackManager.playbackState.value.currentSong == null && !onlinePlaybackManager.isTransitioning) {
+                    if (!isTaskRemoved && saved != null && currentSong == null && onlinePlaybackManager.playbackState.value.currentSong == null && !onlinePlaybackManager.isTransitioning) {
                         onlinePlaybackManager.prepareSong(saved.first, saved.second, saved.third)
                     }
                 }
@@ -764,16 +771,9 @@ class PlaybackService : Service() {
         super.onTaskRemoved(rootIntent)
         val stopOnDismiss = getSharedPreferences("aura_playback_options", MODE_PRIVATE).getBoolean("stop", true)
         if (!stopOnDismiss) {
-            isTaskRemoved = false
-            if (isOnlinePlaybackActive && currentOnlineSong != null) {
-                val active = isOnlinePlaying ||
-                    (::onlinePlaybackManager.isInitialized &&
-                        (onlinePlaybackManager.playbackState.value.isPlaying ||
-                            onlinePlaybackManager.playbackState.value.isBuffering ||
-                            onlinePlaybackManager.isTransitioning))
-                updateOnlineNotification(currentOnlineSong!!, active)
-            } else if (currentSong != null) {
-                startAsForeground(currentSong!!, playerManager.isPlaying() || playerManager.isTransitioning)
+            if (!isInForeground && isAnyPlaybackActive()) {
+                if (isOnlinePlaybackActive) currentOnlineSong?.let { updateOnlineNotification(it, true) }
+                else currentSong?.let { startAsForeground(it, true) }
             }
             return
         }
@@ -784,9 +784,7 @@ class PlaybackService : Service() {
             onlinePlaybackManager.pause()
         }
         playerManager.pause()
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        isInForeground = false
-        notificationManager.clear()
+        stopAsForeground(removeNotification = true)
         stopSelf()
     }
 
@@ -839,7 +837,7 @@ class PlaybackService : Service() {
             val lyricInfoJson = ColorOSLyricPayload.generateLyricInfoJson(song, lyrics)
             playerManager.setMetadata(song.title, song.artist, song.album, song.duration, artwork ?: fastArtwork, lyricInfoJson)
 
-            publishPlayback(song, isPlaying, artwork ?: fastArtwork)
+            if (artwork != null && artwork !== fastArtwork) publishPlayback(song, isPlaying, artwork)
 
             if (lyricInfoJson.isNotBlank()) {
                 retryJob = launch {
@@ -867,9 +865,16 @@ class PlaybackService : Service() {
 
     fun stopAsForeground(removeNotification: Boolean) {
         Log.d("AuraPlaybackDebug", "stopAsForeground called: removeNotification=$removeNotification")
+        detachJob?.cancel()
+        detachJob = null
+        if (removeNotification) {
+            retryJob?.cancel()
+            notificationJob?.cancel()
+        }
         releaseWakeLock()
         stopForeground(if (removeNotification) STOP_FOREGROUND_REMOVE else STOP_FOREGROUND_DETACH)
         isInForeground = false
+        if (removeNotification) notificationManager.clear()
     }
 
     override fun onTrimMemory(level: Int) {
@@ -880,9 +885,9 @@ class PlaybackService : Service() {
     override fun onDestroy() {
         cancelSleepTimer()
         Log.d("AuraPlaybackDebug", "PlaybackService onDestroy called")
-        if (isScreenReceiverRegistered) {
-            runCatching { unregisterReceiver(screenReceiver) }
-            isScreenReceiverRegistered = false
+        if (isRouteReceiverRegistered) {
+            runCatching { unregisterReceiver(routeReceiver) }
+            isRouteReceiverRegistered = false
         }
         releaseWakeLock()
         notificationJob?.cancel()
@@ -898,6 +903,7 @@ class PlaybackService : Service() {
             OnlinePlaybackManagerHolder.releaseIfCreated()
         }
         if (currentInstance == this) {
+            PlaybackActionRegistry.onSetPlaying = null
             PlaybackActionRegistry.onPlayPause = null
             PlaybackActionRegistry.onNext = null
             PlaybackActionRegistry.onPrevious = null

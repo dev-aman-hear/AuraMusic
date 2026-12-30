@@ -26,7 +26,10 @@ class PlaybackNotificationManager(private val context: Context) {
     private val notificationManager = NotificationManagerCompat.from(context)
     var isLyricActive: Boolean = true
 
-    fun ensureChannel() {
+    private var channelReady = false
+
+    private fun ensureChannel() {
+        if (channelReady) return
         val channel = NotificationChannel(
             CHANNEL_ID,
             context.getString(R.string.playback_channel_name),
@@ -36,7 +39,9 @@ class PlaybackNotificationManager(private val context: Context) {
             lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
             setShowBadge(false)
         }
-        context.getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        manager.createNotificationChannel(channel)
+        channelReady = true
     }
 
     fun show(
@@ -46,8 +51,11 @@ class PlaybackNotificationManager(private val context: Context) {
         customArtwork: Bitmap? = null,
         isLyricEnabled: Boolean = isLyricActive
     ) {
-        if (androidx.core.app.ActivityCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            notificationManager.notify(NOTIFICATION_ID, createNotification(song, isPlaying, sessionToken, customArtwork, isLyricEnabled))
+        val mediaNotification = createNotification(song, isPlaying, sessionToken, customArtwork, isLyricEnabled)
+        try {
+            notificationManager.notify(NOTIFICATION_ID, mediaNotification)
+        } catch (e: SecurityException) {
+            android.util.Log.w("AuraPlaybackDebug", "Media session notification unavailable", e)
         }
     }
 

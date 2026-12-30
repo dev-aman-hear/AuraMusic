@@ -44,7 +44,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import java.util.Date
 
-internal enum class VisualMode { AMBIENT, CARDS }
+internal enum class VisualMode { AMBIENT, CARDS, KARAOKE }
 
 internal fun ambientLyric(lyrics: SongLyrics?, position: Long): String? {
     if (lyrics == null || !lyrics.isSynced) return null
@@ -72,21 +72,43 @@ internal fun ambientShift(minute: Long): Pair<Int, Int> {
 internal fun VisualPlayer(
     mode: VisualMode, song: OnlineSong, lyrics: SongLyrics?, ticks: State<PlaybackState>,
     playing: Boolean, toggle: () -> Unit, previous: () -> Unit, next: () -> Unit,
+    offsetMs: Long = 0L, onOffsetChange: (Long) -> Unit = {},
     change: (VisualMode?) -> Unit
 ) {
     var fromAmbient by rememberSaveable { mutableStateOf(false) }
+    var fromKaraoke by rememberSaveable { mutableStateOf(false) }
     val close = {
-        if (mode == VisualMode.CARDS && fromAmbient) {
-            fromAmbient = false
-            change(VisualMode.AMBIENT)
-        } else change(null)
+        when {
+            mode == VisualMode.CARDS && fromKaraoke -> {
+                fromKaraoke = false
+                change(VisualMode.KARAOKE)
+            }
+            mode == VisualMode.CARDS && fromAmbient -> {
+                fromAmbient = false
+                change(VisualMode.AMBIENT)
+            }
+            else -> change(null)
+        }
     }
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false,
-        decorFitsSystemWindows = false, dismissOnBackPress = mode != VisualMode.CARDS, dismissOnClickOutside = false)) {
-        if (mode == VisualMode.CARDS) {
-            LyricsStudio(song, lyrics, close)
-        } else {
-            AmbientPlayer(song, lyrics, ticks, playing, toggle, previous, next,
+        decorFitsSystemWindows = false, dismissOnBackPress = mode == VisualMode.AMBIENT, dismissOnClickOutside = false)) {
+        when (mode) {
+            VisualMode.CARDS -> LyricsStudio(song, lyrics, close)
+            VisualMode.KARAOKE -> KaraokePlayer(
+                song = song,
+                lyrics = lyrics,
+                ticks = ticks,
+                playing = playing,
+                offsetMs = offsetMs,
+                onOffsetChange = onOffsetChange,
+                onTogglePlay = toggle,
+                onPrevious = previous,
+                onNext = next,
+                onOpenCards = { fromKaraoke = true; change(VisualMode.CARDS) },
+                onClose = close
+            )
+            VisualMode.AMBIENT -> AmbientPlayer(song, lyrics, ticks, playing, toggle, previous, next,
+                offsetMs = offsetMs,
                 cards = { fromAmbient = true; change(VisualMode.CARDS) }, close = close)
         }
     }
@@ -95,7 +117,8 @@ internal fun VisualPlayer(
 @Composable
 private fun AmbientPlayer(
     song: OnlineSong, lyrics: SongLyrics?, ticks: State<PlaybackState>, playing: Boolean,
-    toggle: () -> Unit, previous: () -> Unit, next: () -> Unit, cards: () -> Unit, close: () -> Unit
+    toggle: () -> Unit, previous: () -> Unit, next: () -> Unit,
+    offsetMs: Long = 0L, cards: () -> Unit, close: () -> Unit
 ) {
     val context = LocalContext.current
     val prefs = remember(context) { context.getSharedPreferences("aura_playback_options", Context.MODE_PRIVATE) }
@@ -145,11 +168,11 @@ private fun AmbientPlayer(
         Modifier.background(Brush.verticalGradient(listOf(palette.topBg, palette.midBg, palette.bottomBg)))
             .background(Color.Black.copy(alpha = .43f))
     }
-    val currentLine by remember(lyrics, ticks, showLyrics, song.id, song.source) {
+    val currentLine by remember(lyrics, ticks, showLyrics, song.id, song.source, offsetMs) {
         derivedStateOf {
             val tick = ticks.value
             if (showLyrics && tick.currentSong?.id == song.id && tick.currentSong.source == song.source)
-                ambientLyric(lyrics, tick.currentPositionMs) else null
+                ambientLyric(lyrics, com.aman.auramusic.online.player.LyricsOffsets.effectivePositionMs(tick.currentPositionMs, offsetMs)) else null
         }
     }
     BoxWithConstraints(Modifier.fillMaxSize().then(backdrop).clickable(

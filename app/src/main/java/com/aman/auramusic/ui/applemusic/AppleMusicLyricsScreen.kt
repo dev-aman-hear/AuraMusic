@@ -201,7 +201,7 @@ private fun rememberAppleLyricsTextKit(
     showTranslation: Boolean,
     animations: Boolean
 ): AppleLyricsTextKit {
-    val fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif
+    val fontFamily = resolveLyricFont(LocalPlayerStudio.current).fontFamily()
     val fontKey = LocalFontFamilyResolver.current.resolve(fontFamily, FontWeight.Bold).value
     val measurer = rememberTextMeasurer(cacheSize = 0)
     val main = remember(fontFamily, settings.size) {
@@ -217,7 +217,10 @@ private fun rememberAppleLyricsTextKit(
             textDirection = TextDirection.Content
         )
     }
-    return remember(main, static, measurer, fontKey, settings, showTranslation, animations) {
+    val studio = LocalPlayerStudio.current
+    val wordSweepEnabled = resolveLyricWordSweep(studio)
+    val motionEnabled = resolveLyricMotion(studio) != LyricMotionStyle.REDUCED
+    return remember(main, static, measurer, fontKey, settings, showTranslation, animations, wordSweepEnabled, motionEnabled) {
         AppleLyricsTextKit(
             main = main,
             background = main.copy(fontSize = AppleLyricsTokens.backgroundTextSize),
@@ -226,8 +229,8 @@ private fun rememberAppleLyricsTextKit(
             measurer = measurer,
             fontFamily = fontFamily,
             fontKey = fontKey,
-            karaoke = settings.progressiveKaraokeEnabled,
-            animations = animations,
+            karaoke = settings.progressiveKaraokeEnabled && wordSweepEnabled,
+            animations = animations && motionEnabled,
             showTranslation = showTranslation,
             romanization = settings.romanizationEnabled,
             showOriginal = settings.showOriginalLyrics

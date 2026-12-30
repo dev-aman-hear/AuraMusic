@@ -17,6 +17,7 @@ import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -42,6 +43,7 @@ internal fun SmartPlaylistShortcut(title: String, open: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick = open).padding(horizontal = 20.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Icon(when (title) {
+            LIBRARY_EXPLORER -> Icons.Rounded.Folder
             FORGOTTEN_FAVORITES -> Icons.Rounded.History
             PLAYLIST_TOOLS -> Icons.AutoMirrored.Rounded.QueueMusic
             else -> Icons.Rounded.AutoAwesome
@@ -166,7 +168,7 @@ private fun smartMatches(library: SmartLibrary?, rule: SmartPlaylist, preview: B
 private fun SmartRuleEditor(original: SmartPlaylist?, rules: List<SmartPlaylist>, library: SmartLibrary?, localOnly: Boolean,
     cancel: () -> Unit, save: (SmartPlaylist) -> Unit) {
     var draft by remember { mutableStateOf(original ?: SmartPlaylist()) }
-    val rule = draft.copy(name = draft.name.trim(), artist = draft.artist.trim(), album = draft.album.trim())
+    val rule = draft.copy(name = draft.name.trim(), artist = draft.artist.trim(), album = draft.album.trim(), genre = draft.genre.trim())
     val issue = rule.problem(rules, original)
     val preview = smartMatches(library, rule.copy(name = ""), true)
     AlertDialog(onDismissRequest = cancel, title = { Text(if (original == null) "New Smart Playlist" else "Edit rules") },
@@ -177,6 +179,7 @@ private fun SmartRuleEditor(original: SmartPlaylist?, rules: List<SmartPlaylist>
                     style = MaterialTheme.typography.bodySmall)
                 OutlinedTextField(draft.artist, { draft = draft.copy(artist = it.take(100)) }, label = { Text("Artist contains") }, singleLine = true)
                 OutlinedTextField(draft.album, { draft = draft.copy(album = it.take(100)) }, label = { Text("Album contains") }, singleLine = true)
+                OutlinedTextField(draft.genre, { draft = draft.copy(genre = it.take(100)) }, label = { Text("Genre contains") }, singleLine = true)
                 RuleNumber("Minimum seconds", draft.minSeconds) { draft = draft.copy(minSeconds = it) }
                 RuleNumber("Maximum seconds", draft.maxSeconds) { draft = draft.copy(maxSeconds = it) }
                 RuleNumber("Minimum plays", draft.minPlays) { draft = draft.copy(minPlays = it) }

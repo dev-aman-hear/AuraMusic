@@ -36,8 +36,13 @@ private val lyricEase = CubicBezierEasing(.41f, 0f, .12f, .99f)
 @Composable
 internal fun AppleMusicLyrics(
     lyrics: SongLyrics?, duration: Long, position: Long, playing: Boolean, size: String, blur: Boolean, loading: Boolean,
-    seek: (Long) -> Unit, reading: (Boolean) -> Unit, title: String, artist: String
+    seek: (Long) -> Unit, reading: (Boolean) -> Unit, title: String, artist: String,
+    offsetMs: Long = 0L
 ) {
+    val studio = LocalPlayerStudio.current
+    val fontStyle = resolveLyricFont(studio)
+    val motion = resolveLyricMotion(studio)
+    val wordSweepEnabled = resolveLyricWordSweep(studio)
     val sourceLines = remember(lyrics, duration) {
         val source = lyrics?.appleLines(duration).orEmpty().filter { it.text.isNotBlank() }
         buildList {
@@ -75,7 +80,8 @@ internal fun AppleMusicLyrics(
         return
     }
     val synced = lyrics?.isSynced == true && lyrics.lines.isNotEmpty()
-    val clock = rememberLyricClock(position, playing && synced && rememberIsForeground(), lyrics)
+    val adjustedPosition = com.aman.auramusic.online.player.LyricsOffsets.effectivePositionMs(position, offsetMs)
+    val clock = rememberLyricClock(adjustedPosition, playing && synced && rememberIsForeground(), lyrics)
     val focus by remember(lines, synced, clock) {
         derivedStateOf { if (synced) lyricFocus(lines, clock.longValue) else -1 }
     }
@@ -141,26 +147,27 @@ internal fun AppleMusicLyrics(
                 val clear = manual || !synced || focus < 0
                 val distance = abs(index - focus)
                 val radius by animateFloatAsState(
-                    if (clear || active || !blur) 0f else lyricBlur[distance.coerceAtMost(lyricBlur.lastIndex)],
-                    tween(400, easing = lyricEase), label = "lyric-blur")
+                    if (clear || active || !blur || !motion.allowBlur) 0f else lyricBlur[distance.coerceAtMost(lyricBlur.lastIndex)],
+                    tween(motion.focusMs, easing = lyricEase), label = "lyric-blur")
                 val opacity by animateFloatAsState(when {
                     !synced -> .95f
                     active -> 1f
                     clear -> .8f
                     else -> lyricInk[distance.coerceAtMost(lyricInk.lastIndex)]
-                }, tween(400, easing = lyricEase), label = "lyric-ink")
+                }, tween(motion.focusMs, easing = lyricEase), label = "lyric-ink")
                 val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
                 val pressed by interaction.collectIsPressedAsState()
                 val scale by animateFloatAsState(when {
+                    !motion.allowScale -> 1f
                     pressed -> .96f
                     active -> 1f
                     else -> .98f
-                }, tween(if (pressed) 120 else 400, easing = lyricEase), label = "lyric-focus")
-                var layout by remember(line.text) { mutableStateOf<TextLayoutResult?>(null) }
+                }, tween(if (pressed) 120 else motion.focusMs, easing = lyricEase), label = "lyric-focus")
+                var layout by remember(line.text, fontStyle) { mutableStateOf<TextLayoutResult?>(null) }
                 Text(line.text, Modifier.fillMaxWidth().clickable(interactionSource = interaction, indication = null, enabled = synced) {
                     manual = false
                     reading(false)
-                    seek(line.startMs)
+                    seek((line.startMs + offsetMs).coerceAtLeast(0L))
                 }.padding(start = if (right) 74.dp else 30.dp, end = if (duet && !right && !shared) 74.dp else 30.dp,
                     top = 10.dp, bottom = 10.dp)
                     .then(if (radius > 0f) Modifier.blur(radius.dp, BlurredEdgeTreatment.Unbounded) else Modifier)
@@ -176,14 +183,14 @@ internal fun AppleMusicLyrics(
                     scaleX = scale
                     scaleY = scale
                     transformOrigin = TransformOrigin(if (shared) .5f else if (right) 1f else 0f, .5f)
-                }.then(if (active && !manual) Modifier.wordSweep(line, layout, clock) else Modifier),
+                }.then(if (active && !manual && wordSweepEnabled) Modifier.wordSweep(line, layout, clock) else Modifier),
                     textAlign = when {
                         shared -> androidx.compose.ui.text.style.TextAlign.Center
                         right -> androidx.compose.ui.text.style.TextAlign.Right
                         duet -> androidx.compose.ui.text.style.TextAlign.Left
                         else -> androidx.compose.ui.text.style.TextAlign.Start
                     },
-                    onTextLayout = { layout = it }, fontSize = font.sp, lineHeight = (font * (if (synced) 41f / 34 else 38f / 30)).sp,
+                    onTextLayout = { layout = it }, fontFamily = fontStyle.fontFamily(), fontSize = font.sp, lineHeight = (font * (if (synced) 41f / 34 else 38f / 30)).sp,
                     fontWeight = FontWeight.ExtraBold, color = Color.White)
             }
         }

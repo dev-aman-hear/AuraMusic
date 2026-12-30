@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-1.2.0-informational?style=flat-square" alt="Version 1.2.0" />
+  <img src="https://img.shields.io/badge/Version-1.3.0-informational?style=flat-square" alt="Version 1.3.0" />
   <img src="https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-success?style=flat-square" alt="Android 8.0 and newer" />
   <img src="https://img.shields.io/badge/Kotlin-2.0.21-blueviolet?style=flat-square" alt="Kotlin 2.0.21" />
   <img src="https://img.shields.io/badge/UI-Jetpack%20Compose-4285F4?style=flat-square" alt="Jetpack Compose" />
@@ -23,6 +23,18 @@
 ## Overview
 
 Aura Music plays your local library and supported online tracks in one Android app. Choose an Aura Music, Apple Music, Spotify or YouTube Music layout, customize the player and navigation bar, and follow synchronized lyrics while you listen. The layouts change how the app looks; they do not provide access to a streaming subscription.
+
+## What's new in 1.3.0 (in development)
+
+- **Playback:** Aura retries interrupted direct streams, remembers a window of up to 100 queue entries and pauses when headphones disconnect.
+- **Library:** Device tracks and offline collections are indexed in the background. Smart Match can prefer matching local files before streaming.
+- **Audio:** A–B repeat, per-device equalizer settings, AutoEQ and ReplayGain are available in the player and audio settings.
+
+**Library Explorer:** Open Library → Library Explorer to browse folders, albums, genres, years and composers or review possible duplicates. Edit changes track details and artwork inside Aura only. Reset restores the original view. Scans reuse unchanged MediaStore rows where supported. When a file moves, Aura can reconnect a saved reference if its size, duration, original tags and format uniquely match a visible track. Hidden and ambiguous matches are skipped. File-specific edits do not transfer to replacement files. Smart Playlists support genre filters.
+
+**Audio Pro:** In Audio → Equalizer, enable Audio Pro to layer five parametric filters and bass/treble shelves over the existing EQ. Left/right levels, width and low-frequency crossfeed apply to stereo only. The linked peak limiter is on by default when Audio Pro is enabled. These global settings can be exported and imported as a small JSON preset; they do not replace per-device EQ or AutoEQ profiles.
+
+Audio Pro requires compatible Media3 or VLC PCM playback. Lossless EQ bypass also bypasses Audio Pro. Embedded players and native VLC output do not run this processing. Signal path shows the app’s output format where available; device capabilities do not guarantee the hardware is playing at that format.
 
 ## What's new in 1.2.0
 
@@ -97,7 +109,7 @@ See [PARTY_MODE.md](PARTY_MODE.md) for the protocol, backend contract, configura
 
 ## Build and install
 
-The `auraRelease` variant is **1.2.0** (version code **22**), package `com.aman.auramusic`. It supports Android 8.0 (API 26) and newer and targets API 36. The debug package adds `.debug`, so it can coexist with the release app.
+The `auraRelease` variant is **1.3.0** (version code **23**), package `com.aman.auramusic`. It supports Android 8.0 (API 26) and newer and targets API 36. The debug package adds `.debug`, so it can coexist with the release app.
 
 ### Requirements
 
@@ -206,5 +218,5 @@ Please remove personal information, access tokens, signing credentials, and priv
 ---
 
 <p align="center">
-  <sub>Aura Music · Version 1.2.0</sub>
+  <sub>Aura Music · Version 1.3.0</sub>
 </p>

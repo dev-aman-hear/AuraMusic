@@ -19,7 +19,14 @@ data class OnlineSong(
     val audioCodec: String = "AAC (320k)",
     val year: String = "",
     val lyrics: String? = null,
-    val syncedLyrics: SongLyrics? = null
+    val syncedLyrics: SongLyrics? = null,
+    val genre: String? = null,
+    val localSizeBytes: Long = 0L,
+    val localDurationMs: Long = 0L,
+    val originalLocalTags: String? = null,
+    val albumArtist: String? = null,
+    val discNumber: Int = 0,
+    val trackNumber: Int = 0
 ) {
     val durationFormatted: String
         get() {

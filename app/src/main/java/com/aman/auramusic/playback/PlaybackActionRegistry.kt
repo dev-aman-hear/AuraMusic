@@ -5,6 +5,7 @@ enum class RepeatMode {
 }
 
 object PlaybackActionRegistry {
+    var onSetPlaying: ((Boolean) -> Unit)? = null
     var onPlayPause: (() -> Unit)? = null
     var onNext: (() -> Unit)? = null
     var onPrevious: (() -> Unit)? = null

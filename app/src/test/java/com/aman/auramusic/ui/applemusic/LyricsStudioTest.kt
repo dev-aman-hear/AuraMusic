@@ -10,6 +10,19 @@ import java.io.ObjectInputStream
 import java.io.ObjectOutputStream
 
 class LyricsStudioTest {
+    @Test fun storyFormatAndNewPalettesRoundTrip() {
+        val story = LyricCardSpec("Track", "Singer", "Line 1\nLine 2", CardPalette.EMBER, false, CardFormat.STORY, centered = true, showBrand = false)
+        val moss = story.copy(palette = CardPalette.MOSS, format = CardFormat.SQUARE, showBrand = true)
+        for (spec in listOf(story, moss)) {
+            val bytes = ByteArrayOutputStream()
+            ObjectOutputStream(bytes).use { it.writeObject(spec) }
+            val restored = ObjectInputStream(bytes.toByteArray().inputStream()).use { it.readObject() }
+            assertEquals(spec, restored)
+        }
+        assertEquals(1080, CardFormat.STORY.widthPx)
+        assertEquals(1920, CardFormat.STORY.heightPx)
+    }
+
     @Test fun pendingCardRestoresOriginalMetadataAndStyleAfterTrackChange() {
         val original = LyricCardSpec("Fixture 1", "Artist A", "A\nB", CardPalette.PAPER, true)
         val bytes = ByteArrayOutputStream()

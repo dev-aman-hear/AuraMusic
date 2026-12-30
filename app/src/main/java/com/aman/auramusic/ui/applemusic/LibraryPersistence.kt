@@ -17,6 +17,11 @@ internal fun encodeLibrarySong(s: OnlineSong): String = JSONObject().apply {
     put("format", s.format)
     put("extractorTier", s.extractorTier)
     put("audioCodec", s.audioCodec)
+    if (s.localSizeBytes > 0 && s.localDurationMs > 0) {
+        put("localSizeBytes", s.localSizeBytes)
+        put("localDurationMs", s.localDurationMs)
+        s.originalLocalTags?.let { put("originalLocalTags", it) }
+    }
 }.toString()
 
 internal data class RecentHistory(

@@ -423,6 +423,7 @@ class PlayerViewModel @Inject constructor(
     private fun performRestore(songs: List<Song>) {
         viewModelScope.launch(Dispatchers.IO) {
             val context = getApplication<Application>()
+            if (!LastPlayedStore.isQueuePersistent(context)) return@launch
             val lastSource = LastPlayedStore.getLastSourceType(context)
             if (lastSource == LastPlayedStore.SOURCE_ONLINE) {
                 // Online song was played last, do not restore offline song!
@@ -437,13 +438,16 @@ class PlayerViewModel @Inject constructor(
                 if (song != null) {
                     viewModelScope.launch(Dispatchers.Main) {
                         val pm = playerManager ?: return@launch
-                        if (currentSong != null) return@launch // Double check
+                        val service = playbackService ?: return@launch
+                        if (currentSong != null || service.currentSong != null || service.isOnlinePlaybackActive ||
+                            pm.isPlaying() || pm.isTransitioning || !LastPlayedStore.isQueuePersistent(context)
+                        ) return@launch
                         
                         currentSong = song
                         currentSongId = song.id
                         currentPosition = lastPos
                         duration = song.duration
-                        playbackService?.prepare(song, lastPos)
+                        service.prepare(song, lastPos)
                         
                         viewModelScope.launch {
                             val manager = notificationManager ?: return@launch

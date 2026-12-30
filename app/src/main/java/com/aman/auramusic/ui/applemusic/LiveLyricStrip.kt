@@ -57,7 +57,8 @@ internal fun LiveLyricStrip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     sampleBackdrop: Boolean = true,
-    isDockCollapsed: Boolean = false
+    isDockCollapsed: Boolean = false,
+    offsetMs: Long = 0L
 ) {
     val studio = LocalPlayerStudio.current
     if (!studio.flag("lyricStrip.enabled", false)) return
@@ -73,7 +74,9 @@ internal fun LiveLyricStrip(
         if (hideWhenEmpty) return
     }
 
-    val activeIndex = syncedLines.activeLyricIndex(positionMs + 120L)
+    val activeIndex = syncedLines.activeLyricIndex(
+        com.aman.auramusic.online.player.LyricsOffsets.effectivePositionMs(positionMs + 120L, offsetMs)
+    )
     val activeLine = if (activeIndex in syncedLines.indices) syncedLines[activeIndex] else null
     val currentText = activeLine?.lineText ?: "No synced lyrics"
     val nextText = if (showNextLine && activeIndex >= 0 && activeIndex + 1 < syncedLines.size) {
@@ -132,7 +135,12 @@ internal fun LiveLyricStrip(
         )
         Column(modifier = Modifier.weight(1f)) {
             if (activeLine != null && activeLine.words.isNotEmpty()) {
-                val wordText = buildWordSweepText(activeLine, positionMs, primaryColor, secondaryColor)
+                val wordText = buildWordSweepText(
+                    activeLine,
+                    com.aman.auramusic.online.player.LyricsOffsets.effectivePositionMs(positionMs, offsetMs),
+                    primaryColor,
+                    secondaryColor
+                )
                 Text(
                     text = wordText,
                     fontSize = 13.sp,
