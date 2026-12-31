@@ -119,7 +119,7 @@ object AuraBackupValidator {
                 else -> true
             }
             "aura_player_studio" -> when (key) {
-                "hidden" -> value is TypedPrefValue.StringSetValue
+                "hidden", "selectedFolders" -> value is TypedPrefValue.StringSetValue
                 "pinnedFolder" -> value is TypedPrefValue.StringValue
                 else -> value is TypedPrefValue.IntValue
             }
@@ -245,10 +245,11 @@ object AuraBackupValidator {
         }
         if (BackupSection.APPEARANCE in envelope.includedSections) {
             val studio = envelope.appearance?.playerStudioPrefs.orEmpty()
+            val hasSelected = (studio["selectedFolders"] as? TypedPrefValue.StringSetValue)?.value?.isNotEmpty() == true
             val hasHidden = (studio["hidden"] as? TypedPrefValue.StringSetValue)?.value?.isNotEmpty() == true
             val hasPinned = (studio["pinnedFolder"] as? TypedPrefValue.StringValue)?.value?.isNotBlank() == true
-            if (hasHidden || hasPinned) {
-                add("Hidden folders and pinned folder paths from Player Studio are device-specific.")
+            if (hasSelected || hasHidden || hasPinned) {
+                add("Folder selection and pinned folder paths from Player Studio are device-specific.")
             }
         }
         if (BackupSection.LOCAL_TAGS in envelope.includedSections && !envelope.localTags.isNullOrEmpty()) {

@@ -1033,7 +1033,7 @@ private fun OfflineEmptyStateCard(
         Icon(Icons.Rounded.LibraryMusic, null, tint = t.accent, modifier = Modifier.size(36.dp))
         Text("No offline songs yet", color = t.primaryText, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
         Text(
-            "Scan your device or enable visible folders in Settings to fill Home, New, Library, and Search offline.",
+            "Scan your device and select folders in Settings → Audio folders to fill Home, New, Library, and Search offline.",
             color = t.secondaryText,
             fontSize = 13.sp,
             textAlign = TextAlign.Center

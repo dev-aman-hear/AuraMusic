@@ -56,8 +56,11 @@ internal fun Song.withTagFields(fields: Map<TagField, String>): Song {
     )
 }
 
-internal fun Song.canEditTags(hidden: Set<String>) = !isOnline && id > 0 &&
-    uri == "content://media/external/audio/media/$id" && audioFolder(filePath) !in hidden
+internal fun Song.canEditTags(selection: AudioFolderSelection) = !isOnline && id > 0 &&
+    uri == "content://media/external/audio/media/$id" && selection.isVisible(audioFolder(filePath))
+
+internal fun Song.canEditTags(hidden: Set<String>) =
+    canEditTags(AudioFolderSelection(paths = hidden, legacyExclusionMode = true))
 
 internal fun Song.tagIdentity() = "$uri|$dateAdded|$duration|$sizeBytes|$modifiedSeconds|$filePath"
 
@@ -65,12 +68,12 @@ private val editLock = Mutex()
 internal suspend fun <T> withLocalTagEditLock(block: suspend () -> T): T = editLock.withLock { block() }
 private val coverName = Regex("[0-9a-f-]{36}\\.jpg")
 private fun Context.tagFolder() = File(noBackupFilesDir, "library-tags")
-private fun Context.hiddenPaths() = getSharedPreferences("aura_player_studio", Context.MODE_PRIVATE)
-    .getStringSet("hidden", emptySet()).orEmpty()
+private fun Context.folderSelection() =
+    AudioFolderSelection.readFrom(getSharedPreferences("aura_player_studio", Context.MODE_PRIVATE))
 
 private fun Context.checkCurrentSong(song: Song) {
-    val hidden = hiddenPaths()
-    require(song.canEditTags(hidden))
+    val selection = folderSelection()
+    require(song.canEditTags(selection))
     val columns = arrayOf(Audio.DATE_ADDED, Audio.DURATION, Audio.SIZE, Audio.DATE_MODIFIED, Audio.DATA)
     val current = contentResolver.query(Uri.parse(song.uri), columns, null, null, null)?.use { cursor ->
         cursor.moveToFirst() && cursor.getLong(0) == song.dateAdded && cursor.getLong(1) == song.duration &&
@@ -109,11 +112,11 @@ internal suspend fun applyLibraryEdits(context: Context, songs: List<Song>): Lis
         val folder = context.tagFolder()
         val names = folder.list()?.toHashSet() ?: return@withLock songs
         if (names.isEmpty()) return@withLock songs
-        val hidden = context.hiddenPaths()
+        val selection = context.folderSelection()
         songs.map { song ->
             currentCoroutineContext().ensureActive()
             val name = "${song.id}.json"
-            if (name !in names || !song.canEditTags(hidden)) song
+            if (name !in names || !song.canEditTags(selection)) song
             else File(folder, name).record()?.let { song.applyRecord(it, folder) } ?: song
         }
     }

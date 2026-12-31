@@ -107,18 +107,41 @@ object ThemeRepository {
             .apply()
     }
 
+    internal fun migrateLegacyGlassPreset(config: AuraGlassConfig): AuraGlassConfig {
+        val tintArgb = AuraGlassConfig.encodeTintArgb(config.customTint)
+        val isLegacyClear = config.preset == GlassStylePreset.CLEAR &&
+            kotlin.math.abs(config.blurRadius.value - 1f) < 0.001f &&
+            kotlin.math.abs(config.opacity - 0.10f) < 0.001f &&
+            kotlin.math.abs(config.saturation - 2.40f) < 0.001f &&
+            kotlin.math.abs(config.borderAlpha - 0.05f) < 0.001f &&
+            tintArgb == AuraGlassConfig.encodeTintArgb(Color(255, 255, 255))
+        if (isLegacyClear) return AuraGlassConfig.Clear
+
+        val isLegacyTinted = config.preset == GlassStylePreset.TINTED &&
+            kotlin.math.abs(config.blurRadius.value - 28f) < 0.001f &&
+            kotlin.math.abs(config.opacity - 0.38f) < 0.001f &&
+            kotlin.math.abs(config.saturation - 2.10f) < 0.001f &&
+            kotlin.math.abs(config.borderAlpha - 0.28f) < 0.001f &&
+            tintArgb == AuraGlassConfig.encodeTintArgb(Color(250, 35, 59))
+        if (isLegacyTinted) return AuraGlassConfig.Tinted
+
+        return config.normalized()
+    }
+
     fun loadAuraGlassConfig(context: Context): AuraGlassConfig {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val preset = GlassStylePreset.fromKey(prefs.getString(KEY_GLASS_PRESET, null))
         val fallback = AuraGlassConfig.forPreset(preset)
-        return AuraGlassConfig(
-            preset = preset,
-            blurRadius = prefs.getFloat(KEY_GLASS_BLUR, fallback.blurRadius.value).dp,
-            opacity = prefs.getFloat(KEY_GLASS_OPACITY, fallback.opacity),
-            saturation = prefs.getFloat(KEY_GLASS_SATURATION, fallback.saturation),
-            borderAlpha = prefs.getFloat(KEY_GLASS_BORDER_ALPHA, fallback.borderAlpha),
-            customTint = if (prefs.contains(KEY_GLASS_TINT)) Color(prefs.getInt(KEY_GLASS_TINT, AuraGlassConfig.encodeTintArgb(fallback.customTint))) else fallback.customTint
-        ).normalized()
+        return migrateLegacyGlassPreset(
+            AuraGlassConfig(
+                preset = preset,
+                blurRadius = prefs.getFloat(KEY_GLASS_BLUR, fallback.blurRadius.value).dp,
+                opacity = prefs.getFloat(KEY_GLASS_OPACITY, fallback.opacity),
+                saturation = prefs.getFloat(KEY_GLASS_SATURATION, fallback.saturation),
+                borderAlpha = prefs.getFloat(KEY_GLASS_BORDER_ALPHA, fallback.borderAlpha),
+                customTint = if (prefs.contains(KEY_GLASS_TINT)) Color(prefs.getInt(KEY_GLASS_TINT, AuraGlassConfig.encodeTintArgb(fallback.customTint))) else fallback.customTint
+            )
+        )
     }
 
     fun saveAuraGlassConfig(context: Context, config: AuraGlassConfig) {
@@ -140,11 +163,7 @@ object ThemeRepository {
         if (!raw.isNullOrBlank()) {
             return NavigationStudioSettings.decode(raw)
         }
-        val legacy = NavigationStudioSettings.fromLegacyStyle(loadNavBarStyle(context))
-        if (!prefs.contains(KEY_NAV_BAR_STYLE) && loadPreset(context) == ThemePreset.APPLE_MUSIC) {
-            return legacy.withStyle(AuraNavStyle.LiquidGlass)
-        }
-        return legacy
+        return NavigationStudioSettings.fromLegacyStyle(loadNavBarStyle(context))
     }
 
     fun saveNavStudioSettings(context: Context, settings: NavigationStudioSettings) {

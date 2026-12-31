@@ -34,7 +34,7 @@ data class ThemeNavBinding(
 fun defaultNavBindingFor(preset: ThemePreset): ThemeNavBinding = when (preset) {
     ThemePreset.APPLE_MUSIC -> ThemeNavBinding(
         navBarStyle = NavBarStyle.LIQUID_CAPSULE,
-        auraNavStyle = AuraNavStyle.LiquidGlass
+        auraNavStyle = AuraNavStyle.LiquidCapsule
     )
     ThemePreset.AURA_DEFAULT -> ThemeNavBinding(
         navBarStyle = NavBarStyle.LIQUID_CAPSULE,

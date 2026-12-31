@@ -621,10 +621,13 @@ internal fun AuraMusicGlassContextMenu(
                 }
 
                 displayedItems.forEachIndexed { index, item ->
-                    if (!auraMusicQuickStyle && item.dividerBefore && index > 0) {
+                    if (item.dividerBefore && index > 0) {
                         HorizontalDivider(
                             color = hairline,
-                            modifier = Modifier.padding(vertical = 4.dp)
+                            modifier = Modifier.padding(
+                                horizontal = if (auraMusicQuickStyle) 22.dp else 16.dp,
+                                vertical = 4.dp
+                            )
                         )
                     }
                     val tint = when {
@@ -635,7 +638,7 @@ internal fun AuraMusicGlassContextMenu(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = if (auraMusicQuickStyle) 42.dp else 44.dp)
+                            .heightIn(min = 48.dp)
                             .clickable {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 if (item.dismissOnClick) onDismiss()

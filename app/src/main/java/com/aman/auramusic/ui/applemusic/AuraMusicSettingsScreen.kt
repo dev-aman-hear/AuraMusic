@@ -409,9 +409,21 @@ fun AuraMusicSettingsScreen(
         }
         @Composable
         fun details(current: AuraMusicSettingsRoute) {
-            Column(Modifier.fillMaxSize()) {
-                if (!split || current != AuraMusicSettingsRoute.SPOTIFY)
+            val isGlassPage = current == AuraMusicSettingsRoute.GLASS
+            val glassPalette = rememberLiquidGlassPalette(tokens)
+            Column(
+                if (isGlassPage) Modifier.fillMaxSize().background(glassPalette.pageBackground)
+                else Modifier.fillMaxSize()
+            ) {
+                if (isGlassPage) {
+                    LiquidGlassHeader(
+                        showBack = !split || parent != root.name,
+                        onBack = { back() },
+                        tokens = tokens
+                    )
+                } else if (!split || current != AuraMusicSettingsRoute.SPOTIFY) {
                     header(if (current == AuraMusicSettingsRoute.SPOTIFY) "" else current.title, !split || parent != root.name)
+                }
                 val listState = rememberLazyListState(initialFirstVisibleItemIndex = anchor)
                 LaunchedEffect(current, anchor) { listState.scrollToItem(anchor) }
                 when (current) {
@@ -420,7 +432,9 @@ fun AuraMusicSettingsScreen(
                         current == AuraMusicSettingsRoute.GLASS, contentPadding, previewArtwork, squareArtwork,
                         onSquareArtworkChange, animatedArt, onAnimatedArtChange, dynamicColorsEnabled,
                         onDynamicColorsChange, glassRefractionEnabled, onGlassRefractionChange,
-                        glassConfig, onGlassConfigChange)
+                        glassConfig, onGlassConfigChange,
+                        previewSongs = if (current == AuraMusicSettingsRoute.GLASS) recentlyPlayedSongs else emptyList(),
+                        localOnlyMode = localOnlyMode)
                     AuraMusicSettingsRoute.COLLECTION_DESIGN -> CollectionDesignPage(contentPadding, previewArtwork)
                     AuraMusicSettingsRoute.MINI_PLAYER -> MiniPlayerBarSettingsPage(tokens, contentPadding, previewArtwork)
                     AuraMusicSettingsRoute.FOLDERS -> FolderPicker(audioFolders, contentPadding, scanAudio)
@@ -623,7 +637,12 @@ private val playerLinks = listOf(
         Color(0xfffa2d55), "Player design", "artwork cover square animated"),
     SettingsEntry(AuraMusicSettingsRoute.LYRICS, R.drawable.aura_settings_glyph_lyrics,
         Color(0xffaf52de), "Lyrics"),
-    SettingsEntry(AuraMusicSettingsRoute.GLASS, R.drawable.aura_settings_glyph_main_style, Color(0xff458dfa)),
+    SettingsEntry(
+        AuraMusicSettingsRoute.GLASS,
+        R.drawable.aura_settings_glyph_main_style,
+        Color(0xff458dfa),
+        keywords = "liquid glass clear tinted frosted opaque refraction menu contrast popup"
+    ),
     SettingsEntry(AuraMusicSettingsRoute.COLLECTION_DESIGN, R.drawable.aura_settings_glyph_library,
         Color(0xfffa2d55), "Playlist & Album", "playlist album full bleed dynamic background artwork shuffle metadata track numbers")
 )
@@ -3277,7 +3296,9 @@ private fun LibraryContentSettingsPage(
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val studio = LocalPlayerStudio.current
-    val visible = remember(audioFolders, studio.hidden) { audioFolders.filterKeys { it !in studio.hidden } }
+    val visible = remember(audioFolders, studio.folderSelection) {
+        audioFolders.filterKeys { studio.folderSelection.isVisible(it) }
+    }
     val prefs = remember(context) { context.getSharedPreferences("aura_download_storage", android.content.Context.MODE_PRIVATE) }
     val playbackPrefs = remember(context) { context.playbackOptions() }
     var quality by remember { mutableStateOf(prefs.getInt("bitrate", 320)) }

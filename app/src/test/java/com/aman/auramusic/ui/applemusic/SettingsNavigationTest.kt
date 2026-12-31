@@ -48,4 +48,13 @@ class SettingsNavigationTest {
             assertTrue(settingsGroups(links, "m3u playlist").flatten().any { it.route == AuraMusicSettingsRoute.BACKUP })
         }
     }
+
+    @Test fun liquidGlassIsSearchableInBothModes() {
+        for (local in listOf(false, true)) {
+            val links = settingsLinks(local)
+            assertTrue(settingsGroups(links, "liquid glass").flatten().any { it.route == AuraMusicSettingsRoute.GLASS })
+            assertTrue(settingsGroups(links, "clear tinted").flatten().any { it.route == AuraMusicSettingsRoute.GLASS })
+            assertTrue(settingsGroups(links, "frosted opaque").flatten().any { it.route == AuraMusicSettingsRoute.GLASS })
+        }
+    }
 }

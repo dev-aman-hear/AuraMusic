@@ -20,9 +20,12 @@ internal class DeviceLibrary(
 }
 
 internal suspend fun projectDeviceLibrary(
-    songs: List<Song>, hidden: Set<String>, edit: suspend (List<Song>) -> List<Song> = { it }
+    songs: List<Song>,
+    selection: AudioFolderSelection,
+    edit: suspend (List<Song>) -> List<Song> = { it }
 ): DeviceLibrary {
     if (songs.isEmpty()) return DeviceLibrary.Empty
+    val allVisible = selection.legacyExclusionMode && selection.paths.isEmpty()
     val visible = ArrayList<Song>()
     val folders = HashMap<String, Int>()
     val byTrack = HashMap<String, String>()
@@ -36,15 +39,15 @@ internal suspend fun projectDeviceLibrary(
         folders[folder] = (folders[folder] ?: 0) + 1
         locations.add(song.uri)
         locations.add(song.filePath)
-        if (folder in hidden) {
+        if (!selection.isVisible(folder)) {
             hiddenIds.add("local_${song.id}")
             hiddenSizes.add(song.sizeBytes)
             continue
         }
-        if (hidden.isNotEmpty()) visible.add(song)
+        if (!allVisible) visible.add(song)
         byTrack["local_${song.id}"] = folder
     }
-    val originals = if (hidden.isEmpty()) songs else visible
+    val originals = if (allVisible) songs else visible
     val edited = edit(originals)
     val tracks = edited.mapIndexed { index, song ->
         context.ensureActive()
@@ -54,6 +57,14 @@ internal suspend fun projectDeviceLibrary(
     }
     return DeviceLibrary(edited, tracks, folders.toSortedMap(), byTrack, locations, hiddenIds, hiddenSizes)
 }
+
+internal suspend fun projectDeviceLibrary(
+    songs: List<Song>, hidden: Set<String>, edit: suspend (List<Song>) -> List<Song> = { it }
+): DeviceLibrary = projectDeviceLibrary(
+    songs = songs,
+    selection = AudioFolderSelection(paths = hidden, legacyExclusionMode = true),
+    edit = edit
+)
 
 private val nativeExtensions = setOf("dsf", "dff", "ape", "alac", "wma")
 

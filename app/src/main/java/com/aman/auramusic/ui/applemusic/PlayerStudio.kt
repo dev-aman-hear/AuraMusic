@@ -12,6 +12,7 @@ import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.Offset
@@ -22,6 +23,9 @@ import com.aman.auramusic.ui.theme.engine.*
 import kotlin.math.*
 
 internal val LocalPlayerStudio = staticCompositionLocalOf<PlayerStudio> { error("Player studio unavailable") }
+
+internal fun hasGlassOpticsOverride(keys: Set<String>): Boolean =
+    keys.any { it.startsWith("g.") && it != MENU_CONTRAST_KEY }
 
 internal fun shouldResetStudioKey(key: String, glass: Boolean): Boolean {
     if (key == "grid" || key.startsWith("library")) return false
@@ -34,17 +38,18 @@ internal class PlayerStudio(context: Context) {
     private val values = mutableStateMapOf<String, Int>().apply {
         prefs.all.forEach { (key, value) -> if (value is Int) put(key, value) }
     }
-    var hidden by mutableStateOf(prefs.getStringSet("hidden", emptySet()).orEmpty().toSet())
+    var folderSelection by mutableStateOf(AudioFolderSelection.readFrom(prefs))
         private set
-    var pinnedFolder by mutableStateOf(prefs.getString("pinnedFolder", null))
+    var pinnedFolder by mutableStateOf(prefs.getString(AudioFolderSelection.KEY_PINNED_FOLDER, null))
         private set
     fun pinFolder(path: String?) {
-        pinnedFolder = path?.takeUnless { it in hidden }
-        prefs.edit().putString("pinnedFolder", pinnedFolder).apply()
+        pinnedFolder = path?.takeUnless { !folderSelection.isVisible(it) }
+        prefs.edit().putString(AudioFolderSelection.KEY_PINNED_FOLDER, pinnedFolder).apply()
     }
-    fun hide(paths: Set<String>) {
-        hidden = paths.toSet()
-        prefs.edit().putStringSet("hidden", hidden).apply()
+    fun setFoldersVisible(targetPaths: Collection<String>, visible: Boolean) {
+        val updated = folderSelection.update(targetPaths, visible)
+        folderSelection = updated
+        updated.saveTo(prefs.edit()).apply()
     }
     fun get(key: String, default: Int = 0) = values[key] ?: default
     fun flag(key: String, default: Boolean = false) = get(key, if (default) 1 else 0) == 1
@@ -64,11 +69,11 @@ internal class PlayerStudio(context: Context) {
     fun reload() {
         values.clear()
         prefs.all.forEach { (key, value) -> if (value is Int) values[key] = value }
-        hidden = prefs.getStringSet("hidden", emptySet()).orEmpty().toSet()
-        pinnedFolder = prefs.getString("pinnedFolder", null)
+        folderSelection = AudioFolderSelection.readFrom(prefs)
+        pinnedFolder = prefs.getString(AudioFolderSelection.KEY_PINNED_FOLDER, null)
     }
     fun glass(base: AuraGlassStyle): AuraGlassStyle {
-        if (values.keys.none { it.startsWith("g.") }) return base
+        if (!hasGlassOpticsOverride(values.keys)) return base
         return base.copy(
             blurDp = if (get("g.style") == 2) 0f else get("g.blur", 18).toFloat(),
             vibrancy = get("g.vibrancy", 100) / 100f,
@@ -177,99 +182,242 @@ internal fun StudioPage(glass: Boolean, padding: PaddingValues, art: String,
     square: Boolean, setSquare: (Boolean) -> Unit, motion: Boolean, setMotion: (Boolean) -> Unit,
     dynamic: Boolean, setDynamic: (Boolean) -> Unit, refraction: Boolean, setRefraction: (Boolean) -> Unit,
     glassConfig: com.aman.auramusic.ui.theme.AuraGlassConfig = com.aman.auramusic.ui.theme.LocalAuraGlassConfig.current,
-    onGlassConfigChange: (com.aman.auramusic.ui.theme.AuraGlassConfig) -> Unit = {}) {
+    onGlassConfigChange: (com.aman.auramusic.ui.theme.AuraGlassConfig) -> Unit = {},
+    previewSongs: List<com.aman.auramusic.online.model.OnlineSong> = emptyList(),
+    localOnlyMode: Boolean = false) {
     val t = ThemeProvider.tokens
     val auraTokens = com.aman.auramusic.ui.theme.auratokens.AuraTheme.tokens
     val s = LocalPlayerStudio.current
+    if (glass) {
+        val glassPalette = rememberLiquidGlassPalette(t)
+        val menuGlassEnabled = s.flag("g.popup", true) && glassConfig.isTranslucent
+        val menuContrastEnabled = s.flag(MENU_CONTRAST_KEY, false)
+        var advancedExpanded by rememberSaveable {
+            mutableStateOf(shouldExpandAdvancedGlassInitially(glassConfig))
+        }
+        val selectPreset: (com.aman.auramusic.ui.theme.GlassStylePreset) -> Unit = { preset ->
+            resolveGlassPresetSelection(glassConfig, preset)?.let(onGlassConfigChange)
+        }
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val horizontalPadding = 18.dp
+            val availableWidth = (maxWidth - horizontalPadding * 2).coerceAtLeast(160.dp)
+            val contentWidth = minOf(availableWidth, LiquidGlassMaxContentWidth)
+            val compactHeight = maxHeight < 500.dp
+            val pinnedCardHeight = minOf(contentWidth * 0.62f, maxHeight * 0.39f).coerceIn(148.dp, 290.dp)
+            val scrollCardHeight = (contentWidth * 0.62f).coerceIn(156.dp, 270.dp)
+            val bottomPadding = padding.calculateBottomPadding() + 28.dp
+
+            Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                if (!compactHeight) {
+                    Spacer(Modifier.height(10.dp))
+                    LiquidGlassPreviewCard(
+                        config = glassConfig,
+                        studio = s,
+                        refractionEnabled = refraction,
+                        previewSongs = previewSongs,
+                        previewArtwork = art,
+                        localOnlyMode = localOnlyMode,
+                        maxCardHeight = pinnedCardHeight,
+                        modifier = Modifier.padding(horizontal = horizontalPadding)
+                    )
+                    Spacer(Modifier.height(22.dp))
+                }
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = horizontalPadding)
+                        .padding(top = if (compactHeight) 8.dp else 0.dp, bottom = bottomPadding),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Column(
+                        modifier = Modifier.widthIn(max = LiquidGlassMaxContentWidth).fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        if (compactHeight) {
+                            LiquidGlassPreviewCard(
+                                config = glassConfig,
+                                studio = s,
+                                refractionEnabled = refraction,
+                                previewSongs = previewSongs,
+                                previewArtwork = art,
+                                localOnlyMode = localOnlyMode,
+                                maxCardHeight = scrollCardHeight
+                            )
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            LiquidGlassPresetCard(
+                                selectedPreset = glassConfig.preset,
+                                palette = glassPalette,
+                                tokens = t,
+                                onSelect = selectPreset
+                            )
+                            Text(
+                                text = "Clear shows more of the content behind the glass. Tinted adds opacity for more contrast.",
+                                color = t.secondaryText,
+                                fontSize = 13.sp,
+                                lineHeight = 18.sp,
+                                modifier = Modifier.padding(horizontal = 14.dp)
+                            )
+                            if (!auraTokens.isGlassEnabled) {
+                                Text(
+                                    text = "These settings apply to three-dot menus in ${t.preset.title}. Other surfaces keep the theme's own style.",
+                                    color = t.secondaryText,
+                                    fontSize = 12.5.sp,
+                                    lineHeight = 17.sp,
+                                    modifier = Modifier.padding(horizontal = 14.dp)
+                                )
+                            }
+                        }
+                        LiquidGlassMenuContrastCard(
+                            checked = menuContrastEnabled,
+                            enabled = menuGlassEnabled,
+                            subtitle = when {
+                                !s.flag("g.popup", true) -> "Enable three-dot menu glass in Advanced to adjust."
+                                !glassConfig.isTranslucent -> "Not used while Opaque is selected."
+                                else -> "Makes three-dot menus easier to read."
+                            },
+                            palette = glassPalette,
+                            tokens = t,
+                            onCheckedChange = { s.setFlag(MENU_CONTRAST_KEY, it) }
+                        )
+                        LiquidGlassAdvancedSection(
+                            expanded = advancedExpanded,
+                            onToggleExpanded = { advancedExpanded = !advancedExpanded },
+                            glassConfig = glassConfig,
+                            palette = glassPalette,
+                            tokens = t,
+                            onSelectPreset = selectPreset
+                        ) {
+                            StudioBlock("Tuning") {
+                                if (glassConfig.preset != com.aman.auramusic.ui.theme.GlassStylePreset.OPAQUE_FALLBACK) {
+                                    GlassFloatDial(
+                                        label = "Blur radius",
+                                        value = glassConfig.blurRadius.value.coerceAtLeast(1f),
+                                        range = 1f..40f,
+                                        display = "${glassConfig.blurRadius.value.roundToInt().coerceAtLeast(1)}dp"
+                                    ) { next ->
+                                        onGlassConfigChange(glassConfig.copy(blurRadius = next.coerceAtLeast(1f).dp))
+                                    }
+                                    GlassFloatDial(
+                                        label = "Opacity",
+                                        value = glassConfig.opacity,
+                                        range = 0.05f..1f,
+                                        display = "%.2f".format(glassConfig.opacity)
+                                    ) { next ->
+                                        onGlassConfigChange(glassConfig.copy(opacity = next))
+                                    }
+                                    GlassFloatDial(
+                                        label = "Backdrop saturation",
+                                        value = glassConfig.saturation,
+                                        range = 1f..2.4f,
+                                        display = "${(glassConfig.saturation * 100f).roundToInt()}%"
+                                    ) { next ->
+                                        onGlassConfigChange(glassConfig.copy(saturation = next))
+                                    }
+                                    GlassFloatDial(
+                                        label = "Specular border alpha",
+                                        value = glassConfig.borderAlpha,
+                                        range = 0f..0.6f,
+                                        display = "%.2f".format(glassConfig.borderAlpha)
+                                    ) { next ->
+                                        onGlassConfigChange(glassConfig.copy(borderAlpha = next))
+                                    }
+                                }
+                                val activeTintName = com.aman.auramusic.ui.theme.AuraGlassConfig.TintSwatches
+                                    .firstOrNull { (_, sw) ->
+                                        com.aman.auramusic.ui.theme.AuraGlassConfig.encodeTintArgb(glassConfig.customTint) ==
+                                            com.aman.auramusic.ui.theme.AuraGlassConfig.encodeTintArgb(sw)
+                                    }?.first ?: "Custom"
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        if (glassConfig.preset == com.aman.auramusic.ui.theme.GlassStylePreset.OPAQUE_FALLBACK) "Surface color" else "Glass tint color",
+                                        color = t.primaryText,
+                                        fontSize = 14.sp
+                                    )
+                                    Text(
+                                        activeTintName,
+                                        color = t.accent,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                                Row(
+                                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    com.aman.auramusic.ui.theme.AuraGlassConfig.TintSwatches.forEach { (_, swatch) ->
+                                        val selected = com.aman.auramusic.ui.theme.AuraGlassConfig.encodeTintArgb(glassConfig.customTint) ==
+                                            com.aman.auramusic.ui.theme.AuraGlassConfig.encodeTintArgb(swatch)
+                                        Box(
+                                            Modifier
+                                                .size(32.dp)
+                                                .clip(CircleShape)
+                                                .background(swatch)
+                                                .border(
+                                                    width = if (selected) 2.dp else 1.dp,
+                                                    color = if (selected) t.primaryText else t.divider,
+                                                    shape = CircleShape
+                                                )
+                                                .clickable { onGlassConfigChange(glassConfig.copy(customTint = swatch)) }
+                                        )
+                                    }
+                                }
+                            }
+                            if (glassConfig.preset != com.aman.auramusic.ui.theme.GlassStylePreset.OPAQUE_FALLBACK) {
+                                StudioBlock("Refraction & Lens") {
+                                    Choices("g.style", listOf("Liquid", "Blur", "Transparent"))
+                                    if (s.get("g.style") != 2) Dial("g.resolution", "Backdrop resolution", 85, 100, "%", 30)
+                                    if (s.get("g.style") == 0) {
+                                        StudioSwitch("Refraction", refraction, setRefraction)
+                                        if (refraction) {
+                                            Dial("g.height", "Lens height", 14, 32)
+                                            Dial("g.lens", "Lens amount", 18, 24)
+                                            Toggle("g.depth", "Depth effect", true)
+                                            Toggle("g.prism", "Chromatic aberration", true)
+                                            Text("Lens effects require Android 13 or newer.", color = t.secondaryText, fontSize = 13.sp)
+                                        }
+                                    }
+                                }
+                            }
+                            StudioBlock("Glass surfaces") {
+                                Toggle("g.nav", "Glass Dock / Navigation bar", true)
+                                Toggle("g.mini", "Mini player bar", true)
+                                Toggle("lyricStrip.glass", "Live lyric strip", true)
+                                Toggle("g.player", "Player buttons", true)
+                                Toggle("g.popup", "Three-dot menus and player pop-ups", true)
+                                Toggle("g.output", "Sound output popup", true)
+                                Dial("g.round", "Pop-up corner radius", 30, 36, min = 22)
+                            }
+                            TextButton(onClick = {
+                                s.reset(true)
+                                setRefraction(true)
+                                onGlassConfigChange(com.aman.auramusic.ui.theme.AuraGlassConfig.Clear)
+                            }) { Text("Reset glass settings", color = t.accent) }
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
     val palette = rememberArtworkPalette(art, true, true)
     Column(Modifier.fillMaxSize()) {
         Box(
             Modifier
                 .fillMaxWidth()
                 .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 10.dp)
-                .height(if (glass) 190.dp else 258.dp)
+                .height(258.dp)
                 .clip(RoundedCornerShape(22.dp))
                 .background(palette.midBg)
                 .border(0.6.dp, t.cardBorder, RoundedCornerShape(22.dp))
         ) {
-            if (!glass) StudioBackdrop(art, palette, true)
-            if (glass) {
-                val enabled = auraTokens.isGlassEnabled && glassConfig.isTranslucent
-                val source = rememberGlassBackdropState(enabled, allowOutsideThemePreset = true)
-                val shape = RoundedCornerShape(28.dp)
-                Box(Modifier.fillMaxSize().glassBackdropSource(source)) {
-                    EmptyArtworkPlaceholder(Modifier.fillMaxSize(), art, 0.dp)
-                    Box(
-                        Modifier.fillMaxSize().background(
-                            Brush.verticalGradient(
-                                0f to Color.Black.copy(alpha = 0.14f),
-                                1f to Color.Black.copy(alpha = 0.34f)
-                            )
-                        )
-                    )
-                }
-                Text(
-                    text = "LIVE PREVIEW",
-                    color = Color.White.copy(alpha = 0.72f),
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.8.sp,
-                    modifier = Modifier.align(Alignment.TopStart).padding(14.dp)
-                )
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(12.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.35f))
-                        .padding(horizontal = 9.dp, vertical = 3.dp)
-                ) {
-                    Text(
-                        text = if (auraTokens.isGlassEnabled) glassConfig.preset.label else t.preset.title,
-                        color = Color.White,
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-                val transparentPreview = s.get("g.style") == 2
-                val lightGlassInk = auraTokens.isGlassEnabled && !transparentPreview &&
-                    glassConfig.customTint.luminance() > 0.72f && glassConfig.opacity >= 0.34f
-                com.aman.auramusic.ui.theme.AuraGlassSurface(
-                    shape = shape,
-                    config = glassConfig,
-                    backdrop = source,
-                    modifier = Modifier.align(Alignment.Center).padding(horizontal = 24.dp).fillMaxWidth().height(56.dp)
-                ) {
-                    Row(
-                        Modifier.fillMaxSize().padding(horizontal = 18.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Box(Modifier.size(10.dp).clip(CircleShape).background(if (auraTokens.isGlassEnabled) t.accent else auraTokens.secondaryText))
-                            Text(
-                                text = when {
-                                    !auraTokens.isGlassEnabled -> "Opaque Fallback"
-                                    glassConfig.preset == com.aman.auramusic.ui.theme.GlassStylePreset.OPAQUE_FALLBACK -> "Solid Surface"
-                                    transparentPreview -> "Transparent Glass"
-                                    else -> "Glass Surface"
-                                },
-                                color = if (auraTokens.isGlassEnabled && !lightGlassInk) Color.White else if (auraTokens.isGlassEnabled) Color(0xFF111114) else auraTokens.primaryText,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                        if (auraTokens.isGlassEnabled && glassConfig.isTranslucent) {
-                            Text(
-                                text = if (transparentPreview) "0dp · Clear" else "${glassConfig.blurRadius.value.roundToInt()}dp · ${(glassConfig.opacity * 100f).roundToInt()}%",
-                                color = if (lightGlassInk) Color(0xFF45454E) else Color.White.copy(alpha = 0.72f),
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
-                    }
-                }
-            } else {
+            StudioBackdrop(art, palette, true)
                 Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = s.get("dim", 32) / 100f)))
                 if (s.get("shape") == 0 && square && s.get("cardStyle") == 1) {
                     Box(
@@ -462,7 +610,6 @@ internal fun StudioPage(glass: Boolean, padding: PaddingValues, art: String,
                     }
                 }
             }
-        }
         Column(
             Modifier
                 .weight(1f)
@@ -471,7 +618,6 @@ internal fun StudioPage(glass: Boolean, padding: PaddingValues, art: String,
                 .padding(16.dp, 4.dp, 16.dp, padding.calculateBottomPadding() + 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-        if (!glass) {
             val activeShape = s.get("shape")
             val cardStyle = s.get("cardStyle")
             val isExtended = activeShape == 0 && square && cardStyle == 1
@@ -663,145 +809,10 @@ internal fun StudioPage(glass: Boolean, padding: PaddingValues, art: String,
                 Toggle("device", "Output device name", true)
                 Toggle("next", "Show Up Next")
             }
-        } else {
-            StudioBlock("Liquid Glass Engine") {
-                if (!auraTokens.isGlassEnabled) {
-                    Text(
-                        "These settings apply to three-dot menus in ${t.preset.title}. Other surfaces keep the theme's own style.",
-                        color = t.secondaryText,
-                        fontSize = 12.5.sp
-                    )
-                }
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(7.dp)
-                ) {
-                    com.aman.auramusic.ui.theme.GlassStylePreset.entries.forEach { preset ->
-                        val selected = glassConfig.preset == preset
-                        FilterChip(
-                            selected = selected,
-                            onClick = { onGlassConfigChange(com.aman.auramusic.ui.theme.AuraGlassConfig.forPreset(preset)) },
-                            label = {
-                                Text(preset.label, color = if (selected) t.onAccent else t.primaryText)
-                            },
-                            shape = CircleShape,
-                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = t.accent)
-                        )
-                    }
-                }
-                if (glassConfig.preset != com.aman.auramusic.ui.theme.GlassStylePreset.OPAQUE_FALLBACK) {
-                    GlassFloatDial(
-                        label = "Blur radius",
-                        value = glassConfig.blurRadius.value.coerceAtLeast(1f),
-                        range = 1f..40f,
-                        display = "${glassConfig.blurRadius.value.roundToInt().coerceAtLeast(1)}dp"
-                    ) { next ->
-                        onGlassConfigChange(glassConfig.copy(blurRadius = next.coerceAtLeast(1f).dp))
-                    }
-                    GlassFloatDial(
-                        label = "Opacity",
-                        value = glassConfig.opacity,
-                        range = 0.05f..1f,
-                        display = "%.2f".format(glassConfig.opacity)
-                    ) { next ->
-                        onGlassConfigChange(glassConfig.copy(opacity = next))
-                    }
-                    GlassFloatDial(
-                        label = "Backdrop saturation",
-                        value = glassConfig.saturation,
-                        range = 1f..2.4f,
-                        display = "${(glassConfig.saturation * 100f).roundToInt()}%"
-                    ) { next ->
-                        onGlassConfigChange(glassConfig.copy(saturation = next))
-                    }
-                    GlassFloatDial(
-                        label = "Specular border alpha",
-                        value = glassConfig.borderAlpha,
-                        range = 0f..0.6f,
-                        display = "%.2f".format(glassConfig.borderAlpha)
-                    ) { next ->
-                        onGlassConfigChange(glassConfig.copy(borderAlpha = next))
-                    }
-                }
-                val activeTintName = com.aman.auramusic.ui.theme.AuraGlassConfig.TintSwatches
-                    .firstOrNull { (_, sw) ->
-                        com.aman.auramusic.ui.theme.AuraGlassConfig.encodeTintArgb(glassConfig.customTint) ==
-                            com.aman.auramusic.ui.theme.AuraGlassConfig.encodeTintArgb(sw)
-                    }?.first ?: "Custom"
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        if (glassConfig.preset == com.aman.auramusic.ui.theme.GlassStylePreset.OPAQUE_FALLBACK) "Surface color" else "Glass tint color",
-                        color = t.primaryText,
-                        fontSize = 14.sp
-                    )
-                    Text(
-                        activeTintName,
-                        color = t.accent,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    com.aman.auramusic.ui.theme.AuraGlassConfig.TintSwatches.forEach { (name, swatch) ->
-                        val selected = com.aman.auramusic.ui.theme.AuraGlassConfig.encodeTintArgb(glassConfig.customTint) ==
-                            com.aman.auramusic.ui.theme.AuraGlassConfig.encodeTintArgb(swatch)
-                        Box(
-                            Modifier
-                                .size(32.dp)
-                                .clip(CircleShape)
-                                .background(swatch)
-                                .border(
-                                    width = if (selected) 2.dp else 1.dp,
-                                    color = if (selected) t.primaryText else t.divider,
-                                    shape = CircleShape
-                                )
-                                .clickable { onGlassConfigChange(glassConfig.copy(customTint = swatch)) }
-                        )
-                    }
-                }
-            }
-            if (glassConfig.preset != com.aman.auramusic.ui.theme.GlassStylePreset.OPAQUE_FALLBACK) {
-                StudioBlock("Refraction & Lens") {
-                    Choices("g.style",listOf("Liquid","Blur","Transparent"))
-                    if (s.get("g.style") != 2) Dial("g.resolution","Backdrop resolution",85,100,"%",30)
-                    if (s.get("g.style") == 0) {
-                        StudioSwitch("Refraction",refraction,setRefraction)
-                        if (refraction) {
-                            Dial("g.height","Lens height",14,32)
-                            Dial("g.lens","Lens amount",18,24)
-                            Toggle("g.depth","Depth effect",true)
-                            Toggle("g.prism","Chromatic aberration",true)
-                            Text("Lens effects require Android 13 or newer.", color = t.secondaryText, fontSize = 13.sp)
-                        }
-                    }
-                }
-            }
-            StudioBlock("Glass surfaces") {
-                Toggle("g.nav","Glass Dock / Navigation bar",true)
-                Toggle("g.mini","Mini player bar",true)
-                Toggle("lyricStrip.glass","Live lyric strip",true)
-                Toggle("g.player","Player buttons",true)
-                Toggle("g.popup","Three-dot menus and player pop-ups",true)
-                Toggle("g.output","Sound output popup",true)
-                Dial("g.round","Pop-up corner radius",30,36, min = 22)
-            }
-        }
         TextButton(onClick = {
-            s.reset(glass)
-            if (glass) {
-                setRefraction(true)
-                onGlassConfigChange(com.aman.auramusic.ui.theme.AuraGlassConfig.Clear)
-            } else {
-                setSquare(true); setMotion(true); setDynamic(false)
-            }
-        }) { Text("Reset " + if (glass) "glass settings" else "player design", color = t.accent) }
+            s.reset(false)
+            setSquare(true); setMotion(true); setDynamic(false)
+        }) { Text("Reset player design", color = t.accent) }
         }
     }
 }

@@ -3,6 +3,7 @@ package com.aman.auramusic.ui.theme.engine
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
+import com.aman.auramusic.ui.themes.defaultNavBindingFor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -99,5 +100,13 @@ class ThemeEngineTest {
         }
         assertEquals(NavBarStyle.LIQUID_CAPSULE, NavBarStyle.fromKey(null))
         assertEquals(NavBarStyle.LIQUID_CAPSULE, NavBarStyle.fromKey("unknown_style"))
+    }
+
+    @Test
+    fun appleMusicDefaultsToGlassDockBinding() {
+        val binding = defaultNavBindingFor(ThemePreset.APPLE_MUSIC)
+        assertEquals(NavBarStyle.LIQUID_CAPSULE, binding.navBarStyle)
+        assertEquals(AuraNavStyle.LiquidCapsule, binding.auraNavStyle)
+        assertEquals("Glass Dock", binding.auraNavStyle.title)
     }
 }

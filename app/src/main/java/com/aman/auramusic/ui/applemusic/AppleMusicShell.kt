@@ -197,14 +197,14 @@ fun AppleMusicShell(
     val indexedSongs by musicViewModel.songs.collectAsStateWithLifecycle()
     val scannedSongs = if (audioGranted) indexedSongs else emptyList()
     var editRevision by remember { mutableStateOf(0) }
-    val hiddenFolders = studio.hidden
-    var projection by remember(scannedSongs, hiddenFolders) {
+    val folderSelection = studio.folderSelection
+    var projection by remember(scannedSongs, folderSelection) {
         mutableStateOf<DeviceLibrary?>(if (scannedSongs.isEmpty()) DeviceLibrary.Empty else null)
     }
-    LaunchedEffect(scannedSongs, hiddenFolders, editRevision) {
+    LaunchedEffect(scannedSongs, folderSelection, editRevision) {
         if (scannedSongs.isNotEmpty()) {
             projection = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                projectDeviceLibrary(scannedSongs, hiddenFolders) { applyLibraryEdits(context.applicationContext, it) }
+                projectDeviceLibrary(scannedSongs, folderSelection) { applyLibraryEdits(context.applicationContext, it) }
             }
         }
     }
@@ -263,10 +263,11 @@ fun AppleMusicShell(
     val completedDownloads = remember(allDownloads) {
         allDownloads.filter { it.statusEnum() == com.aman.auramusic.download.DownloadStatus.COMPLETED && it.localPathOrUri.isNotBlank() }
     }
-    val offlineTracks = remember(projection, completedDownloads, hiddenFolders) {
+    val offlineTracks = remember(projection, completedDownloads, folderSelection) {
         if (projection == null) return@remember emptyList<OnlineSong>()
         (deviceOnlineSongs + completedDownloads.filter {
-            it.localPathOrUri !in indexed && audioFolder(it.localPathOrUri) !in studio.hidden
+            it.localPathOrUri !in indexed &&
+                (!folderSelection.legacyExclusionMode || folderSelection.isVisible(audioFolder(it.localPathOrUri)))
         }.map { d ->
             OnlineSong(id = d.songId, title = d.title, artist = d.artist, album = d.album,
                 artworkUrl = d.artworkUrl.takeUnless { it.startsWith("http") }.orEmpty(),
@@ -1830,7 +1831,7 @@ fun AppleMusicShell(
             val scanning = libraryLoading
             val pinned = activeLibraryCategory == "Pinned Folder"
             val isDeviceOnlyCategory = pinned || activeLibraryCategory in listOf("Local", "Local Songs")
-            val pin = studio.pinnedFolder?.takeUnless { it in studio.hidden }
+            val pin = studio.pinnedFolder?.takeUnless { !folderSelection.isVisible(it) }
             val source = when {
                 pinned -> remember(deviceOnlineSongs, offlineFolderMap, pin) {
                     pinnedTracks(deviceOnlineSongs, offlineFolderMap, pin)
@@ -1916,7 +1917,7 @@ fun AppleMusicShell(
         val activePlaylist = openPlaylist
         val activeSection = openSection
         val activeLibraryCategory = openLibraryCategory
-        var editingTrack by remember(activeLibraryCategory, audioGranted, hiddenFolders, scannedSongs) {
+        var editingTrack by remember(activeLibraryCategory, audioGranted, folderSelection, scannedSongs) {
             mutableStateOf<com.aman.auramusic.data.model.Song?>(null)
         }
         editingTrack?.let { target ->
@@ -2121,7 +2122,7 @@ fun AppleMusicShell(
                 onDisconnectYouTube = { authManager.disconnectYouTube() },
                 onDownloadFolder = { openSettings = false; selectedTab = AppleMusicTab.LIBRARY; openLibraryCategory = "Downloaded" },
                 onClearAllDownloads = { downloadCoordinator.clearAllDownloads() },
-                localSongs = scannedSongs,
+                localSongs = rawDeviceSongs,
                 onBackupRestored = { sections -> handleBackupRestored(sections, paletteStore) },
                 onAppleImport = { importSheetApple = true },
                 onSpotifyImport = { importSheetApple = false },
@@ -2731,7 +2732,7 @@ fun AppleMusicShell(
                 playDevice = { song, queue -> requestPlayback(song, queue) },
                 folderShortcut = {
                     Column {
-                        studio.pinnedFolder?.takeUnless { it in studio.hidden || !audioGranted }?.let { path ->
+                        studio.pinnedFolder?.takeUnless { !folderSelection.isVisible(it) || !audioGranted }?.let { path ->
                             PinnedFolderShortcut(path, path in folders, { openLibraryCategory = "Pinned Folder" }, { studio.pinFolder(null) })
                         }
                         SmartPlaylistShortcut(LIBRARY_EXPLORER) {

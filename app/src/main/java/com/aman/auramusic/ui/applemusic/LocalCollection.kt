@@ -39,15 +39,15 @@ internal fun FolderPicker(folders: Map<String, Int>, padding: PaddingValues, sca
     val t = ThemeProvider.tokens
     var query by rememberSaveable { mutableStateOf("") }
     val paths = remember(folders, query) { filteredFolders(folders, query) }
-    val visible = paths.count { it !in studio.hidden }
+    val visible = studio.folderSelection.visibleCount(paths)
     Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 16.dp)) {
         OutlinedTextField(query, { query = it }, singleLine = true,
             placeholder = { Text("Find an audio folder") }, modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(18.dp), textStyle = androidx.compose.ui.text.TextStyle(color = t.primaryText))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("$visible of ${paths.size} visible", Modifier.weight(1f), color = t.secondaryText, fontSize = 13.sp)
-            TextButton({ studio.hide(studio.hidden - paths.toSet()) }) { Text("Show all", color = t.accent) }
-            TextButton({ studio.hide(studio.hidden + paths) }) { Text("Hide all", color = t.accent) }
+            TextButton({ studio.setFoldersVisible(paths, true) }) { Text("Show all", color = t.accent) }
+            TextButton({ studio.setFoldersVisible(paths, false) }) { Text("Hide all", color = t.accent) }
         }
         androidx.compose.foundation.lazy.LazyColumn(contentPadding = PaddingValues(bottom = padding.calculateBottomPadding() + 36.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -57,8 +57,8 @@ internal fun FolderPicker(folders: Map<String, Int>, padding: PaddingValues, sca
             }
             items(paths.size, key = { paths[it] }) { index ->
                 val path = paths[index]
-                val checked = path !in studio.hidden
-                val toggle: () -> Unit = { studio.hide(if (checked) studio.hidden + path else studio.hidden - path) }
+                val checked = studio.folderSelection.isVisible(path)
+                val toggle: () -> Unit = { studio.setFoldersVisible(listOf(path), !checked) }
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(t.cardBackground)
                     .clickable { toggle() }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.Folder, null, tint = if (checked) t.accent else t.tertiaryText)

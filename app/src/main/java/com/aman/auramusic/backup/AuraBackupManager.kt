@@ -22,6 +22,7 @@ import com.aman.auramusic.online.player.LocalLyricsLoader
 import com.aman.auramusic.online.player.LyricsOffsets
 import com.aman.auramusic.online.player.decodeAudioPro
 import com.aman.auramusic.ui.applemusic.AppleMusicLibraryStore
+import com.aman.auramusic.ui.applemusic.AudioFolderSelection
 import com.aman.auramusic.ui.applemusic.ListenDetail
 import com.aman.auramusic.ui.applemusic.ListenOutcome
 import com.aman.auramusic.ui.applemusic.ListeningHistory
@@ -789,9 +790,24 @@ class AuraBackupManager(context: Context) {
                 if (!AuraBackupCodec.isForbiddenKey(key)) studioEditor.remove(key)
             }
         }
+        val localHasFolderSelection = studioPrefs.contains(AudioFolderSelection.KEY_SELECTED) ||
+            studioPrefs.contains(AudioFolderSelection.KEY_HIDDEN)
+        val backupHasSelected = AudioFolderSelection.KEY_SELECTED in data.playerStudioPrefs
         data.playerStudioPrefs.forEach { (key, value) ->
             if (AuraBackupCodec.isForbiddenKey(key)) return@forEach
-            if (mode == RestoreMode.REPLACE || !studioPrefs.contains(key)) {
+            val isFolderSelectionKey = key == AudioFolderSelection.KEY_SELECTED ||
+                key == AudioFolderSelection.KEY_HIDDEN
+            if (isFolderSelectionKey && backupHasSelected && key == AudioFolderSelection.KEY_HIDDEN) {
+                return@forEach
+            }
+            val shouldWrite = if (mode == RestoreMode.REPLACE) {
+                true
+            } else if (isFolderSelectionKey) {
+                !localHasFolderSelection
+            } else {
+                !studioPrefs.contains(key)
+            }
+            if (shouldWrite) {
                 writeTypedPref(studioEditor, key, value)
                 count++
             }

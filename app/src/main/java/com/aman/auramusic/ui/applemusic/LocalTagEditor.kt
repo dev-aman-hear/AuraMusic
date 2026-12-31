@@ -29,7 +29,7 @@ import kotlinx.coroutines.launch
 
 @Composable
 internal fun LocalTagEditor(song: Song, onDismiss: () -> Unit, onSaved: () -> Unit) {
-    if (!song.canEditTags(LocalPlayerStudio.current.hidden)) {
+    if (!song.canEditTags(LocalPlayerStudio.current.folderSelection)) {
         LaunchedEffect(Unit) { onDismiss() }
         return
     }

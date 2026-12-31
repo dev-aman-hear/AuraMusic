@@ -33,6 +33,14 @@ class AuraBackupValidatorTest {
         assertEquals(2, summary.sectionCounts[BackupSection.LIBRARY])
         assertEquals(1, summary.sectionCounts[BackupSection.LOCAL_TAGS])
         assertEquals(3, summary.warnings.size)
+        val selectedOnlyEnv = env.copy(
+            includedSections = setOf(BackupSection.APPEARANCE),
+            appearance = BackupAppearanceData(
+                playerStudioPrefs = mapOf("selectedFolders" to TypedPrefValue.StringSetValue(setOf("/sdcard/Music")))
+            )
+        )
+        assertEquals(1, AuraBackupValidator.warningsFor(selectedOnlyEnv).size)
+        assertTrue(AuraBackupValidator.warningsFor(selectedOnlyEnv).single().contains("Folder selection"))
     }
 
     @Test
@@ -110,6 +118,9 @@ class AuraBackupValidatorTest {
 
         assertTrue(AuraBackupValidator.matchesPrefValueType("aura_player_studio", "hidden", TypedPrefValue.StringSetValue(setOf("/x"))))
         assertFalse(AuraBackupValidator.matchesPrefValueType("aura_player_studio", "hidden", TypedPrefValue.StringValue("/x")))
+        assertTrue(AuraBackupValidator.matchesPrefValueType("aura_player_studio", "selectedFolders", TypedPrefValue.StringSetValue(setOf("/music"))))
+        assertTrue(AuraBackupValidator.matchesPrefValueType("aura_player_studio", "selectedFolders", TypedPrefValue.StringSetValue(emptySet())))
+        assertFalse(AuraBackupValidator.matchesPrefValueType("aura_player_studio", "selectedFolders", TypedPrefValue.StringValue("/music")))
         assertTrue(AuraBackupValidator.matchesPrefValueType("aura_player_studio", "pinnedFolder", TypedPrefValue.StringValue("/music")))
         assertFalse(AuraBackupValidator.matchesPrefValueType("aura_player_studio", "pinnedFolder", TypedPrefValue.IntValue(1)))
         assertTrue(AuraBackupValidator.matchesPrefValueType("aura_player_studio", "radius", TypedPrefValue.IntValue(12)))
