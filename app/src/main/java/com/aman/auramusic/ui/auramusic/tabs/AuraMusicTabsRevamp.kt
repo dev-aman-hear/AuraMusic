@@ -3,6 +3,8 @@ package com.aman.auramusic.ui.auramusic.tabs
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -61,7 +63,12 @@ import com.aman.auramusic.ui.auramusic.turntable.auraMusicPanelSegment
 import com.aman.auramusic.ui.theme.engine.ThemePreset
 import com.aman.auramusic.ui.theme.engine.ThemeProvider
 import com.aman.auramusic.ui.theme.engine.ThemeTokens
-import java.util.Calendar
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun rememberHomeRailState(): LazyListState = rememberLazyListState(
+    prefetchStrategy = remember { androidx.compose.foundation.lazy.LazyListPrefetchStrategy(nestedPrefetchItemCount = 1) }
+)
 
 @Composable
 fun AuraMusicHomeTab(
@@ -75,24 +82,16 @@ fun AuraMusicHomeTab(
     onOnlineSongClick: (OnlineSong, List<OnlineSong>) -> Unit = { _, _ -> },
     onArtistClick: (String) -> Unit = {},
     onSectionClick: (String) -> Unit = {},
-    onScrollMinimizeChange: (Boolean) -> Unit = {},
     onProfileClick: () -> Unit = {},
     listState: LazyListState = rememberLazyListState(),
     modifier: Modifier = Modifier
 ) {
-    ScrollMinimizeEffect(listState = listState, onScrollMinimizeChange = onScrollMinimizeChange)
     val tokens = ThemeProvider.tokens
     val preset = tokens.preset
     val isAuraMusic = preset == ThemePreset.AURA_DEFAULT
-    val isSpotify = preset == ThemePreset.SPOTIFY
     val isYtm = preset == ThemePreset.YOUTUBE_MUSIC
 
-    val corner: Dp = when {
-        isAuraMusic -> 4.dp
-        isSpotify -> 6.dp
-        isYtm -> 4.dp
-        else -> 10.dp
-    }
+    val corner = 4.dp
 
     val mixes = remember {
         listOf(
@@ -113,24 +112,16 @@ fun AuraMusicHomeTab(
     val recentPool = remember(recentlyPlayedSongs, liveSongs) {
         recentlyPlayedSongs.ifEmpty { liveSongs }.take(12)
     }
-    val quickPool = remember(liveSongs, recentlyPlayedSongs) {
-        (recentlyPlayedSongs + liveSongs).distinctBy { it.id }.take(9)
+    val quickPool = remember(isYtm, liveSongs, recentlyPlayedSongs) {
+        if (!isYtm) emptyList() else (recentlyPlayedSongs.asSequence() + liveSongs.asSequence())
+            .distinctBy { it.id }.take(9).toList()
     }
     val artists = remember(liveArtists) {
         liveArtists.ifEmpty {
             listOf("The Weeknd", "Taylor Swift", "Dua Lipa", "Frank Ocean", "SZA").map { it to null }
         }
     }
-    val greeting = remember {
-        when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
-            in 5..11 -> "Good morning"
-            in 12..16 -> "Good afternoon"
-            else -> "Good evening"
-        }
-    }
     var selectedMoodChip by remember { mutableStateOf("All") }
-    val showSongShelves = !(isSpotify && selectedMoodChip == "Mixes")
-    val showMixShelves = !(isSpotify && selectedMoodChip == "Music")
     val filteredRecentPool = remember(recentPool, selectedMoodChip, isYtm) {
         filterSongsForMood(recentPool, if (isYtm) selectedMoodChip else "All")
     }
@@ -150,6 +141,19 @@ fun AuraMusicHomeTab(
         }
     }
 
+    val extraSongShelves = remember(homeFeed, liveSongs) {
+        listOf(
+            Triple("New Albums", homeFeed.newAlbums.ifEmpty { liveSongs.take(10) }, "Catalog"),
+            Triple("Top Songs of ${homeFeed.year}", homeFeed.topSongsOfYear.ifEmpty { liveSongs.take(12) }, "Charts"),
+            Triple("Best New Songs", homeFeed.bestNewSongs.ifEmpty { liveSongs.asSequence().drop(2).take(10).toList() }, "Curated"),
+            Triple("New This Week", homeFeed.newThisWeek.ifEmpty { liveSongs.asSequence().drop(4).take(10).toList() }, "Fresh"),
+            Triple("Recent Releases", homeFeed.recentReleases.ifEmpty { liveSongs.asSequence().drop(1).take(10).toList() }, "Pressings"),
+            Triple("Trending Songs", homeFeed.trendingSongs.ifEmpty { liveSongs.take(12) }, "Momentum"),
+            Triple("Everyone's Listening To", homeFeed.everyoneListening.ifEmpty { liveSongs.asReversed().take(10) }, "Popular"),
+            Triple("Shaadi Season", homeFeed.shaadiSeason.ifEmpty { liveSongs.take(10) }, "Special"),
+            Triple("Daily Top 100", homeFeed.dailyTop100.ifEmpty { liveSongs.take(12) }, "Global")
+        )
+    }
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -192,7 +196,7 @@ fun AuraMusicHomeTab(
                             if (isAuraMusic) {
                                 AuraMusicTurntableLabel(text = "AURA MUSIC · LISTENING ROOM")
                             }
-                            AuraMusicTabTitle(if (isSpotify) greeting else "Home", tokens)
+                            AuraMusicTabTitle("Home", tokens)
                         }
                         AuraMusicIconCircleButton(
                             icon = Icons.Rounded.Person,
@@ -201,9 +205,8 @@ fun AuraMusicHomeTab(
                         )
                     }
 
-                    // Theme-specific top chip strip (Spotify & YTM)
-                    if (isSpotify || isYtm) {
-                        val chips = if (isSpotify) listOf("All", "Music", "Mixes") else listOf("All", "Energize", "Relax", "Focus", "Workout")
+                    if (isYtm) {
+                        val chips = listOf("All", "Energize", "Relax", "Focus", "Workout")
                         LazyRow(
                             contentPadding = PaddingValues(horizontal = 20.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -248,106 +251,11 @@ fun AuraMusicHomeTab(
                         AuraMusicRecordShelf(
                             items = shelfEntries,
                             onItemClick = { entry ->
-                                val song = recentPool.firstOrNull { entry.id.startsWith("s_${it.id}_") }
+                                val song = recentPool.getOrNull(shelfEntries.indexOf(entry))
                                 if (song != null) onOnlineSongClick(song, recentPool)
                                 else onHeroClick(entry.title, "Made for You")
                             }
                         )
-                    }
-                }
-                isSpotify -> {
-                    item(key = "home-spotify-grid") {
-                        val rows = remember(filteredQuickPool, mixes, selectedMoodChip) {
-                            filteredQuickPool.take(6).chunked(2)
-                        }
-                        if (selectedMoodChip == "Mixes") {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 16.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                mixes.chunked(2).forEachIndexed { rowIdx, pair ->
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        pair.forEachIndexed { colIdx, (title, _, colors) ->
-                                            val art = ArtworkSmartCache.get("playlist:$title")
-                                                ?: liveSongs.getOrNull(rowIdx * 2 + colIdx)?.artworkUrl
-                                            Row(
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .height(56.dp)
-                                                    .clip(RoundedCornerShape(6.dp))
-                                                    .background(tokens.cardBackground)
-                                                    .clickable { onHeroClick(title, "Made for You") },
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                AuraMusicArtworkImage(
-                                                    artworkUrl = art,
-                                                    contentDescription = title,
-                                                    fallbackColors = colors,
-                                                    shape = RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp),
-                                                    modifier = Modifier.size(56.dp)
-                                                )
-                                                Text(
-                                                    text = title,
-                                                    color = tokens.primaryText,
-                                                    fontSize = 12.5.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    maxLines = 2,
-                                                    lineHeight = 15.sp,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.padding(horizontal = 10.dp)
-                                                )
-                                            }
-                                        }
-                                        if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
-                                    }
-                                }
-                            }
-                        } else if (rows.isNotEmpty()) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 16.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                rows.forEach { pair ->
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        pair.forEach { song ->
-                                            Row(
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .height(56.dp)
-                                                    .clip(RoundedCornerShape(6.dp))
-                                                    .background(tokens.cardBackground)
-                                                    .clickable { onOnlineSongClick(song, filteredQuickPool) },
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                AuraMusicArtworkImage(
-                                                    artworkUrl = song.artworkUrl,
-                                                    contentDescription = song.title,
-                                                    shape = RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp),
-                                                    modifier = Modifier.size(56.dp)
-                                                )
-                                                Text(
-                                                    text = song.title,
-                                                    color = tokens.primaryText,
-                                                    fontSize = 12.5.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    maxLines = 2,
-                                                    lineHeight = 15.sp,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.padding(horizontal = 10.dp)
-                                                )
-                                            }
-                                        }
-                                        if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
-                                    }
-                                }
-                            }
-                        }
                     }
                 }
                 isYtm -> {
@@ -413,38 +321,10 @@ fun AuraMusicHomeTab(
                         }
                     }
                 }
-                else -> {
-                    item(key = "home-apple-picks") {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            AuraMusicSectionHeading(
-                                title = "Top Picks for You",
-                                onActionClick = { onSectionClick("Playlists Made for You") }
-                            )
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 20.dp),
-                                horizontalArrangement = Arrangement.spacedBy(14.dp)
-                            ) {
-                                itemsIndexed(mixes) { idx, (title, subtitle, colors) ->
-                                    val art = ArtworkSmartCache.get("playlist:$title")
-                                        ?: liveSongs.getOrNull(idx)?.artworkUrl
-                                    AuraMusicTallHeroCard(
-                                        badge = "Made for You",
-                                        title = title,
-                                        subtitle = subtitle,
-                                        artworkUrl = art,
-                                        fallbackColors = colors,
-                                        cornerRadius = 16.dp,
-                                        onClick = { onHeroClick(title, "Made for You") }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
             }
 
             // 3. Recently Played / Quick Picks
-            if (showSongShelves && filteredRecentPool.isNotEmpty()) {
+            if (filteredRecentPool.isNotEmpty()) {
                 item(key = "home-recent") {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         AuraMusicSectionHeading(
@@ -455,6 +335,7 @@ fun AuraMusicHomeTab(
                         if (isYtm) {
                             val columns = remember(filteredRecentPool) { filteredRecentPool.take(9).chunked(3) }
                             LazyRow(
+                                state = rememberHomeRailState(),
                                 contentPadding = PaddingValues(horizontal = 12.dp),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
@@ -473,129 +354,60 @@ fun AuraMusicHomeTab(
                                 }
                             }
                         } else {
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 20.dp),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                items(filteredRecentPool) { song ->
-                                    AuraMusicEditorialCard(
-                                        title = song.title,
-                                        subtitle = song.artist,
-                                        artworkUrl = song.artworkUrl,
-                                        cornerRadius = corner,
-                                        cardWidth = if (isAuraMusic) 148.dp else 156.dp,
-                                        onClick = { onOnlineSongClick(song, filteredRecentPool) }
-                                    )
-                                }
-                            }
+                            HomeSongRail(filteredRecentPool, 148.dp, onOnlineSongClick)
                         }
                     }
                 }
             }
 
-            if (showMixShelves && isSpotify && selectedMoodChip == "Mixes") {
-                item(key = "home-spotify-mixes") {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        AuraMusicSectionHeading(
-                            title = "Your daily mixes",
-                            onActionClick = { onSectionClick("Playlists Made for You") }
-                        )
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 20.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            itemsIndexed(mixes) { idx, (title, subtitle, colors) ->
-                                val art = ArtworkSmartCache.get("playlist:$title")
-                                    ?: liveSongs.getOrNull(idx)?.artworkUrl
-                                AuraMusicEditorialCard(
-                                    title = title,
-                                    subtitle = subtitle,
-                                    artworkUrl = art,
-                                    fallbackColors = colors,
-                                    cornerRadius = corner,
-                                    cardWidth = 156.dp,
-                                    onClick = { onHeroClick(title, "Made for You") }
-                                )
-                            }
+            item(key = "home-stations") {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    AuraMusicSectionHeading(
+                        title = "Stations for You",
+                        eyebrow = if (isAuraMusic) "Curated" else null,
+                        onActionClick = { onSectionClick("Stations for You") }
+                    )
+                    LazyRow(
+                        state = rememberHomeRailState(),
+                        contentPadding = PaddingValues(horizontal = 20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        itemsIndexed(orderedStations) { idx, (title, subtitle, colors) ->
+                            val art = ArtworkSmartCache.get("playlist:$title")
+                                ?: liveSongs.getOrNull(idx + 2)?.artworkUrl
+                            AuraMusicEditorialCard(
+                                title = title,
+                                subtitle = subtitle,
+                                artworkUrl = art,
+                                fallbackColors = colors,
+                                cornerRadius = corner,
+                                cardWidth = if (isAuraMusic) 148.dp else 156.dp,
+                                onClick = { onCardClick(title, subtitle) }
+                            )
                         }
                     }
                 }
             }
 
-            if (showMixShelves) {
-                item(key = "home-stations") {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        AuraMusicSectionHeading(
-                            title = if (isSpotify) "Made for you" else "Stations for You",
-                            eyebrow = if (isAuraMusic) "Curated" else null,
-                            onActionClick = { onSectionClick("Stations for You") }
-                        )
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 20.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            itemsIndexed(orderedStations) { idx, (title, subtitle, colors) ->
-                                val art = ArtworkSmartCache.get("playlist:$title")
-                                    ?: liveSongs.getOrNull(idx + 2)?.artworkUrl
-                                AuraMusicEditorialCard(
-                                    title = title,
-                                    subtitle = subtitle,
-                                    artworkUrl = art,
-                                    fallbackColors = colors,
-                                    cornerRadius = corner,
-                                    cardWidth = if (isAuraMusic) 148.dp else 156.dp,
-                                    onClick = { onCardClick(title, subtitle) }
-                                )
-                            }
+            extraSongShelves.forEach { (shelfTitle, songs, eyebrowText) ->
+                if (songs.isNotEmpty()) {
+                    item(key = "home-extra-$shelfTitle", contentType = "song-rail") {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            AuraMusicSectionHeading(
+                                title = shelfTitle,
+                                eyebrow = if (isAuraMusic) eyebrowText else null,
+                                onActionClick = { onSectionClick(shelfTitle) }
+                            )
+                            HomeSongRail(
+                                songs, if (isAuraMusic) 148.dp else 156.dp, onOnlineSongClick,
+                                showAlbum = shelfTitle == "New Albums"
+                            )
                         }
                     }
                 }
             }
 
-            // 5. Extended Unified Editorial Compartments
-            if (showSongShelves) {
-                val extraSongShelves = listOf(
-                    Triple("New Albums", homeFeed.newAlbums.ifEmpty { liveSongs.take(10) }, "Catalog"),
-                    Triple("Top Songs of ${homeFeed.year}", homeFeed.topSongsOfYear.ifEmpty { liveSongs.take(12) }, "Charts"),
-                    Triple("Best New Songs", homeFeed.bestNewSongs.ifEmpty { liveSongs.drop(2).take(10) }, "Curated"),
-                    Triple("New This Week", homeFeed.newThisWeek.ifEmpty { liveSongs.drop(4).take(10) }, "Fresh"),
-                    Triple("Recent Releases", homeFeed.recentReleases.ifEmpty { liveSongs.drop(1).take(10) }, "Pressings"),
-                    Triple("Trending Songs", homeFeed.trendingSongs.ifEmpty { liveSongs.take(12) }, "Momentum"),
-                    Triple("Everyone's Listening To", homeFeed.everyoneListening.ifEmpty { liveSongs.reversed().take(10) }, "Popular"),
-                    Triple("Shaadi Season", homeFeed.shaadiSeason.ifEmpty { liveSongs.take(10) }, "Special"),
-                    Triple("Daily Top 100", homeFeed.dailyTop100.ifEmpty { liveSongs.take(12) }, "Global")
-                )
-                extraSongShelves.forEach { (shelfTitle, songs, eyebrowText) ->
-                    if (songs.isNotEmpty()) {
-                        item(key = "home-extra-$shelfTitle") {
-                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                AuraMusicSectionHeading(
-                                    title = shelfTitle,
-                                    eyebrow = if (isAuraMusic) eyebrowText else null,
-                                    onActionClick = { onSectionClick(shelfTitle) }
-                                )
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = 20.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    itemsIndexed(songs.take(12), key = { idx, s -> "${shelfTitle}_${s.id}_$idx" }) { _, song ->
-                                        AuraMusicEditorialCard(
-                                            title = if (shelfTitle == "New Albums") song.album.ifBlank { song.title } else song.title,
-                                            subtitle = song.artist,
-                                            artworkUrl = song.artworkUrl,
-                                            cornerRadius = corner,
-                                            cardWidth = if (isAuraMusic) 148.dp else 156.dp,
-                                            onClick = { onOnlineSongClick(song, songs) }
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (showMixShelves && homeFeed.updatedPlaylists.isNotEmpty()) {
+            if (homeFeed.updatedPlaylists.isNotEmpty()) {
                 item(key = "home-updated-playlists") {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         AuraMusicSectionHeading(
@@ -604,6 +416,7 @@ fun AuraMusicHomeTab(
                             onActionClick = { onSectionClick("Updated Playlists") }
                         )
                         LazyRow(
+                            state = rememberHomeRailState(),
                             contentPadding = PaddingValues(horizontal = 20.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
@@ -629,25 +442,28 @@ fun AuraMusicHomeTab(
                         eyebrow = if (isAuraMusic) "Cities" else null,
                         onActionClick = { onSectionClick("Top 100: Global") }
                     )
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 20.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        val cityColors = listOf(
+                    val cityBrushes = remember {
+                        listOf(
                             listOf(Color(0xFF8E2DE2), Color(0xFF4A00E0)),
                             listOf(Color(0xFFFA233B), Color(0xFFFF6B81)),
                             listOf(Color(0xFF11998E), Color(0xFF38EF7D)),
                             listOf(Color(0xFF2E7CF6), Color(0xFF56CCF2)),
                             listOf(Color(0xFFF5A623), Color(0xFFD06A12)),
                             listOf(Color(0xFF414345), Color(0xFF232526))
-                        )
+                        ).map { Brush.linearGradient(it) }
+                    }
+                    LazyRow(
+                        state = rememberHomeRailState(),
+                        contentPadding = PaddingValues(horizontal = 20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
                         itemsIndexed(homeFeed.cityCharts, key = { _, c -> "city_$c" }) { idx, city ->
                             Box(
                                 modifier = Modifier
                                     .width(if (isAuraMusic) 148.dp else 156.dp)
                                     .height(104.dp)
                                     .clip(RoundedCornerShape(corner))
-                                    .background(Brush.linearGradient(cityColors[idx % cityColors.size]))
+                                    .background(cityBrushes[idx % cityBrushes.size])
                                     .clickable { onSectionClick("City Charts: $city") }
                                     .padding(14.dp)
                             ) {
@@ -681,6 +497,7 @@ fun AuraMusicHomeTab(
                         onActionClick = { onSectionClick("Artists You Love") }
                     )
                     LazyRow(
+                        state = rememberHomeRailState(),
                         contentPadding = PaddingValues(horizontal = 20.dp),
                         horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
@@ -712,6 +529,39 @@ fun AuraMusicHomeTab(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun HomeSongRail(
+    songs: List<OnlineSong>,
+    width: Dp,
+    play: (OnlineSong, List<OnlineSong>) -> Unit,
+    showAlbum: Boolean = false
+) {
+    val card: @Composable (OnlineSong) -> Unit = { song ->
+        AuraMusicEditorialCard(
+            title = if (showAlbum) song.album.ifBlank { song.title } else song.title,
+            subtitle = song.artist,
+            artworkUrl = song.artworkUrl,
+            cornerRadius = 4.dp,
+            cardWidth = width,
+            onClick = { play(song, songs) }
+        )
+    }
+    if (songs.size <= 2) {
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) { songs.forEach { card(it) } }
+    } else {
+        LazyRow(
+            state = rememberHomeRailState(),
+            contentPadding = PaddingValues(horizontal = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            items(count = minOf(12, songs.size), key = { "${songs[it].id}_$it" }) { card(songs[it]) }
         }
     }
 }

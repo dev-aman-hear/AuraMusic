@@ -4,7 +4,10 @@ import android.content.Context
 import android.net.Uri
 import android.provider.MediaStore
 import com.aman.auramusic.online.lyrics.model.LyricsLine
+import com.aman.auramusic.online.lyrics.model.LyricsWord
 import com.aman.auramusic.online.lyrics.model.SongLyrics
+import com.aman.auramusic.online.lyrics.parser.DuetTtml
+import com.aman.auramusic.online.lyrics.parser.LrcParser
 import com.aman.auramusic.online.model.OnlineSong
 import com.google.gson.Gson
 import java.io.BufferedInputStream
@@ -14,51 +17,123 @@ import java.io.InputStream
 import java.nio.charset.Charset
 import java.security.MessageDigest
 
+data class LyricsCacheStats(
+    val cachedFiles: Int,
+    val cachedBytes: Long,
+    val customFiles: Int,
+    val customBytes: Long
+)
+
 internal object LocalLyricsLoader {
     private const val CACHE_DIR = "lyrics_cache"
+    private const val CUSTOM_DIR = "lyrics_imported"
     private const val MAX_CACHE_FILES = 250
+    private const val MAX_CUSTOM_FILES = 300
     private const val MAX_LRC_BYTES = 512 * 1024
+    private const val MAX_CACHE_JSON_BYTES = 4 * 1024 * 1024
     private const val MAX_TAG_SCAN_BYTES = 2 * 1024 * 1024
     private const val MAX_TAG_TEXT_BYTES = 256 * 1024
-    private val LRC_TIME_REGEX = Regex("\\[(\\d{1,2}):(\\d{2})(?:\\.(\\d{1,3}))?]")
+    private val LRC_TIME_REGEX = Regex("\\[(\\d{1,3}):([0-5]\\d)(?:\\.(\\d{1,3}))?]")
+    private val METADATA_TAG_REGEX = Regex("\\[[a-zA-Z]{2,}:.*]")
     private val gson = Gson()
+    private val cacheLock = Any()
+    private val customLock = Any()
+
+    fun <T> withCustomLyricsLock(block: () -> T): T = synchronized(customLock) { block() }
 
     fun saveToDiskCache(context: Context?, cacheKey: String, lyrics: SongLyrics) {
         if (context == null || lyrics.isEmpty) return
-        runCatching {
-            val dir = File(context.filesDir, CACHE_DIR).apply { if (!exists()) mkdirs() }
-            val file = File(dir, "${hashKey(cacheKey)}.json")
-            file.writeText(gson.toJson(lyrics), Charsets.UTF_8)
-            val files = dir.listFiles() ?: return
-            if (files.size > MAX_CACHE_FILES) {
-                files.sortedBy { it.lastModified() }
-                    .take(files.size - MAX_CACHE_FILES)
-                    .forEach { runCatching { it.delete() } }
+        synchronized(cacheLock) {
+            runCatching {
+                val dir = File(context.filesDir, CACHE_DIR).apply { if (!exists()) mkdirs() }
+                val file = File(dir, "${hashKey(cacheKey)}.json")
+                if (!writeAtomic(file, gson.toJson(lyrics))) return
+                val files = dir.listFiles { entry ->
+                    entry.isFile && entry.name.endsWith(".json")
+                } ?: return
+                if (files.size > MAX_CACHE_FILES) {
+                    files.sortedBy { it.lastModified() }
+                        .take(files.size - MAX_CACHE_FILES)
+                        .forEach { runCatching { it.delete() } }
+                }
             }
         }
     }
 
     fun loadFromDiskCache(context: Context?, cacheKey: String): SongLyrics? {
         if (context == null) return null
-        return runCatching {
+        return synchronized(cacheLock) {
             val file = File(File(context.filesDir, CACHE_DIR), "${hashKey(cacheKey)}.json")
-            if (!file.exists() || file.length() > MAX_LRC_BYTES) return null
-            val parsed = gson.fromJson(file.readText(Charsets.UTF_8), SongLyrics::class.java)
-            val linesRaw = parsed?.lines as? List<*>
-            val valid = parsed != null && linesRaw != null && linesRaw.all { item ->
-                item is LyricsLine &&
-                    @Suppress("SENSELESS_COMPARISON") (item.lineText != null) &&
-                    (item.words as? List<*>)?.all {
-                        it is com.aman.auramusic.online.lyrics.model.LyricsWord
-                    } == true
-            } && !parsed.isEmpty
-            if (!valid) {
-                runCatching { file.delete() }
-                null
-            } else {
-                parsed
-            }
-        }.getOrNull()
+            readValidatedLyricsFile(file)
+        }
+    }
+
+    fun cacheStats(context: Context?): LyricsCacheStats {
+        if (context == null) return LyricsCacheStats(0, 0L, 0, 0L)
+        val (cachedFiles, cachedBytes) = dirStats(File(context.filesDir, CACHE_DIR))
+        val (customFiles, customBytes) = dirStats(File(context.filesDir, CUSTOM_DIR))
+        return LyricsCacheStats(
+            cachedFiles = cachedFiles,
+            cachedBytes = cachedBytes,
+            customFiles = customFiles,
+            customBytes = customBytes
+        )
+    }
+
+    fun clearDiskCache(context: Context?): Long {
+        if (context == null) return 0L
+        return synchronized(cacheLock) {
+            clearDirectory(File(context.filesDir, CACHE_DIR))
+        }
+    }
+
+    fun importCustomLyrics(context: Context?, cacheKey: String, rawText: String): SongLyrics? {
+        if (context == null || cacheKey.isBlank() || rawText.isBlank()) return null
+        if (rawText.length > MAX_LRC_BYTES || rawText.toByteArray(Charsets.UTF_8).size > MAX_LRC_BYTES) return null
+        val parsed = parseLyricsText(rawText, title = "", artist = "", durationSeconds = 0L)
+            ?.takeIf { !it.isEmpty }
+            ?: return null
+        return synchronized(customLock) {
+            runCatching {
+                val dir = File(context.filesDir, CUSTOM_DIR).apply { if (!exists()) mkdirs() }
+                val file = File(dir, "${hashKey(cacheKey)}.json")
+                if (!file.isFile) {
+                    val count = dir.listFiles { entry ->
+                        entry.isFile && entry.name.endsWith(".json")
+                    }?.size ?: 0
+                    if (count >= MAX_CUSTOM_FILES) return@runCatching null
+                }
+                if (writeAtomic(file, gson.toJson(parsed))) parsed else null
+            }.getOrNull()
+        }
+    }
+
+    fun loadCustomLyrics(context: Context?, cacheKey: String): SongLyrics? {
+        if (context == null || cacheKey.isBlank()) return null
+        return synchronized(customLock) {
+            val file = File(File(context.filesDir, CUSTOM_DIR), "${hashKey(cacheKey)}.json")
+            readValidatedLyricsFile(file)
+        }
+    }
+
+    fun hasCustomLyrics(context: Context?, cacheKey: String): Boolean {
+        if (context == null || cacheKey.isBlank()) return false
+        return File(File(context.filesDir, CUSTOM_DIR), "${hashKey(cacheKey)}.json").isFile
+    }
+
+    fun removeCustomLyrics(context: Context?, cacheKey: String): Boolean {
+        if (context == null || cacheKey.isBlank()) return false
+        return synchronized(customLock) {
+            val file = File(File(context.filesDir, CUSTOM_DIR), "${hashKey(cacheKey)}.json")
+            file.isFile && runCatching { file.delete() }.getOrDefault(false)
+        }
+    }
+
+    fun clearCustomLyrics(context: Context?): Long {
+        if (context == null) return 0L
+        return synchronized(customLock) {
+            clearDirectory(File(context.filesDir, CUSTOM_DIR))
+        }
     }
 
     fun loadLocalLyrics(context: Context?, song: OnlineSong, cacheKey: String): SongLyrics? {
@@ -67,6 +142,8 @@ internal object LocalLyricsLoader {
             parseLyricsText(raw, song.title, song.artist, song.durationSeconds)?.let { return it }
         }
         if (context == null) return null
+
+        loadCustomLyrics(context, cacheKey)?.let { return it }
 
         val source = song.streamUrl.trim()
         val resolvedPath = resolveFilePath(context, source)
@@ -84,55 +161,106 @@ internal object LocalLyricsLoader {
         artist: String,
         durationSeconds: Long
     ): SongLyrics? {
-        val cleaned = raw.replace("\r\n", "\n").replace('\r', '\n').trim()
+        val cleaned = raw.removePrefix("\uFEFF").replace("\r\n", "\n").replace('\r', '\n').trim()
         if (cleaned.isBlank()) return null
         if (cleaned.startsWith("<") && cleaned.contains("<tt")) {
-            return com.aman.auramusic.online.lyrics.parser.DuetTtml.parse(cleaned, title, artist, durationSeconds)
+            return DuetTtml.parse(cleaned, title, artist, durationSeconds)
         }
-        if (cleaned.contains('<') && cleaned.contains('>')) {
-            val enhanced = com.aman.auramusic.online.lyrics.parser.LrcParser.parse(cleaned, title, artist, durationSeconds)
-            if (enhanced.isWordSynced) return enhanced
+        if (cleaned.contains(LRC_TIME_REGEX)) {
+            val parsed = LrcParser.parse(cleaned, title, artist, durationSeconds)
+            if (parsed.isSynced) return parsed
         }
-        val lines = mutableListOf<LyricsLine>()
-        for (rawLine in cleaned.lines()) {
-            val matches = LRC_TIME_REGEX.findAll(rawLine).toList()
-            if (matches.isEmpty()) continue
-            val text = rawLine.replace(LRC_TIME_REGEX, "").trim()
-            if (text.isBlank()) continue
-            for (match in matches) {
-                val min = match.groupValues[1].toLongOrNull() ?: continue
-                val sec = match.groupValues[2].toLongOrNull() ?: continue
-                val frac = match.groupValues.getOrNull(3).orEmpty()
-                val ms = when (frac.length) {
-                    0 -> 0L
-                    1 -> (frac.toLongOrNull() ?: 0L) * 100L
-                    2 -> (frac.toLongOrNull() ?: 0L) * 10L
-                    else -> frac.take(3).toLongOrNull() ?: 0L
+        val plain = cleaned.lines()
+            .filterNot { it.trim().matches(METADATA_TAG_REGEX) }
+            .joinToString("\n")
+            .trim()
+        return if (plain.isBlank()) null else SongLyrics(
+            trackName = title,
+            artistName = artist,
+            durationSeconds = durationSeconds,
+            isSynced = false,
+            plainLyrics = plain
+        )
+    }
+
+    private fun readValidatedLyricsFile(file: File): SongLyrics? {
+        if (!file.isFile || file.length() !in 1..MAX_CACHE_JSON_BYTES) return null
+        return runCatching {
+            val parsed = gson.fromJson(file.readText(Charsets.UTF_8), SongLyrics::class.java)
+            val linesRaw = parsed?.lines as? List<*>
+            val valid = parsed != null && linesRaw != null && linesRaw.all { item ->
+                item is LyricsLine &&
+                    @Suppress("SENSELESS_COMPARISON") (item.lineText != null) &&
+                    (item.words as? List<*>)?.all { word ->
+                        word is LyricsWord && @Suppress("SENSELESS_COMPARISON") (word.text != null)
+                    } == true
+            } && !parsed.isEmpty
+            if (!valid) {
+                runCatching { file.delete() }
+                null
+            } else {
+                parsed
+            }
+        }.getOrNull()
+    }
+
+    private fun writeAtomic(target: File, content: String): Boolean {
+        val parent = target.parentFile ?: return false
+        if (!parent.exists() && !parent.mkdirs()) return false
+        val temp = File(parent, "${target.name}.${System.nanoTime()}.tmp")
+        return try {
+            temp.writeText(content, Charsets.UTF_8)
+            if (temp.renameTo(target)) {
+                true
+            } else {
+                val backup = if (target.exists()) File(parent, "${target.name}.bak") else null
+                if (backup != null) {
+                    runCatching { backup.delete() }
+                    if (!target.renameTo(backup)) {
+                        runCatching { temp.delete() }
+                        return false
+                    }
                 }
-                lines.add(LyricsLine(lineText = text, startMs = min * 60_000L + sec * 1_000L + ms))
+                val moved = temp.renameTo(target)
+                if (moved) {
+                    backup?.let { runCatching { it.delete() } }
+                } else {
+                    backup?.renameTo(target)
+                    runCatching { temp.delete() }
+                }
+                moved
+            }
+        } catch (_: Exception) {
+            runCatching { temp.delete() }
+            false
+        }
+    }
+
+    private fun dirStats(dir: File): Pair<Int, Long> {
+        if (!dir.isDirectory) return 0 to 0L
+        var count = 0
+        var bytes = 0L
+        dir.listFiles()?.forEach { file ->
+            if (file.isFile && file.name.endsWith(".json")) {
+                count++
+                bytes += file.length()
             }
         }
-        return if (lines.isNotEmpty()) {
-            SongLyrics(
-                trackName = title,
-                artistName = artist,
-                durationSeconds = durationSeconds,
-                lines = lines.sortedBy { it.startMs },
-                isSynced = true
-            )
-        } else {
-            val plain = cleaned.lines()
-                .filterNot { it.trim().matches(Regex("\\[[a-zA-Z]{2,}:.*]")) }
-                .joinToString("\n")
-                .trim()
-            if (plain.isBlank()) null else SongLyrics(
-                trackName = title,
-                artistName = artist,
-                durationSeconds = durationSeconds,
-                isSynced = false,
-                plainLyrics = plain
-            )
+        return count to bytes
+    }
+
+    private fun clearDirectory(dir: File): Long {
+        if (!dir.isDirectory) return 0L
+        var freed = 0L
+        dir.listFiles()?.forEach { file ->
+            if (file.isFile) {
+                val size = file.length()
+                if (runCatching { file.delete() }.getOrDefault(false)) {
+                    freed += size
+                }
+            }
         }
+        return freed
     }
 
     private fun resolveFilePath(context: Context, source: String): String? {

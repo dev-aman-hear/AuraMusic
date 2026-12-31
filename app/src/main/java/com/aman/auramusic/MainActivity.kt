@@ -8,13 +8,18 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import com.aman.auramusic.playback.SystemLaunchAction
 import com.aman.auramusic.ui.applemusic.AppleMusicShell
 import com.aman.auramusic.viewmodel.MusicViewModel
+import com.aman.auramusic.widget.AuraShortcuts
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
     private val musicViewModel: MusicViewModel by viewModels()
+    private val pendingLaunchAction = MutableStateFlow<SystemLaunchAction?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -32,9 +37,15 @@ class MainActivity : ComponentActivity() {
             window.isNavigationBarContrastEnforced = false
         }
         handleIntent(intent)
+        val lastPlayed = com.aman.auramusic.online.util.LastPlayedStore
+        val hasLast = lastPlayed.getLastOnlineSong(this) != null || lastPlayed.getLastOfflineSongId(this) != -1L
+        AuraShortcuts.updateDynamicShortcuts(this, hasLast)
 
         setContent {
-            AppleMusicShell()
+            AppleMusicShell(
+                pendingLaunchAction = pendingLaunchAction.asStateFlow(),
+                onLaunchActionConsumed = { pendingLaunchAction.value = null }
+            )
         }
     }
 
@@ -56,6 +67,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIntent(intent: Intent?) {
+        val launchAction = SystemLaunchAction.fromAction(intent?.action)
+        if (launchAction != null) {
+            pendingLaunchAction.value = launchAction
+            intent?.action = null
+            return
+        }
         if (intent?.action == Intent.ACTION_VIEW) {
             intent.data?.let { uri ->
                 if (uri.scheme == "auramusic") {
@@ -64,7 +81,10 @@ class MainActivity : ComponentActivity() {
                     if (!handledByManager) {
                         com.aman.auramusic.spotify.SpotifyAccount.callback(this, uri)
                     }
-                } else musicViewModel.handleExternalUri(uri)
+                } else {
+                    intent.data = null
+                    musicViewModel.handleExternalUri(uri)
+                }
             }
         }
     }

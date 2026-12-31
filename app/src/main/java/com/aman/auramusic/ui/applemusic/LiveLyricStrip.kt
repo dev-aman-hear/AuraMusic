@@ -33,6 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.aman.auramusic.online.lyrics.model.activeLyricIndex
 import com.aman.auramusic.online.lyrics.model.SongLyrics
 import com.aman.auramusic.ui.theme.LocalAuraGlassConfig
 import com.aman.auramusic.ui.theme.auraMusicDockGlass
@@ -56,7 +57,8 @@ internal fun LiveLyricStrip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     sampleBackdrop: Boolean = true,
-    isDockCollapsed: Boolean = false
+    isDockCollapsed: Boolean = false,
+    offsetMs: Long = 0L
 ) {
     val studio = LocalPlayerStudio.current
     if (!studio.flag("lyricStrip.enabled", false)) return
@@ -72,17 +74,9 @@ internal fun LiveLyricStrip(
         if (hideWhenEmpty) return
     }
 
-    val activeIndex = remember(syncedLines, positionMs) {
-        if (syncedLines.isEmpty()) -1
-        else {
-            var idx = -1
-            for (i in syncedLines.indices) {
-                if (syncedLines[i].startMs <= positionMs + 120L) idx = i else break
-            }
-            if (idx < 0) 0 else idx
-        }
-    }
-
+    val activeIndex = syncedLines.activeLyricIndex(
+        com.aman.auramusic.online.player.LyricsOffsets.effectivePositionMs(positionMs + 120L, offsetMs)
+    )
     val activeLine = if (activeIndex in syncedLines.indices) syncedLines[activeIndex] else null
     val currentText = activeLine?.lineText ?: "No synced lyrics"
     val nextText = if (showNextLine && activeIndex >= 0 && activeIndex + 1 < syncedLines.size) {
@@ -141,7 +135,12 @@ internal fun LiveLyricStrip(
         )
         Column(modifier = Modifier.weight(1f)) {
             if (activeLine != null && activeLine.words.isNotEmpty()) {
-                val wordText = buildWordSweepText(activeLine, positionMs, primaryColor, secondaryColor)
+                val wordText = buildWordSweepText(
+                    activeLine,
+                    com.aman.auramusic.online.player.LyricsOffsets.effectivePositionMs(positionMs, offsetMs),
+                    primaryColor,
+                    secondaryColor
+                )
                 Text(
                     text = wordText,
                     fontSize = 13.sp,

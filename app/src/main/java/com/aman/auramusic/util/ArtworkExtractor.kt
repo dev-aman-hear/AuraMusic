@@ -19,7 +19,11 @@ object ArtworkExtractor {
             retriever.setDataSource(context, songUri.toUri())
             val bytes = retriever.embeddedPicture
             bytes?.let {
-                BitmapFactory.decodeByteArray(it, 0, it.size)
+                val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(it, 0, it.size, options)
+                options.inSampleSize = artworkSampleSize(options.outWidth, options.outHeight)
+                options.inJustDecodeBounds = false
+                BitmapFactory.decodeByteArray(it, 0, it.size, options)
             }
         } catch (_: Exception) {
             null
@@ -59,4 +63,11 @@ object ArtworkExtractor {
             )
         }
     }
+}
+
+internal fun artworkSampleSize(width: Int, height: Int, maxEdge: Int = 512): Int {
+    require(maxEdge >= 2)
+    var sample = 1
+    while (maxOf(width, height) > maxEdge.toLong() * sample) sample *= 2
+    return sample
 }

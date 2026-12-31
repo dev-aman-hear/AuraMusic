@@ -6,9 +6,14 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
+import androidx.core.graphics.drawable.toBitmap
+import coil.imageLoader
+import coil.request.CachePolicy
+import coil.request.ImageRequest
+import coil.size.Scale
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import android.media.session.MediaSession
-import androidx.core.net.toUri
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.media.app.NotificationCompat.MediaStyle
@@ -21,7 +26,10 @@ class PlaybackNotificationManager(private val context: Context) {
     private val notificationManager = NotificationManagerCompat.from(context)
     var isLyricActive: Boolean = true
 
-    fun ensureChannel() {
+    private var channelReady = false
+
+    private fun ensureChannel() {
+        if (channelReady) return
         val channel = NotificationChannel(
             CHANNEL_ID,
             context.getString(R.string.playback_channel_name),
@@ -31,7 +39,9 @@ class PlaybackNotificationManager(private val context: Context) {
             lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
             setShowBadge(false)
         }
-        context.getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        manager.createNotificationChannel(channel)
+        channelReady = true
     }
 
     fun show(
@@ -41,8 +51,11 @@ class PlaybackNotificationManager(private val context: Context) {
         customArtwork: Bitmap? = null,
         isLyricEnabled: Boolean = isLyricActive
     ) {
-        if (androidx.core.app.ActivityCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            notificationManager.notify(NOTIFICATION_ID, createNotification(song, isPlaying, sessionToken, customArtwork, isLyricEnabled))
+        val mediaNotification = createNotification(song, isPlaying, sessionToken, customArtwork, isLyricEnabled)
+        try {
+            notificationManager.notify(NOTIFICATION_ID, mediaNotification)
+        } catch (e: SecurityException) {
+            android.util.Log.w("AuraPlaybackDebug", "Media session notification unavailable", e)
         }
     }
 
@@ -58,7 +71,9 @@ class PlaybackNotificationManager(private val context: Context) {
         val contentIntent = PendingIntent.getActivity(
             context,
             0,
-            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            Intent(context, MainActivity::class.java)
+                .setAction(SystemLaunchAction.OPEN_PLAYER.action)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val playPauseIntent = actionIntent(PlaybackActionReceiver.ACTION_PLAY_PAUSE, 1)
@@ -81,21 +96,21 @@ class PlaybackNotificationManager(private val context: Context) {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .addAction(
                 NotificationCompat.Action(
-                    android.R.drawable.ic_media_previous,
+                    R.drawable.aura_music_player_ic_player_previous,
                     "Previous",
                     previousIntent
                 )
             )
             .addAction(
                 NotificationCompat.Action(
-                    if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
+                    if (isPlaying) R.drawable.aura_music_player_ic_player_pause else R.drawable.aura_music_player_ic_player_play,
                     if (isPlaying) "Pause" else "Play",
                     playPauseIntent
                 )
             )
             .addAction(
                 NotificationCompat.Action(
-                    android.R.drawable.ic_media_next,
+                    R.drawable.aura_music_player_ic_player_next,
                     "Next",
                     nextIntent
                 )
@@ -116,6 +131,28 @@ class PlaybackNotificationManager(private val context: Context) {
         return builder.build()
     }
 
+    fun createResumeNotification(): android.app.Notification {
+        ensureChannel()
+        val contentIntent = PendingIntent.getActivity(
+            context,
+            0,
+            Intent(context, MainActivity::class.java)
+                .setAction(SystemLaunchAction.OPEN_PLAYER.action)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.aura_launcher_fg)
+            .setContentTitle(context.getString(R.string.app_name))
+            .setContentText(context.getString(R.string.widget_resuming))
+            .setContentIntent(contentIntent)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .build()
+    }
+
     fun clear() {
         notificationManager.cancel(NOTIFICATION_ID)
     }
@@ -130,72 +167,36 @@ class PlaybackNotificationManager(private val context: Context) {
         )
     }
 
-    private val artworkCache = android.util.LruCache<String, Bitmap>(20)
-
-    fun loadArtworkFast(song: Song): Bitmap? {
-        val uri = song.artworkUri
-        if (uri.isNullOrBlank()) {
-            if (song.id == -1L) {
-                return runCatching { com.aman.auramusic.util.ArtworkExtractor.getArtwork(context, song.uri) }.getOrNull()
-            }
-            return null
-        }
-        artworkCache.get(uri)?.let { return it }
-        if (uri.startsWith("http://") || uri.startsWith("https://")) {
-            return null // Do not perform blocking network calls on main/calling thread
-        }
-        return runCatching {
-            context.contentResolver.openInputStream(uri.toUri())?.use { input ->
-                BitmapFactory.decodeStream(input)
-            }
-        }.getOrNull()?.also { bitmap ->
-            artworkCache.put(uri, bitmap)
-        }
+    private val artworkCache = object : android.util.LruCache<String, Bitmap>(6 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
     }
+    private val artworkLocks = Array(8) { Mutex() }
 
-    fun loadArtwork(song: Song): Bitmap? {
-        val uri = song.artworkUri
-        if (uri.isNullOrBlank()) {
-            if (song.id == -1L) {
-                return com.aman.auramusic.util.ArtworkExtractor.getArtwork(context, song.uri)
+    private fun artworkKey(song: Song) = song.artworkUri?.takeIf { it.isNotBlank() }
+        ?: if (song.id == -1L) "embedded:${song.uri}" else null
+
+    fun loadArtworkFast(song: Song): Bitmap? = artworkKey(song)?.let(artworkCache::get)
+
+    fun trimArtwork() = artworkCache.evictAll()
+
+    suspend fun loadArtwork(song: Song): Bitmap? {
+        val key = artworkKey(song) ?: return null
+        return artworkLocks[key.hashCode() and artworkLocks.lastIndex].withLock {
+            artworkCache.get(key)?.let { return@withLock it }
+            val bitmap = if (song.artworkUri.isNullOrBlank()) {
+                com.aman.auramusic.util.ArtworkExtractor.getArtwork(context, song.uri)
+            } else {
+                val request = ImageRequest.Builder(context)
+                    .data(song.artworkUri)
+                    .size(512, 512)
+                    .scale(Scale.FIT)
+                    .allowHardware(false)
+                    .memoryCachePolicy(CachePolicy.DISABLED)
+                    .build()
+                context.imageLoader.execute(request).drawable?.toBitmap()
             }
-            return null
+            bitmap?.also { artworkCache.put(key, it) }
         }
-        return loadArtwork(uri)
-    }
-
-    fun loadArtwork(artworkUri: String?): Bitmap? {
-        if (artworkUri.isNullOrBlank()) return null
-        artworkCache.get(artworkUri)?.let { return it }
-
-        if (artworkUri.startsWith("http://") || artworkUri.startsWith("https://")) {
-            val bitmap = runCatching {
-                val url = java.net.URL(artworkUri)
-                val connection = url.openConnection() as java.net.HttpURLConnection
-                connection.connectTimeout = 5000
-                connection.readTimeout = 5000
-                connection.instanceFollowRedirects = true
-                connection.doInput = true
-                connection.connect()
-                connection.inputStream.use { stream ->
-                    BitmapFactory.decodeStream(stream)
-                }
-            }.getOrNull()
-            if (bitmap != null) {
-                artworkCache.put(artworkUri, bitmap)
-            }
-            return bitmap
-        }
-
-        val bitmap = runCatching {
-            context.contentResolver.openInputStream(artworkUri.toUri())?.use { input ->
-                BitmapFactory.decodeStream(input)
-            }
-        }.getOrNull()
-        if (bitmap != null) {
-            artworkCache.put(artworkUri, bitmap)
-        }
-        return bitmap
     }
 
     companion object {

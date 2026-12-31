@@ -1,5 +1,7 @@
 package com.aman.auramusic.playback
 
+import com.aman.auramusic.online.player.AUDIO_PRO_OFF
+import com.aman.auramusic.online.player.AudioProDsp
 import android.content.Context
 import android.media.*
 import android.os.Handler
@@ -28,6 +30,7 @@ internal class VlcPcm(
     context: Context,
     private val player: MediaPlayer,
     initialDevice: AudioDeviceInfo? = null,
+    private val onRouteChanged: () -> Unit = {},
     private val onSetupFailed: () -> Unit = {}
 ) {
     companion object {
@@ -39,10 +42,11 @@ internal class VlcPcm(
             context: Context,
             player: MediaPlayer,
             initialDevice: AudioDeviceInfo? = null,
+            onRouteChanged: () -> Unit = {},
             onSetupFailed: () -> Unit = {}
         ): VlcPcm? {
             if (!available) return null
-            val sink = VlcPcm(context, player, initialDevice, onSetupFailed)
+            val sink = VlcPcm(context, player, initialDevice, onRouteChanged, onSetupFailed)
             if (!install(player.instance, sink.id)) return null
             streams[sink.id] = sink
             return sink
@@ -72,6 +76,9 @@ internal class VlcPcm(
     private var quiet = 0L
     private var phase = 0.0
     private var gain = 1.0
+    @Volatile var audioPro = AUDIO_PRO_OFF
+    private val proDsp = AudioProDsp()
+    @Volatile private var resetPro = true
     private var samples = FloatArray(0)
     private var checkedAt = 0L
     private var headphones = false
@@ -125,6 +132,15 @@ internal class VlcPcm(
         }
     }
 
+    internal fun signalOutput(): SignalOutput? {
+        val out = acquireTrack() ?: return null
+        return try {
+            out.liveOutput(audioPro.active)
+        } finally {
+            finishTrack()
+        }
+    }
+
     fun routedDevice(): AudioDeviceInfo? {
         val out = acquireTrack() ?: return null
         return try {
@@ -170,7 +186,11 @@ internal class VlcPcm(
                         if (inFlight == 0) replaced = previous else staleTracks.add(previous)
                     }
                     releaseRequested = false
+                    resetPro = true
                     track = output
+                    output.addOnRoutingChangedListener(AudioRouting.OnRoutingChangedListener {
+                        if (!closed && track === output) onRouteChanged()
+                    }, main)
                     preferredDevice?.let { target ->
                         runCatching { output.setPreferredDevice(target) }
                     }
@@ -212,10 +232,21 @@ internal class VlcPcm(
                     val width = prefs.getInt("depth", 65).coerceIn(5, 100) / 100.0
                     val step = 2 * PI * prefs.getInt("frequency", 10).coerceIn(1, 50) / (100.0 * out.sampleRate)
                     val release = 1.0 / out.sampleRate
+                    val pro = audioPro
+                    if (resetPro) {
+                        resetPro = false
+                        proDsp.reset()
+                    }
+                    proDsp.configure(pro, out.sampleRate)
                     var silent = skip
                     for (i in 0 until size step 2) {
+                        if (silent && max(abs(samples[i]), abs(samples[i + 1])) > .003f) silent = false
+                        if (pro.active) {
+                            proDsp.process(samples[i].toDouble(), samples[i + 1].toDouble(), true)
+                            samples[i] = proDsp.left.coerceIn(-1.0, 1.0).toFloat()
+                            samples[i + 1] = proDsp.right.coerceIn(-1.0, 1.0).toFloat()
+                        }
                         val peak = max(abs(samples[i]), abs(samples[i + 1]))
-                        if (peak > .003f) silent = false
                         gain = if (normalize) min(gain + release, .732421875 / max(.732421875, peak.toDouble())) else 1.0
                         val pan = if (rotate) sin(phase) * width else 0.0
                         if (rotate) phase = (phase + step) % (2 * PI)
@@ -236,6 +267,7 @@ internal class VlcPcm(
                 4 -> {
                     val playing = out.playState == AudioTrack.PLAYSTATE_PLAYING
                     runCatching { out.pause(); out.flush() }
+                    resetPro = true
                     quiet = 0
                     speed(false)
                     if (playing && !closed) runCatching { out.play() }

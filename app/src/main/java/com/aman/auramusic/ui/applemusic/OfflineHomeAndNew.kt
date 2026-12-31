@@ -115,6 +115,14 @@ internal data class OfflineLibraryData(
     val moodMixes: List<OfflineMoodMix>,
     val folders: List<OfflineFolderGroup>
 ) {
+    companion object {
+        val Empty = OfflineLibraryData(
+            allTracks = emptyList(), recentlyPlayed = emptyList(), liked = emptyList(),
+            recentlyAdded = emptyList(), heavyRotation = emptyList(), albums = emptyList(),
+            artists = emptyList(), moodMixes = emptyList(), folders = emptyList()
+        )
+    }
+
     fun albumPlaylists(): List<OnlinePlaylist> = albums.map {
         OnlinePlaylist(
             id = "offline_album:${it.title}",
@@ -195,52 +203,15 @@ internal fun splitOfflineArtists(raw: String): List<String> =
         .map { it.trim() }
         .filter { it.isNotBlank() && !it.equals("Unknown artist", ignoreCase = true) && !it.equals("Artist", ignoreCase = true) }
 
-internal fun buildOfflineLibraryData(
-    offlineTracks: List<OnlineSong>,
-    likedSongs: List<OnlineSong>,
-    recentlyPlayedSongs: List<OnlineSong>,
-    playCounts: SharedPreferences,
-    folderMap: Map<String, String>
-): OfflineLibraryData {
-    val byId = offlineTracks.associateBy { it.id }
-    val byStream = offlineTracks.associateBy { it.streamUrl }
-    val byKey = offlineTracks.associateBy { "${it.title.trim().lowercase()}|${it.artist.trim().lowercase()}" }
-
-    fun matchOffline(song: OnlineSong): OnlineSong? =
-        byId[song.id]
-            ?: song.streamUrl.takeIf { it.isNotBlank() }?.let { byStream[it] }
-            ?: byKey["${song.title.trim().lowercase()}|${song.artist.trim().lowercase()}"]
-
-    val liked = likedSongs.mapNotNull(::matchOffline).distinctBy { it.id }
-    val recent = recentlyPlayedSongs.mapNotNull(::matchOffline).distinctBy { it.id }
-    val recentlyAdded = offlineTracks.asReversed()
-    val played = offlineTracks
-        .filter { playCounts.getInt(it.id, 0) > 0 }
-        .sortedByDescending { playCounts.getInt(it.id, 0) }
-    val heavyRotation = if (played.isNotEmpty()) played else offlineTracks.sortedBy { it.title.lowercase() }.take(18)
-
-    val albums = offlineTracks
-        .groupBy { it.album.trim().ifBlank { "Unknown album" } }
-        .entries
-        .sortedWith(compareByDescending<Map.Entry<String, List<OnlineSong>>> { it.value.size }.thenBy { it.key.lowercase() })
-        .map { (title, list) ->
-            OfflineAlbumGroup(
-                title = title,
-                artist = list.firstOrNull { it.artist.isNotBlank() }?.artist.orEmpty(),
-                artworkUrl = list.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl.orEmpty(),
-                songs = list
-            )
-        }
-
-    val artistMap = linkedMapOf<String, MutableList<OnlineSong>>()
+private fun buildArtistGroups(offlineTracks: List<OnlineSong>): List<OfflineArtistGroup> {
+    val artistMap = java.util.TreeMap<String, MutableList<OnlineSong>>(String.CASE_INSENSITIVE_ORDER)
     offlineTracks.forEach { song ->
         val names = splitOfflineArtists(song.artist)
         names.forEach { name ->
-            val key = artistMap.keys.firstOrNull { it.equals(name, ignoreCase = true) } ?: name
-            artistMap.getOrPut(key) { mutableListOf() }.add(song)
+            artistMap.getOrPut(name) { mutableListOf() }.add(song)
         }
     }
-    val artists = artistMap.entries
+    return artistMap.entries
         .sortedWith(compareByDescending<Map.Entry<String, MutableList<OnlineSong>>> { it.value.size }.thenBy { it.key.lowercase() })
         .map { (name, list) ->
             val unique = list.distinctBy { it.id }
@@ -248,11 +219,82 @@ internal fun buildOfflineLibraryData(
                 name = name,
                 artworkUrl = unique.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl.orEmpty(),
                 songs = unique,
-                albumCount = unique.map { it.album.trim().ifBlank { "Unknown album" } }.distinct().size
+                albumCount = unique.mapTo(HashSet()) { it.album.trim().ifBlank { "Unknown album" } }.size
             )
         }
+}
 
-    val folders = offlineTracks
+internal fun offlinePlaylistNames(tracks: List<OnlineSong>, folders: Map<String, String>): Set<String> = buildSet {
+    addAll(listOf("Favorites Mix", "On Repeat", "Lossless Picks", "Deep Listens", "Quick Hits", "Aura Downloads"))
+    OfflineMoodRules.forEach { add(it.title) }
+    tracks.forEach { add(it.album.trim().ifBlank { "Unknown album" }) }
+    folders.values.forEach { path -> add(path); add(path.substringAfterLast('/')) }
+}
+
+private fun buildMoodMixes(offlineTracks: List<OnlineSong>, folderMap: Map<String, String>): List<OfflineMoodMix> = buildList {
+    val lossless = offlineTracks.filter {
+        val f = it.format.uppercase()
+        f.contains("FLAC") || f.contains("ALAC") || f.contains("WAV") || f == "DSF" || f == "DFF" || f == "APE"
+    }
+    addMix("lossless", "Lossless Picks", "hi-res tracks", Color(0xFF34C759), lossless)
+    val matches = List(OfflineMoodRules.size) { mutableListOf<OnlineSong>() }
+    offlineTracks.forEach { song ->
+        val blob = "${song.title} ${song.artist} ${song.album} ${folderMap[song.id].orEmpty()}".lowercase()
+        OfflineMoodRules.forEachIndexed { index, rule ->
+            if (rule.keywords.any { blob.contains(it) }) matches[index].add(song)
+        }
+    }
+    OfflineMoodRules.forEachIndexed { index, rule ->
+        addMix(rule.id, rule.title, "tracks", rule.tint, matches[index])
+    }
+    addMix("long", "Deep Listens", "extended cuts", Color(0xFF32ADE6), offlineTracks.filter { it.durationSeconds >= 270L })
+    addMix("quick", "Quick Hits", "short & punchy", Color(0xFFFF2D55), offlineTracks.filter { it.durationSeconds in 60L..215L })
+}
+
+private fun MutableList<OfflineMoodMix>.addMix(id: String, title: String, label: String, tint: Color, songs: List<OnlineSong>) {
+    if (songs.isNotEmpty()) {
+        val artwork = songs.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl.orEmpty()
+        add(OfflineMoodMix(id, title, "${songs.size} $label", tint, artwork, songs))
+    }
+}
+
+internal fun groupOfflineAlbums(tracks: List<OnlineSong>): List<OfflineAlbumGroup> {
+    val releases = tracks.groupBy { it.album.trim().ifBlank { "Unknown album" } }
+    return releases.flatMap { (title, tracksOnAlbum) ->
+        val artists = tracksOnAlbum.groupBy { it.albumArtist.orEmpty().trim().lowercase() }
+        artists.values.map { songs ->
+            val artist = songs.first().albumArtist?.trim()?.takeIf { it.isNotBlank() }
+                ?: songs.firstOrNull { it.artist.isNotBlank() }?.artist.orEmpty()
+            val ordered = if (songs.any { it.discNumber > 0 || it.trackNumber > 0 }) {
+                songs.sortedWith(compareBy<OnlineSong> { it.discNumber.coerceAtLeast(1) }
+                    .thenBy { it.trackNumber.takeIf { n -> n > 0 } ?: Int.MAX_VALUE })
+            } else songs
+            OfflineAlbumGroup(
+                if (artists.size == 1) title else "$title \u00b7 ${artist.ifBlank { "Unknown artist" }}",
+                artist, ordered.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl.orEmpty(), ordered
+            )
+        }
+    }.sortedWith(compareByDescending<OfflineAlbumGroup> { it.songs.size }.thenBy { it.title.lowercase() })
+}
+
+internal class OfflineLibraryIndex(private val offlineTracks: List<OnlineSong>, folderMap: Map<String, String>) {
+    private val byId = offlineTracks.associateBy { it.id }
+    private val byStream by lazy { offlineTracks.associateBy { it.streamUrl } }
+    private val byKey by lazy { offlineTracks.associateBy(::metadataKey) }
+    private val staticMixes = buildMoodMixes(offlineTracks, folderMap)
+    private val fallbackRotation by lazy { sortLibrarySongs(offlineTracks, 1, false).take(18) }
+
+    private fun metadataKey(song: OnlineSong) = "${song.title.trim().lowercase()}|${song.artist.trim().lowercase()}"
+
+    private fun matchOffline(song: OnlineSong): OnlineSong? = byId[song.id]
+        ?: song.streamUrl.takeIf { it.isNotBlank() }?.let { byStream[it] }
+        ?: byKey[metadataKey(song)]
+
+    private val albums = groupOfflineAlbums(offlineTracks)
+
+    private val artists = buildArtistGroups(offlineTracks)
+
+    private val folders = offlineTracks
         .groupBy { folderMap[it.id] ?: "Aura Downloads" }
         .entries
         .sortedByDescending { it.value.size }
@@ -265,103 +307,52 @@ internal fun buildOfflineLibraryData(
             )
         }
 
-    val mixes = mutableListOf<OfflineMoodMix>()
-    if (liked.isNotEmpty()) {
-        mixes.add(
-            OfflineMoodMix(
-                id = "favorites",
-                title = "Favorites Mix",
-                subtitle = "${liked.size} liked offline",
-                tint = Color(0xFFFA233B),
-                artworkUrl = liked.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl.orEmpty(),
-                songs = liked
-            )
-        )
-    }
-    if (played.isNotEmpty()) {
-        mixes.add(
-            OfflineMoodMix(
-                id = "repeat",
-                title = "On Repeat",
-                subtitle = "${played.size} most played",
-                tint = Color(0xFF5856D6),
-                artworkUrl = played.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl.orEmpty(),
-                songs = played
-            )
-        )
-    }
-    val lossless = offlineTracks.filter {
-        val f = it.format.uppercase()
-        f.contains("FLAC") || f.contains("ALAC") || f.contains("WAV") || f in setOf("DSF", "DFF", "APE")
-    }
-    if (lossless.isNotEmpty()) {
-        mixes.add(
-            OfflineMoodMix(
-                id = "lossless",
-                title = "Lossless Picks",
-                subtitle = "${lossless.size} hi-res tracks",
-                tint = Color(0xFF34C759),
-                artworkUrl = lossless.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl.orEmpty(),
-                songs = lossless
-            )
-        )
-    }
-    OfflineMoodRules.forEach { rule ->
-        val matched = offlineTracks.filter { song ->
-            val blob = "${song.title} ${song.artist} ${song.album} ${folderMap[song.id].orEmpty()}".lowercase()
-            rule.keywords.any { blob.contains(it) }
+    fun project(likedSongs: List<OnlineSong>, recentSongs: List<OnlineSong>, count: (String) -> Int): OfflineLibraryData {
+        val liked = likedSongs.mapNotNull(::matchOffline).distinctBy { it.id }
+        val recent = recentSongs.mapNotNull(::matchOffline).distinctBy { it.id }
+        val played = offlineTracks.mapNotNull { song ->
+            val plays = count(song.id)
+            if (plays > 0) song to plays else null
+        }.sortedByDescending { it.second }.map { it.first }
+        val mixes = buildList<OfflineMoodMix> {
+            addMix("favorites", "Favorites Mix", "liked offline", Color(0xFFFA233B), liked)
+            addMix("repeat", "On Repeat", "most played", Color(0xFF5856D6), played)
+            addAll(staticMixes)
         }
-        if (matched.isNotEmpty()) {
-            mixes.add(
-                OfflineMoodMix(
-                    id = rule.id,
-                    title = rule.title,
-                    subtitle = "${matched.size} tracks",
-                    tint = rule.tint,
-                    artworkUrl = matched.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl.orEmpty(),
-                    songs = matched
-                )
-            )
-        }
-    }
-    val longTracks = offlineTracks.filter { it.durationSeconds >= 270L }
-    if (longTracks.isNotEmpty()) {
-        mixes.add(
-            OfflineMoodMix(
-                id = "long",
-                title = "Deep Listens",
-                subtitle = "${longTracks.size} extended cuts",
-                tint = Color(0xFF32ADE6),
-                artworkUrl = longTracks.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl.orEmpty(),
-                songs = longTracks
-            )
+        return OfflineLibraryData(
+            allTracks = offlineTracks,
+            recentlyPlayed = recent,
+            liked = liked,
+            recentlyAdded = offlineTracks.asReversed(),
+            heavyRotation = played.ifEmpty { fallbackRotation },
+            albums = albums,
+            artists = artists,
+            moodMixes = mixes,
+            folders = folders
         )
     }
-    val quickHits = offlineTracks.filter { it.durationSeconds in 60L..215L }
-    if (quickHits.isNotEmpty()) {
-        mixes.add(
-            OfflineMoodMix(
-                id = "quick",
-                title = "Quick Hits",
-                subtitle = "${quickHits.size} short & punchy",
-                tint = Color(0xFFFF2D55),
-                artworkUrl = quickHits.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl.orEmpty(),
-                songs = quickHits
-            )
-        )
-    }
+}
 
-    return OfflineLibraryData(
-        allTracks = offlineTracks,
-        recentlyPlayed = recent,
-        liked = liked,
-        recentlyAdded = recentlyAdded,
-        heavyRotation = heavyRotation,
-        albums = albums,
-        artists = artists,
-        moodMixes = mixes,
-        folders = folders
-    )
+@Composable
+internal fun rememberOfflineLibrary(
+    tracks: List<OnlineSong>,
+    folderMap: Map<String, String>,
+    liked: List<OnlineSong>,
+    recent: List<OnlineSong>,
+    playCounts: SharedPreferences
+): OfflineLibraryData {
+    var index by remember(tracks, folderMap) { mutableStateOf<OfflineLibraryIndex?>(null) }
+    androidx.compose.runtime.LaunchedEffect(tracks, folderMap) {
+        index = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { OfflineLibraryIndex(tracks, folderMap) }
+    }
+    val ready = index ?: return OfflineLibraryData.Empty
+    var result by remember(ready) { mutableStateOf(OfflineLibraryData.Empty) }
+    androidx.compose.runtime.LaunchedEffect(ready, liked, recent, playCounts) {
+        result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            ready.project(liked, recent) { playCounts.getInt(it, 0) }
+        }
+    }
+    return result
 }
 
 @Composable
@@ -1042,7 +1033,7 @@ private fun OfflineEmptyStateCard(
         Icon(Icons.Rounded.LibraryMusic, null, tint = t.accent, modifier = Modifier.size(36.dp))
         Text("No offline songs yet", color = t.primaryText, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
         Text(
-            "Scan your device or enable visible folders in Settings to fill Home, New, Library, and Search offline.",
+            "Scan your device and select folders in Settings → Audio folders to fill Home, New, Library, and Search offline.",
             color = t.secondaryText,
             fontSize = 13.sp,
             textAlign = TextAlign.Center

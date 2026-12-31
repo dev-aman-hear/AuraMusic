@@ -34,7 +34,7 @@ data class ThemeNavBinding(
 fun defaultNavBindingFor(preset: ThemePreset): ThemeNavBinding = when (preset) {
     ThemePreset.APPLE_MUSIC -> ThemeNavBinding(
         navBarStyle = NavBarStyle.LIQUID_CAPSULE,
-        auraNavStyle = AuraNavStyle.LiquidGlass
+        auraNavStyle = AuraNavStyle.LiquidCapsule
     )
     ThemePreset.AURA_DEFAULT -> ThemeNavBinding(
         navBarStyle = NavBarStyle.LIQUID_CAPSULE,
@@ -143,7 +143,6 @@ fun ThemedHomeScreen(
         onOnlineSongClick = onOnlineSongClick,
         onArtistClick = onArtistClick,
         onSectionClick = onSectionClick,
-        onScrollMinimizeChange = onScrollMinimizeChange,
         onProfileClick = onProfileClick,
         listState = listState,
         modifier = modifier
@@ -238,6 +237,10 @@ fun ThemedLibraryScreen(
     contentPadding: PaddingValues,
     onPlaylistClick: (title: String, subtitle: String) -> Unit,
     onCategoryClick: (String) -> Unit = {},
+    folderShortcut: (@Composable () -> Unit)? = null,
+    deviceSongs: List<OnlineSong> = emptyList(),
+    deviceFolders: Map<String, String> = emptyMap(),
+    playDevice: (OnlineSong, List<OnlineSong>) -> Unit = { _, _ -> },
     likedSongs: List<OnlineSong> = emptyList(),
     onOpenLikedSongs: () -> Unit = {},
     recentlyAddedItems: List<Pair<String, String>> = emptyList(),
@@ -250,6 +253,7 @@ fun ThemedLibraryScreen(
     modifier: Modifier = Modifier
 ) = when (ThemeProvider.tokens.preset) {
     ThemePreset.APPLE_MUSIC -> AppleMusicLibraryScreen(
+        folderShortcut = folderShortcut,
         contentPadding = contentPadding,
         onPlaylistClick = onPlaylistClick,
         onCategoryClick = onCategoryClick,
@@ -265,6 +269,10 @@ fun ThemedLibraryScreen(
         modifier = modifier
     )
     ThemePreset.SPOTIFY -> SpotifyLibraryScreen(
+        folderShortcut = folderShortcut,
+        deviceSongs = deviceSongs,
+        deviceFolders = deviceFolders,
+        playDevice = playDevice,
         contentPadding = contentPadding,
         onPlaylistClick = onPlaylistClick,
         onCategoryClick = onCategoryClick,
@@ -280,6 +288,7 @@ fun ThemedLibraryScreen(
         modifier = modifier
     )
     ThemePreset.YOUTUBE_MUSIC, ThemePreset.AURA_DEFAULT -> AuraMusicLibraryTab(
+        folderShortcut = folderShortcut,
         contentPadding = contentPadding,
         onPlaylistClick = onPlaylistClick,
         onCategoryClick = onCategoryClick,

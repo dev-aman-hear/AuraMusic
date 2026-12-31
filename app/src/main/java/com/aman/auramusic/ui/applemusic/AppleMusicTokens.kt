@@ -172,7 +172,8 @@ data class AppleMusicTrackUi(
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
     val qualityBadge: String = "AAC",
-    val qualityDetail: String = "320 kbps AAC • Direct Stream"
+    val qualityDetail: String = "320 kbps AAC • Direct Stream",
+    val availabilitySong: com.aman.auramusic.online.model.OnlineSong? = null
 )
 
 /**

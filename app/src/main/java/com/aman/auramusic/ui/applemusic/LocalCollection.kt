@@ -39,15 +39,15 @@ internal fun FolderPicker(folders: Map<String, Int>, padding: PaddingValues, sca
     val t = ThemeProvider.tokens
     var query by rememberSaveable { mutableStateOf("") }
     val paths = remember(folders, query) { filteredFolders(folders, query) }
-    val visible = paths.count { it !in studio.hidden }
+    val visible = studio.folderSelection.visibleCount(paths)
     Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 16.dp)) {
         OutlinedTextField(query, { query = it }, singleLine = true,
             placeholder = { Text("Find an audio folder") }, modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(18.dp), textStyle = androidx.compose.ui.text.TextStyle(color = t.primaryText))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("$visible of ${paths.size} visible", Modifier.weight(1f), color = t.secondaryText, fontSize = 13.sp)
-            TextButton({ studio.hide(studio.hidden - paths.toSet()) }) { Text("Show all", color = t.accent) }
-            TextButton({ studio.hide(studio.hidden + paths) }) { Text("Hide all", color = t.accent) }
+            TextButton({ studio.setFoldersVisible(paths, true) }) { Text("Show all", color = t.accent) }
+            TextButton({ studio.setFoldersVisible(paths, false) }) { Text("Hide all", color = t.accent) }
         }
         androidx.compose.foundation.lazy.LazyColumn(contentPadding = PaddingValues(bottom = padding.calculateBottomPadding() + 36.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -57,8 +57,8 @@ internal fun FolderPicker(folders: Map<String, Int>, padding: PaddingValues, sca
             }
             items(paths.size, key = { paths[it] }) { index ->
                 val path = paths[index]
-                val checked = path !in studio.hidden
-                val toggle: () -> Unit = { studio.hide(if (checked) studio.hidden + path else studio.hidden - path) }
+                val checked = studio.folderSelection.isVisible(path)
+                val toggle: () -> Unit = { studio.setFoldersVisible(listOf(path), !checked) }
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(t.cardBackground)
                     .clickable { toggle() }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.Folder, null, tint = if (checked) t.accent else t.tertiaryText)
@@ -105,6 +105,9 @@ internal fun LocalCollection(
     heading: String? = null,
     back: (() -> Unit)? = null,
     downloads: (() -> Unit)? = null,
+    access: DeviceAccess? = null,
+    onRemovePin: (() -> Unit)? = null,
+    reviewFolders: () -> Unit = {},
     onPlayNext: ((OnlineSong) -> Unit)? = null,
     onAddToQueue: ((OnlineSong) -> Unit)? = null,
     settings: () -> Unit,
@@ -140,21 +143,21 @@ internal fun LocalCollection(
         }
     }
     val browsing = mode != "Songs" && group == null
-    val rows = remember(filteredSource, buckets, group, query, browsing, order, reversed, mode) {
-        val source = if (browsing) buckets.toSortedMap(String.CASE_INSENSITIVE_ORDER.thenBy { it }).values.map { it.first() }
-        else group?.let { buckets[it].orEmpty() } ?: filteredSource
-        val matches = source.filter {
-            query.isBlank() ||
-                folder(it).contains(query, true) ||
-                it.title.contains(query, true) ||
-                it.artist.contains(query, true) ||
-                it.album.contains(query, true)
+    val groups = if (browsing) remember(buckets) { orderedLibraryGroups(buckets) } else emptyList()
+    val rows = remember(filteredSource, buckets, group, query, browsing, order, reversed, mode, folderMap) {
+        val term = query.trim()
+        fun matches(song: OnlineSong) = term.isEmpty() || song.matchesLibraryQuery(term, folder(song))
+        val matchingRows = if (browsing) {
+            matchingLibraryGroups(groups, ::matches)
+        } else {
+            val source = group?.let { buckets[it].orEmpty() } ?: filteredSource
+            if (term.isEmpty()) source else source.filter(::matches)
         }
-        sortLibrarySongs(matches, order, reversed)
+        sortLibrarySongs(matchingRows, order, reversed)
     }
     val totalMinutes = remember(songs) { (songs.sumOf { it.durationSeconds } / 60L).toInt() }
-    val albumCount = remember(songs) { songs.map { it.album.ifBlank { "Unknown album" } }.distinct().size }
-    val artistCount = remember(songs) { songs.map { it.artist.ifBlank { "Unknown artist" } }.distinct().size }
+    val albumCount = remember(songs) { songs.mapTo(HashSet()) { it.album.ifBlank { "Unknown album" } }.size }
+    val artistCount = remember(songs) { songs.mapTo(HashSet()) { it.artist.ifBlank { "Unknown artist" } }.size }
     val flacCount = remember(songs) { songs.count { it.format.equals("flac", ignoreCase = true) } }
     val quickPlay = remember(songs) { songs.take(10) }
     val displayTitle = group?.substringAfterLast('/')
@@ -243,6 +246,16 @@ internal fun LocalCollection(
             )
         }
 
+        if (onRemovePin != null) {
+            TextButton(onClick = onRemovePin) { Text("Remove folder shortcut", color = t.accent) }
+        } else if (access != null && mode == "Folders" && group != null && group in buckets) {
+            val path = group
+            val pinned = studio.pinnedFolder == path
+            TextButton(onClick = { studio.pinFolder(if (pinned) null else path) }) {
+                Icon(Icons.Rounded.PushPin, null, tint = t.accent)
+                Text(if (pinned) "Unpin folder" else if (studio.pinnedFolder == null) "Pin folder to Library" else "Replace pinned folder", color = t.accent)
+            }
+        }
         // AuraMusic-style pill search bar (no heavy outline)
         if (search || finding) {
             Row(
@@ -486,6 +499,8 @@ internal fun LocalCollection(
                 if (rows.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                     if (songs.isEmpty()) {
                         LocalAccessCard(
+                            access = access,
+                            onFolders = reviewFolders,
                             onScan = reload,
                             onSettings = settings
                         )
@@ -516,7 +531,7 @@ internal fun LocalCollection(
                                 "$count $trackWord"
                             ).joinToString(" · ")
                             "Artists" -> {
-                                val aCount = list.map { it.album.ifBlank { "Unknown album" } }.distinct().size
+                                val aCount = remember(list) { list.mapTo(HashSet()) { it.album.ifBlank { "Unknown album" } }.size }
                                 if (aCount > 1) "$aCount albums · $count $trackWord" else "$count $trackWord"
                             }
                             else -> "$count $trackWord"
@@ -526,9 +541,7 @@ internal fun LocalCollection(
                     }
                     val formatTag = if (!browsing) song.format.trim().uppercase().takeIf { it.isNotBlank() && it.length <= 5 } else null
                     val durationTag = if (!browsing && song.durationSeconds > 0) {
-                        val m = song.durationSeconds / 60
-                        val s = song.durationSeconds % 60
-                        "%d:%02d".format(m, s)
+                        song.durationFormatted
                     } else null
                     val isArtistCard = browsing && mode == "Artists"
 
@@ -735,11 +748,29 @@ internal fun LocalCollection(
     }
 }
 
+internal fun rankLibraryTracks(
+    tracks: List<OnlineSong>,
+    artists: Boolean,
+    count: (String) -> Int
+): List<OnlineSong> {
+    val ranked = tracks.asSequence().distinctBy { it.id }
+        .map { it to count(it.id) }
+        .filter { artists || it.second > 0 }
+        .sortedByDescending { it.second }
+        .map { it.first }
+    return if (artists) ranked.distinctBy { it.artist.trim().lowercase() }.toList() else ranked.toList()
+}
+
 internal fun sortLibrarySongs(input: List<OnlineSong>, order: Int, reverse: Boolean): List<OnlineSong> {
     val sorted = when(order) {
-        1 -> input.sortedBy { it.title.lowercase() }
-        2 -> input.sortedBy { it.artist.lowercase() }
-        3 -> input.sortedBy { it.album.lowercase() }
+        in 1..3 -> input.map { song ->
+            val field = when (order) {
+                1 -> song.title
+                2 -> song.artist
+                else -> song.album
+            }
+            field.lowercase() to song
+        }.sortedBy { it.first }.map { it.second }
         4 -> input.sortedByDescending { it.durationSeconds }
         else -> input
     }
@@ -748,6 +779,8 @@ internal fun sortLibrarySongs(input: List<OnlineSong>, order: Int, reverse: Bool
 
 @Composable
 private fun LocalAccessCard(
+    access: DeviceAccess?,
+    onFolders: () -> Unit,
     onScan: () -> Unit,
     onSettings: () -> Unit
 ) {
@@ -768,24 +801,25 @@ private fun LocalAccessCard(
             tint = t.accent,
             modifier = Modifier.size(34.dp)
         )
-        Text(
-            text = "No local audio indexed",
-            color = t.primaryText,
-            fontSize = 17.sp,
-            fontWeight = FontWeight.SemiBold
-        )
-        Text(
-            text = "Grant media permission or enable visible folders in Settings → Library & Content → Audio folders.",
-            color = t.secondaryText,
-            fontSize = 13.sp,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            FilledTonalButton(onClick = onScan) {
-                Text("Scan device")
+        val context = androidx.compose.ui.platform.LocalContext.current
+        Text(access?.title ?: "No songs here yet", color = t.primaryText, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+        Text(access?.hint ?: "Scan your device or check your library settings.", color = t.secondaryText,
+            fontSize = 13.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        if (access == DeviceAccess.SCANNING) {
+            CircularProgressIndicator(color = t.accent)
+        } else {
+            FilledTonalButton(onClick = if (access == DeviceAccess.HIDDEN) onFolders else onScan) {
+                Text(access?.action ?: "Scan device")
             }
-            TextButton(onClick = onSettings) {
-                Text("Open settings", color = t.accent)
+            if (access == DeviceAccess.PERMISSION) {
+                TextButton(onClick = {
+                    context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        android.net.Uri.fromParts("package", context.packageName, null)))
+                }) { Text("App permissions", color = t.accent) }
+            } else {
+                TextButton(onClick = if (access == DeviceAccess.HIDDEN) onScan else onSettings) {
+                    Text(if (access == DeviceAccess.HIDDEN) "Scan again" else "Open settings", color = t.accent)
+                }
             }
         }
     }

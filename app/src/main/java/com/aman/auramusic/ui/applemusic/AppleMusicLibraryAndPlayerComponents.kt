@@ -72,34 +72,89 @@ import org.json.JSONObject
 
 object AppleMusicLibraryStore {
     private const val PREFS = "apple_music_library_store"
+    private const val SMART_RULES = "smart_playlist_rules_v1"
+
+    internal fun loadSmartPlaylists(context: Context): List<SmartPlaylist> =
+        decodeSmartPlaylists(prefs(context).getString(SMART_RULES, null) ?: "[]")
+
+    internal fun saveSmartPlaylists(context: Context, rules: List<SmartPlaylist>) {
+        prefs(context).edit().putString(SMART_RULES, encodeSmartPlaylists(rules)).apply()
+    }
 
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     fun saveSongs(context: Context, key: String, songs: List<OnlineSong>) {
-        val arr = JSONArray()
-        songs.forEach { s ->
-            arr.put(JSONObject().apply {
-                put("id", s.id)
-                put("title", s.title)
-                put("artist", s.artist)
-                put("album", s.album)
-                put("artworkUrl", s.artworkUrl)
-                put("durationSeconds", s.durationSeconds)
-                put("source", s.source.name)
-                put("streamUrl", s.streamUrl)
-                put("bitrate", s.bitrate)
-                put("format", s.format)
-                put("extractorTier", s.extractorTier)
-                put("audioCodec", s.audioCodec)
-            })
-        }
-        prefs(context).edit().putString(key, arr.toString()).apply()
+        val json = songs.joinToString(",", "[", "]", transform = ::encodeLibrarySong)
+        if (key.startsWith("custom_playlist_")) writePlaylist(context, key) { ImportCheckpoint(0, json) }
+        else prefs(context).edit().putString(key, json).apply()
     }
 
-    fun loadSongs(context: Context, key: String): List<OnlineSong> {
-        val raw = prefs(context).getString(key, null) ?: return emptyList()
+    internal fun editablePlaylist(context: Context, title: String): String? {
+        val store = prefs(context)
+        val key = "custom_playlist_$title"
+        if (store.getInt(playlistPartKey(key, 0), 0) != 0) return null
+        return store.getString(key, null)?.takeUnless { it.isBlank() || it == "[]" }
+    }
+
+    internal fun applyPlaylistPreview(context: Context, edit: PlaylistEdit, preview: PlaylistPreview): Boolean {
+        val store = prefs(context)
+        if (edit.sources.any { (name, raw) -> editablePlaylist(context, name) != raw }) return false
+        if (edit.merge) {
+            val title = preview.payloads.keys.single()
+            val key = "custom_playlist_$title"
+            if (store.contains(key) || store.contains(playlistPartKey(key, 0)) || getImportedBrowseId(context, title) != null) return false
+        }
+        val editor = store.edit().putString("library_playlists", preview.pairs)
+        preview.payloads.forEach { (title, raw) -> editor.putString("custom_playlist_$title", raw) }
+        editor.apply()
+        return true
+    }
+
+    internal fun beginImport(context: Context, title: String): ImportMatches? {
+        val key = "custom_playlist_$title"
+        val store = prefs(context)
+        val base = store.getString(key, null)
+        val parts = store.getInt(playlistPartKey(key, 0), 0)
+        val matches = ImportMatches(base)
+        return matches.takeIf { it.reconcile(base, parts) { loadPlaylistForEdit(context, title) } }
+    }
+
+    internal fun saveImport(context: Context, title: String, matches: ImportMatches, final: Boolean): Boolean {
+        val key = "custom_playlist_$title"
+        val store = prefs(context)
+        val parts = store.getInt(playlistPartKey(key, 0), 0)
+        if (!matches.reconcile(store.getString(key, null), parts) { loadPlaylistForEdit(context, title) }) return false
+        writePlaylist(context, key) { matches.checkpoint(it, final) }
+        return true
+    }
+
+    private fun writePlaylist(context: Context, key: String, update: (Int) -> ImportCheckpoint?) {
+        val store = prefs(context)
+        val counter = playlistPartKey(key, 0)
+        val previous = store.getInt(counter, 0)
+        val change = update(previous) ?: return
+        val editor = store.edit()
+        change.writeTo(key, previous) { name, value -> editor.putString(name, value) }
+        if (change.parts == 0) editor.remove(counter) else editor.putInt(counter, change.parts)
+        editor.apply()
+    }
+
+    fun loadSongs(context: Context, key: String): List<OnlineSong> = readSongs(context, key).orEmpty()
+
+    internal fun loadPlaylistForEdit(context: Context, title: String): List<OnlineSong>? =
+        readSongs(context, "custom_playlist_$title").also {
+            if (it == null) android.widget.Toast.makeText(context, "Playlist data is incomplete. No changes saved.", android.widget.Toast.LENGTH_LONG).show()
+        }
+
+    private fun readSongs(context: Context, key: String): List<OnlineSong>? {
+        val store = prefs(context)
         return runCatching {
+            val parts = if (key.startsWith("custom_playlist_")) store.getInt(playlistPartKey(key, 0), 0) else 0
+            val first = store.getString(key, null) ?: if (parts == 0) return emptyList() else return null
+            val raw = readPlaylistParts(first, parts) {
+                store.getString(playlistPartKey(key, it), null)
+            }
             val arr = JSONArray(raw)
             List(arr.length()) { i ->
                 val o = arr.getJSONObject(i)
@@ -119,13 +174,16 @@ object AppleMusicLibraryStore {
                     bitrate = o.optString("bitrate"),
                     format = o.optString("format"),
                     extractorTier = o.optString("extractorTier"),
-                    audioCodec = o.optString("audioCodec")
+                    audioCodec = o.optString("audioCodec"),
+                    localSizeBytes = o.optLong("localSizeBytes", 0L),
+                    localDurationMs = o.optLong("localDurationMs", 0L),
+                    originalLocalTags = if (o.has("originalLocalTags")) o.optString("originalLocalTags") else null
                 )
                 ArtworkSmartCache.put("${song.title}|${song.artist}", song.artworkUrl)
                 ArtworkSmartCache.put(song.title, song.artworkUrl)
                 song
             }
-        }.getOrDefault(emptyList())
+        }.getOrNull()
     }
 
     fun savePairs(context: Context, key: String, pairs: List<Pair<String, String>>) {
@@ -201,10 +259,20 @@ object AppleMusicLibraryStore {
         prefs(context).edit().putStringSet("allowed_local_folders", folders).apply()
     }
 
-    fun saveRecentTimestamps(context: Context, timestamps: Map<String, Long>) {
-        val obj = JSONObject()
-        timestamps.forEach { (id, ts) -> if (ts > 0L) obj.put(id, ts) }
-        prefs(context).edit().putString("recent_songs_timestamps", obj.toString()).apply()
+    internal fun loadHistory(context: Context): RecentHistory {
+        val songs = loadSongs(context, "recent_songs").take(100)
+        val ids = songs.mapTo(hashSetOf()) { it.id }
+        val raw = prefs(context).getString("recent_listens_v1", null) ?: "{}"
+        return RecentHistory(songs, loadRecentTimestamps(context).filterKeys { it in ids }, decodeListens(raw, ids))
+    }
+
+    internal fun saveHistory(context: Context, history: RecentHistory, rows: HistoryRows, songsChanged: Boolean) {
+        val editor = prefs(context).edit().putString("recent_listens_v1", encodeListens(history.details))
+        if (songsChanged) {
+            editor.putString("recent_songs", rows.encode(history.songs))
+                .putString("recent_songs_timestamps", history.encodeTimestamps())
+        }
+        editor.apply()
     }
 
     fun loadRecentTimestamps(context: Context): Map<String, Long> {
@@ -650,6 +718,10 @@ fun AppleMusicTrackOptionsSheet(
     sourceDetail: String = "YouTube Music",
     sleepTimerLabel: String? = null,
     onSleepTimerClick: (() -> Unit)? = null,
+    loopLabel: String = "A–B repeat",
+    onLoop: (() -> Unit)? = null,
+    onAmbient: (() -> Unit)? = null,
+    onLyricCards: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onPlayNext: () -> Unit,
     onAddToQueue: () -> Unit,
@@ -764,6 +836,9 @@ fun AppleMusicTrackOptionsSheet(
                     if (showAddToSongs) add((if (isInSongs) "Remove from Songs" else "Add to Songs") to onToggleInSongs)
                     add((if (isLiked) "Remove from Liked Songs" else "Add to Liked Songs") to onToggleLiked)
                     add(downloadLabel to onToggleDownload)
+                    if (onLoop != null) add(loopLabel to onLoop)
+                    if (onAmbient != null) add("Ambient Mode" to onAmbient)
+                    if (onLyricCards != null) add("Lyrics Studio" to onLyricCards)
                     if (onSleepTimerClick != null) {
                         val timerTitle = if (sleepTimerLabel.isNullOrBlank()) "Sleep Timer" else "Sleep Timer · $sleepTimerLabel"
                         add(timerTitle to onSleepTimerClick)

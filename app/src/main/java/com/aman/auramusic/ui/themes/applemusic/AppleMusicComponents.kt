@@ -231,37 +231,16 @@ fun AppleMusicLargeTitle(
                     .clickable(role = Role.Button, onClickLabel = moreLabel, onClick = onMore),
                 contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(AppleMusicDesign.raised)
-                        .border(0.5.dp, AppleMusicDesign.chromeStroke, CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (useProfileAvatar) {
-                        if (!profilePhotoUrl.isNullOrBlank()) {
-                            AsyncImage(
-                                model = profilePhotoUrl,
-                                contentDescription = moreLabel,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize().clip(CircleShape)
-                            )
-                        } else {
-                            androidx.compose.foundation.Image(
-                                painter = painterResource(R.drawable.aura_logo),
-                                contentDescription = moreLabel,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize().clip(CircleShape)
-                            )
-                        }
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.MoreVert,
-                            contentDescription = moreLabel,
-                            tint = AppleMusicDesign.label,
-                            modifier = Modifier.size(20.dp)
-                        )
+                if (useProfileAvatar) {
+                    AuraProfileAvatarCircle(profilePhotoUrl, moreLabel)
+                } else {
+                    Box(
+                        modifier = Modifier.size(34.dp).clip(CircleShape)
+                            .background(AppleMusicDesign.raised)
+                            .border(0.5.dp, AppleMusicDesign.chromeStroke, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Rounded.MoreVert, moreLabel, Modifier.size(20.dp), tint = AppleMusicDesign.label)
                     }
                 }
             }

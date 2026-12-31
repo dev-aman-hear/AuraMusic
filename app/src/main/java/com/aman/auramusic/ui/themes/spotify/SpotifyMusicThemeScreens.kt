@@ -28,10 +28,12 @@ import androidx.compose.ui.text.style.*
 import androidx.compose.ui.unit.*
 import coil.compose.AsyncImage
 import com.aman.auramusic.online.model.*
+import com.aman.auramusic.ui.applemusic.matchesLibraryQuery
 import com.aman.auramusic.ui.applemusic.AppleMusicTrackUi
 import com.aman.auramusic.ui.applemusic.AppleMusicTab
 import com.aman.auramusic.ui.applemusic.ArtworkSmartCache
 import com.aman.auramusic.ui.applemusic.rememberArtworkPalette
+import com.aman.auramusic.ui.library.LibraryCategory
 import kotlin.math.abs
 
 import androidx.compose.foundation.text.BasicTextField
@@ -66,7 +68,10 @@ fun SpotifyHomeScreen(
     var filter by rememberSaveable { mutableStateOf("All") }
     val scope = rememberCoroutineScope()
     val current = LocalSpotifyId.current
-    val all = (recentlyPlayedSongs + homeFeed.trendingSongs + liveSongs + homeFeed.newThisWeek).distinctBy { it.id }
+    val all = remember(recentlyPlayedSongs, homeFeed.trendingSongs, liveSongs, homeFeed.newThisWeek) {
+        (recentlyPlayedSongs.asSequence() + homeFeed.trendingSongs + liveSongs + homeFeed.newThisWeek)
+            .distinctBy { it.id }.toList()
+    }
     fun cards(songs: List<OnlineSong>) = songs.spotifyItems(current, onOnlineSongClick, onMoreClick)
     val playlists = homeFeed.updatedPlaylists.mapIndexed { index, item ->
         SpotifyItem("playlist" + index, item.title, item.subtitle, item.artworkUrl) { onCardClick(item.title, item.subtitle) }
@@ -74,13 +79,13 @@ fun SpotifyHomeScreen(
     val artists = liveArtists.mapIndexed { index, pair ->
         SpotifyItem("artist" + index, pair.first, "", pair.second, round = true) { onArtistClick(pair.first) }
     }
-    val shortcuts = cards(all).take(16)
+    val shortcuts = if (filter == "All") all.spotifyItems(current, onOnlineSongClick, onMoreClick, limit = 16) else emptyList()
     val palette = rememberArtworkPalette(all.firstOrNull()?.artworkUrl, true, true)
     val wash by animateColorAsState(SpotifyDesign.wash(palette.topBg, 0.45f), tween(420), label = "spotify-wash")
     Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(wash, SpotifyDesign.base),
         endY = with(androidx.compose.ui.platform.LocalDensity.current) { 320.dp.toPx() })).statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            SpotifyAvatar("Aura", 32.dp, Modifier.clip(CircleShape).spotifyPress(onProfileClick, onClickLabel = "Settings"))
+            SpotifySettingsAvatar(onProfileClick)
             SpotifyChips(listOf("All", "Music", "Playlists", "Artists"), filter) {
                 filter = if (it == filter) "All" else it
                 scope.launch { listState.scrollToItem(0) }
@@ -243,6 +248,10 @@ fun SpotifyLibraryScreen(
     contentPadding: PaddingValues,
     onPlaylistClick: (String, String) -> Unit,
     onCategoryClick: (String) -> Unit = {},
+    folderShortcut: (@Composable () -> Unit)? = null,
+    deviceSongs: List<OnlineSong> = emptyList(),
+    deviceFolders: Map<String, String> = emptyMap(),
+    playDevice: (OnlineSong, List<OnlineSong>) -> Unit = { _, _ -> },
     likedSongs: List<OnlineSong> = emptyList(),
     onOpenLikedSongs: () -> Unit = {},
     recentlyAddedItems: List<Pair<String, String>> = emptyList(),
@@ -260,6 +269,17 @@ fun SpotifyLibraryScreen(
     var query by rememberSaveable { mutableStateOf("") }
     var importing by rememberSaveable { mutableStateOf(false) }
     var removing by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var expanded by remember(query) { mutableStateOf(false) }
+    val term = query.trim()
+    val deviceMatches = key(deviceSongs, deviceFolders, term) {
+        produceState<List<OnlineSong>>(emptyList()) {
+            if (term.isNotEmpty()) {
+                value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    deviceSongs.filter { it.matchesLibraryQuery(term, deviceFolders[it.id].orEmpty()) }
+                }
+            }
+        }.value
+    }
     val items = recentlyAddedItems.filter { it.first.contains(query, true) }.let { if (alphabetical) it.sortedBy { pair -> pair.first.lowercase() } else it }
     LazyColumn(Modifier.fillMaxSize().statusBarsPadding(), state = listState, contentPadding = contentPadding.feedPadding()) {
         item {
@@ -268,7 +288,9 @@ fun SpotifyLibraryScreen(
                 IconButton({ importing = true }) { Icon(Icons.Rounded.Add, "Import playlist or album") }
             }
             AnimatedVisibility(searching) { SpotifyInput(query, { query = it }, "Search your library") }
-            SpotifyChips(listOf("Playlists", "Albums", "Artists", "Songs", "Downloaded"), "", onCategoryClick)
+            SpotifyChips(LibraryCategory.spotifyLabels, "") { label ->
+                onCategoryClick(LibraryCategory.spotifyId(label))
+            }
             Row(Modifier.padding(horizontal = 16.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f).height(48.dp).clickable { alphabetical = !alphabetical },
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -276,6 +298,18 @@ fun SpotifyLibraryScreen(
                     Text(if (alphabetical) "Alphabetical" else "Recents", style = MaterialTheme.typography.titleSmall)
                 }
                 IconButton({ grid = !grid }) { Icon(if (grid) Icons.AutoMirrored.Rounded.List else Icons.Rounded.GridView, "Change layout") }
+            }
+        }
+        if (folderShortcut != null && query.isBlank()) item(key = "pinned-folder") { folderShortcut() }
+        if (deviceMatches.isNotEmpty()) {
+            item { SpotifyTitle("On this device") }
+            items(if (expanded) deviceMatches else deviceMatches.take(4)) { song ->
+                SpotifySong(song, play = { playDevice(song, deviceMatches) })
+            }
+            if (deviceMatches.size > 4) item {
+                TextButton({ expanded = !expanded }, Modifier.padding(horizontal = 10.dp)) {
+                    Text(if (expanded) "Show less" else "See all ${deviceMatches.size} tracks", color = SpotifyDesign.green)
+                }
             }
         }
         if ("Liked Songs".contains(query, true)) item {

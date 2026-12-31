@@ -238,7 +238,12 @@ fun AuraThemeProvider(
         ThemeMode.LIGHT -> false
         ThemeMode.DARK -> true
     }
-    val tokens = ThemePaletteFactory.tokensFor(preset, isDark)
+    val store = rememberPaletteStore()
+    val library = store.library
+    val palette = library.selections[preset]?.let(library.colors::get)
+    val tokens = androidx.compose.runtime.remember(preset, isDark, palette) {
+        ThemePaletteFactory.tokensFor(preset, isDark).withPalette(palette)
+    }
     val componentTokens = tokens.componentTokens()
     val resolvedGlassConfig = if (componentTokens.isGlassEnabled) {
         glassConfig.normalized()
@@ -256,32 +261,51 @@ fun AuraThemeProvider(
     val colorScheme = if (isDark) {
         darkColorScheme(
             primary = tokens.accent,
-            secondary = tokens.accentSecondary,
-            background = tokens.background,
-            surface = tokens.surface,
-            surfaceVariant = tokens.elevatedSurface,
             onPrimary = tokens.onAccent,
+            secondary = tokens.accentSecondary,
+            onSecondary = tokens.accentSecondary.contrastingInk(),
+            background = tokens.background,
             onBackground = tokens.primaryText,
+            surface = tokens.surface,
             onSurface = tokens.primaryText,
+            surfaceVariant = tokens.elevatedSurface,
             onSurfaceVariant = tokens.secondaryText,
-            outline = tokens.divider
+            surfaceContainerLowest = tokens.background,
+            surfaceContainerLow = tokens.surface,
+            surfaceContainer = tokens.surface,
+            surfaceContainerHigh = tokens.dialogBackground,
+            surfaceContainerHighest = tokens.elevatedSurface,
+            error = Color(0xFFFF6961),
+            onError = Color.Black,
+            outline = tokens.tertiaryText,
+            outlineVariant = tokens.divider
         )
     } else {
         lightColorScheme(
             primary = tokens.accent,
-            secondary = tokens.accentSecondary,
-            background = tokens.background,
-            surface = tokens.surface,
-            surfaceVariant = tokens.elevatedSurface,
             onPrimary = tokens.onAccent,
+            secondary = tokens.accentSecondary,
+            onSecondary = tokens.accentSecondary.contrastingInk(),
+            background = tokens.background,
             onBackground = tokens.primaryText,
+            surface = tokens.surface,
             onSurface = tokens.primaryText,
+            surfaceVariant = tokens.elevatedSurface,
             onSurfaceVariant = tokens.secondaryText,
-            outline = tokens.divider
+            surfaceContainerLowest = tokens.background,
+            surfaceContainerLow = tokens.surface,
+            surfaceContainer = tokens.surface,
+            surfaceContainerHigh = tokens.dialogBackground,
+            surfaceContainerHighest = tokens.elevatedSurface,
+            error = Color(0xFFB91C1C),
+            onError = Color.White,
+            outline = tokens.tertiaryText,
+            outlineVariant = tokens.divider
         )
     }
 
     CompositionLocalProvider(
+        LocalPaletteStore provides store,
         LocalThemeTokens provides tokens,
         LocalAuraThemeTokens provides componentTokens,
         LocalThemeShapes provides shapes,

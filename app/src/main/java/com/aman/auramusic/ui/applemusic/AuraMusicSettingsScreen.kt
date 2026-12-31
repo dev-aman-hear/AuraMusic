@@ -20,6 +20,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import com.aman.auramusic.R
@@ -54,6 +57,14 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.AccountCircle
 import com.aman.auramusic.online.player.playbackOptions
+import com.aman.auramusic.online.player.OnlinePlaybackManagerHolder
+import com.aman.auramusic.online.player.DeviceEqState
+import com.aman.auramusic.online.player.autoEq
+import com.aman.auramusic.online.player.ReplayMode
+import com.aman.auramusic.online.player.REPLAY_MODE
+import com.aman.auramusic.online.player.REPLAY_TRIM
+import com.aman.auramusic.online.player.REPLAY_PROTECT
+import com.aman.auramusic.online.player.replayMode
 import coil.imageLoader
 import com.aman.auramusic.online.player.CacheManager
 import androidx.compose.material.icons.rounded.BarChart
@@ -61,10 +72,12 @@ import androidx.compose.material.icons.rounded.BluetoothAudio
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Groups
@@ -87,6 +100,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -100,6 +114,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -116,6 +132,7 @@ import com.aman.auramusic.data.model.ThemeMode
 import com.aman.auramusic.online.model.OnlineSong
 import com.aman.auramusic.ui.theme.engine.AuraGlassLook
 import com.aman.auramusic.ui.theme.engine.AuraNavStyle
+import com.aman.auramusic.ui.theme.engine.CustomColorBuilder
 import com.aman.auramusic.ui.theme.engine.NavBarStyle
 import com.aman.auramusic.ui.theme.engine.NavigationStudioSettings
 import com.aman.auramusic.ui.theme.engine.ThemePreset
@@ -146,6 +163,7 @@ internal enum class AuraMusicSettingsRoute(val title: String) {
     NAV_BAR("Navigation Bar"),
     MINI_PLAYER("Media player bar"),
     LIBRARY_CONTENT("Library & Content"),
+    BACKUP("Backup & Restore"),
     LYRICS("Lyrics"),
     HISTORY("History"),
     STATS("Stats"),
@@ -157,6 +175,7 @@ fun AuraMusicSettingsScreen(
     contentPadding: PaddingValues,
     onBack: () -> Unit,
     handleSettingsBack: Boolean = true,
+    startInFolders: Boolean = false,
     audioFolders: Map<String, Int>,
     scanAudio: () -> Unit,
     previewArtwork: String,
@@ -209,6 +228,8 @@ fun AuraMusicSettingsScreen(
 
     onDownloadFolder: () -> Unit,
     onClearAllDownloads: () -> Unit = {},
+    localSongs: List<com.aman.auramusic.data.model.Song> = emptyList(),
+    onBackupRestored: (Set<com.aman.auramusic.backup.BackupSection>) -> Unit = {},
     onAppleImport: () -> Unit,
     onSpotifyImport: () -> Unit,
     onImportSpotifyPlaylist: (com.aman.auramusic.spotify.SpotifyPlaylist) -> Unit = {},
@@ -224,11 +245,12 @@ fun AuraMusicSettingsScreen(
     onRemoveHistoryItem: (OnlineSong) -> Unit = {},
     onClearHistory: () -> Unit = {},
     historyTimestamps: Map<String, Long> = emptyMap(),
+    listenDetails: Map<String, ListenDetail> = emptyMap(),
     currentTrackId: String? = null,
     modifier: Modifier = Modifier
 ) {
     val tokens = ThemeProvider.tokens
-    var routeName by rememberSaveable { mutableStateOf(AuraMusicSettingsRoute.ROOT.name) }
+    var routeName by rememberSaveable { mutableStateOf(if (startInFolders) AuraMusicSettingsRoute.FOLDERS.name else AuraMusicSettingsRoute.ROOT.name) }
     val route = remember(routeName) {
         runCatching { AuraMusicSettingsRoute.valueOf(routeName) }.getOrDefault(AuraMusicSettingsRoute.ROOT)
     }
@@ -387,9 +409,21 @@ fun AuraMusicSettingsScreen(
         }
         @Composable
         fun details(current: AuraMusicSettingsRoute) {
-            Column(Modifier.fillMaxSize()) {
-                if (!split || current != AuraMusicSettingsRoute.SPOTIFY)
+            val isGlassPage = current == AuraMusicSettingsRoute.GLASS
+            val glassPalette = rememberLiquidGlassPalette(tokens)
+            Column(
+                if (isGlassPage) Modifier.fillMaxSize().background(glassPalette.pageBackground)
+                else Modifier.fillMaxSize()
+            ) {
+                if (isGlassPage) {
+                    LiquidGlassHeader(
+                        showBack = !split || parent != root.name,
+                        onBack = { back() },
+                        tokens = tokens
+                    )
+                } else if (!split || current != AuraMusicSettingsRoute.SPOTIFY) {
                     header(if (current == AuraMusicSettingsRoute.SPOTIFY) "" else current.title, !split || parent != root.name)
+                }
                 val listState = rememberLazyListState(initialFirstVisibleItemIndex = anchor)
                 LaunchedEffect(current, anchor) { listState.scrollToItem(anchor) }
                 when (current) {
@@ -398,7 +432,9 @@ fun AuraMusicSettingsScreen(
                         current == AuraMusicSettingsRoute.GLASS, contentPadding, previewArtwork, squareArtwork,
                         onSquareArtworkChange, animatedArt, onAnimatedArtChange, dynamicColorsEnabled,
                         onDynamicColorsChange, glassRefractionEnabled, onGlassRefractionChange,
-                        glassConfig, onGlassConfigChange)
+                        glassConfig, onGlassConfigChange,
+                        previewSongs = if (current == AuraMusicSettingsRoute.GLASS) recentlyPlayedSongs else emptyList(),
+                        localOnlyMode = localOnlyMode)
                     AuraMusicSettingsRoute.COLLECTION_DESIGN -> CollectionDesignPage(contentPadding, previewArtwork)
                     AuraMusicSettingsRoute.MINI_PLAYER -> MiniPlayerBarSettingsPage(tokens, contentPadding, previewArtwork)
                     AuraMusicSettingsRoute.FOLDERS -> FolderPicker(audioFolders, contentPadding, scanAudio)
@@ -491,6 +527,9 @@ fun AuraMusicSettingsScreen(
                     contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, contentPadding.calculateBottomPadding() + 28.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    item("customColors") {
+                        AuraMusicSettingsCard(tokens) { CustomColorBuilder() }
+                    }
                     item("deck") {
                         AuraMusicSettingsCard(tokens) {
                             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -527,11 +566,19 @@ fun AuraMusicSettingsScreen(
                     onOpenFolders = { navigate(AuraMusicSettingsRoute.FOLDERS, from = current) }
                 )
 
+                AuraMusicSettingsRoute.BACKUP -> BackupRestoreSettingsPage(
+                    contentPadding = contentPadding,
+                    localSongs = localSongs,
+                    onRestored = onBackupRestored,
+                    tokens = tokens
+                )
+
                 AuraMusicSettingsRoute.HISTORY -> HistorySettingsPage(
                     tokens = tokens,
                     contentPadding = contentPadding,
                     history = recentlyPlayedSongs,
                     historyTimestamps = historyTimestamps,
+                    listenDetails = listenDetails,
                     currentTrackId = currentTrackId,
                     onPlaySong = onPlaySong,
                     onRemoveItem = onRemoveHistoryItem,
@@ -590,7 +637,12 @@ private val playerLinks = listOf(
         Color(0xfffa2d55), "Player design", "artwork cover square animated"),
     SettingsEntry(AuraMusicSettingsRoute.LYRICS, R.drawable.aura_settings_glyph_lyrics,
         Color(0xffaf52de), "Lyrics"),
-    SettingsEntry(AuraMusicSettingsRoute.GLASS, R.drawable.aura_settings_glyph_main_style, Color(0xff458dfa)),
+    SettingsEntry(
+        AuraMusicSettingsRoute.GLASS,
+        R.drawable.aura_settings_glyph_main_style,
+        Color(0xff458dfa),
+        keywords = "liquid glass clear tinted frosted opaque refraction menu contrast popup"
+    ),
     SettingsEntry(AuraMusicSettingsRoute.COLLECTION_DESIGN, R.drawable.aura_settings_glyph_library,
         Color(0xfffa2d55), "Playlist & Album", "playlist album full bleed dynamic background artwork shuffle metadata track numbers")
 )
@@ -631,7 +683,9 @@ internal fun settingsLinks(local: Boolean): List<List<SettingsEntry>> {
         // 4. Library, Storage & Activity
         listOfNotNull(
             SettingsEntry(AuraMusicSettingsRoute.LIBRARY_CONTENT, R.drawable.aura_settings_glyph_library,
-                Color(0xffff9500), keywords = "offline downloads storage quality bitrate cache folder local music unmetered wifi"),
+                Color(0xffff9500), keywords = "offline downloads storage dashboard usage quality bitrate cache limit partials folder local music unmetered wifi lyrics cache"),
+            SettingsEntry(AuraMusicSettingsRoute.BACKUP, R.drawable.aura_settings_glyph_library,
+                Color(0xff5856d6), keywords = "backup restore export import m3u m3u8 playlist json encrypt password portable migrate transfer settings library"),
             if (local) null else SettingsEntry(AuraMusicSettingsRoute.SPOTIFY, R.drawable.aura_settings_glyph_spotify,
                 Color(0xff1db954), keywords = "spotify import playlist made for you login", searchOnly = true),
             SettingsEntry(AuraMusicSettingsRoute.HISTORY, R.drawable.aura_settings_glyph_history,
@@ -644,16 +698,16 @@ internal fun settingsLinks(local: Boolean): List<List<SettingsEntry>> {
             Color(0xff8e8e93), keywords = "version aura music engine vlc exoplayer license developer github source connect party storage build device android package installed")),
         listOf(profile, SettingsEntry(AuraMusicSettingsRoute.LOCAL, 0, Color.Gray, keywords = "device offline storage", searchOnly = true),
             SettingsEntry(AuraMusicSettingsRoute.PLAYER, R.drawable.aura_settings_glyph_main_display, Color(0xffff2d55), searchOnly = true),
-            audio.copy(route = AuraMusicSettingsRoute.EQUALIZER, title = "Equalizer", keywords = "eq bass treble midrange circular bands presets flat", searchOnly = true),
-            audio.copy(route = AuraMusicSettingsRoute.AUDIO_QUALITY, title = "Audio Quality", keywords = "quality & sound audio quality bitrate kbps playback streaming skip silence normalization 8d spatial headphones", searchOnly = true),
+            audio.copy(route = AuraMusicSettingsRoute.EQUALIZER, title = "Equalizer", keywords = "eq bass treble midrange circular bands presets flat device profiles headphones bluetooth speaker autoeq headphone correction audio pro parametric peq stereo width crossfeed balance signal path hi-res sample rate headroom limiter import export", searchOnly = true),
+            audio.copy(route = AuraMusicSettingsRoute.AUDIO_QUALITY, title = "Audio Quality", keywords = "quality & sound audio quality bitrate kbps playback streaming skip silence normalization replaygain replay gain album track clipping preamp 8d spatial headphones", searchOnly = true),
             audio.copy(route = AuraMusicSettingsRoute.AUDIO_TRANSITIONS, title = "Song Transitions", keywords = "crossfade fade duration gapless transition album", searchOnly = true),
             audio.copy(route = AuraMusicSettingsRoute.AUDIO_QUEUE, title = "Queue & Autoplay", keywords = "shuffle repeat queue persistent skip error autoplay similar search", searchOnly = true),
-            audio.copy(route = AuraMusicSettingsRoute.AUDIO_BEHAVIOUR, title = "Playback & Output", keywords = "bluetooth resume mute pause screen duration recents stop", searchOnly = true),
-            playerLinks[1].option("Lyrics & Alignment", "font text small medium large left center right align focus blur live strip above scrubber next line", 0),
+            audio.copy(route = AuraMusicSettingsRoute.AUDIO_BEHAVIOUR, title = "Playback & Output", keywords = "bluetooth resume mute pause screen duration recents stop smart match offline local lossless flac media button headset skip seek sleep timer fade", searchOnly = true),
+            playerLinks[1].option("Lyrics & Alignment", "font serif mono sans text small medium large left center right align focus blur live strip above scrubber next line karaoke word sweep motion reduced timing offset sync lrc ttml import lyrics cache", 0),
             playerLinks[1].option("Live Lyric Strip", "mini player strip pill glass next line auto hide", 0),
             look.option("Animated Cover Art", "motion live artwork player"),
             look.option("Square Artwork", "cover full bleed player"),
-            look.option("Theme", "colors light dark system skin apple music spotify youtube", 2),
+            look.option("Theme", "custom colors accent secondary palette presets light dark system skin apple music spotify youtube", 2),
             look.option("Navigation Studio", "bar dock style navigation", 3),
             playerLinks[0].option("Player design", "vinyl studio clover shadow controls background thumbnail gradient quality badge artwork slider waveform"),
             playerLinks[2].option("Glass customization", "liquid tint lens mini vibrancy opacity refraction blur"),
@@ -1333,6 +1387,187 @@ private fun LyricsSettingsPage(
                             onLyricBlurChange(it)
                         }
                     )
+                    HorizontalDivider(color = tokens.divider)
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        val fontIdx = studio.get("lyrics.font", 0).coerceIn(0, 2)
+                        val fontChoices = listOf("Sans", "Serif", "Mono")
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("Typography", color = tokens.primaryText, fontSize = 15.5.sp, fontWeight = FontWeight.Medium)
+                            Text(fontChoices[fontIdx], color = tokens.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        AuraMusicSegmentedRow(
+                            options = fontChoices,
+                            selectedIndex = fontIdx,
+                            tokens = tokens,
+                            onSelect = { studio.set("lyrics.font", it) }
+                        )
+                    }
+                    HorizontalDivider(color = tokens.divider)
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        val motionIdx = studio.get("lyrics.motion", 0).coerceIn(0, 2)
+                        val motionChoices = listOf("Smooth", "Snappy", "Reduced")
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("Animation style", color = tokens.primaryText, fontSize = 15.5.sp, fontWeight = FontWeight.Medium)
+                            Text(motionChoices[motionIdx], color = tokens.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        AuraMusicSegmentedRow(
+                            options = motionChoices,
+                            selectedIndex = motionIdx,
+                            tokens = tokens,
+                            onSelect = { studio.set("lyrics.motion", it) }
+                        )
+                    }
+                    HorizontalDivider(color = tokens.divider)
+                    AuraMusicSwitchRow(
+                        title = "Word-by-word highlight",
+                        subtitle = "Sweep across words in synced and karaoke lyrics",
+                        checked = studio.flag("lyrics.wordSweep", true),
+                        tokens = tokens,
+                        onCheckedChange = { studio.setFlag("lyrics.wordSweep", it) }
+                    )
+                }
+            }
+            item("lyrics_sync_label") { AuraMusicSectionLabel("LOCAL LRC & TIMING", tokens) }
+            item("lyrics_sync_card") {
+                val context = androidx.compose.ui.platform.LocalContext.current
+                val manager by OnlinePlaybackManagerHolder.instanceFlow.collectAsState()
+                val activeSong = manager?.playbackState?.collectAsState()?.value?.currentSong
+                val syncOffsetMs = manager?.lyricsOffsetMs?.collectAsState()?.value ?: 0L
+                val scope = rememberCoroutineScope()
+                var hasImported by remember(activeSong?.id, activeSong?.source) { mutableStateOf(false) }
+                var pendingLrcSong by remember { mutableStateOf<com.aman.auramusic.online.model.OnlineSong?>(null) }
+                var cacheStats by remember { mutableStateOf(com.aman.auramusic.online.player.LyricsCacheStats(0, 0L, 0, 0L)) }
+                var confirmClearCache by remember { mutableStateOf(false) }
+                var statsRefresh by remember { mutableStateOf(0) }
+
+                LaunchedEffect(manager, activeSong?.id, activeSong?.source, statsRefresh) {
+                    val m = manager ?: return@LaunchedEffect
+                    hasImported = activeSong?.let { m.hasLocalLyrics(it) } == true
+                    cacheStats = m.lyricsCacheStats()
+                }
+
+                val lrcPicker = androidx.activity.compose.rememberLauncherForActivityResult(
+                    contract = androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+                ) { uri ->
+                    val target = pendingLrcSong
+                    pendingLrcSong = null
+                    val m = manager ?: return@rememberLauncherForActivityResult
+                    if (uri == null || target == null) return@rememberLauncherForActivityResult
+                    scope.launch {
+                        val raw = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            runCatching {
+                                val maxBytes = 512 * 1024
+                                context.contentResolver.openInputStream(uri)?.use { input ->
+                                    val buffer = ByteArray(maxBytes + 1)
+                                    var total = 0
+                                    while (total < buffer.size) {
+                                        val read = input.read(buffer, total, buffer.size - total)
+                                        if (read == -1) break
+                                        total += read
+                                    }
+                                    if (total in 1..maxBytes) buffer.decodeToString(0, total) else null
+                                }
+                            }.getOrNull()
+                        }
+                        if (raw.isNullOrBlank()) {
+                            android.widget.Toast.makeText(context, "Could not read LRC/TTML file (max 512 KB)", android.widget.Toast.LENGTH_SHORT).show()
+                        } else {
+                            val imported = m.importLocalLyrics(target, raw)
+                            val msg = if (imported != null) "Imported lyrics for ${target.title}" else "Unsupported or empty lyrics file"
+                            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                            statsRefresh++
+                        }
+                    }
+                }
+
+                if (confirmClearCache) AlertDialog(
+                    onDismissRequest = { confirmClearCache = false },
+                    containerColor = tokens.cardBackground,
+                    titleContentColor = tokens.primaryText,
+                    textContentColor = tokens.secondaryText,
+                    title = { Text("Clear lyrics cache?") },
+                    text = { Text("Removes auto-cached lyrics. Your imported LRC and TTML files are kept.") },
+                    confirmButton = {
+                        TextButton({
+                            confirmClearCache = false
+                            val m = manager ?: return@TextButton
+                            scope.launch {
+                                val freed = m.clearLyricsCache()
+                                statsRefresh++
+                                android.widget.Toast.makeText(context, "Cleared ${com.aman.auramusic.download.formatDownloadBytes(freed)}", android.widget.Toast.LENGTH_SHORT).show()
+                            }
+                        }) { Text("Clear", color = tokens.accent) }
+                    },
+                    dismissButton = {
+                        TextButton({ confirmClearCache = false }) { Text("Cancel", color = tokens.secondaryText) }
+                    }
+                )
+
+                AuraMusicSettingsCard(tokens) {
+                    if (activeSong != null && manager != null) {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text("Sync offset · ${activeSong.title}", color = tokens.primaryText, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                Text(com.aman.auramusic.online.player.LyricsOffsets.formatOffset(syncOffsetMs), color = tokens.accent, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(onClick = { manager?.setLyricsOffsetMs(activeSong, com.aman.auramusic.online.player.LyricsOffsets.step(syncOffsetMs, -200L)) }, modifier = Modifier.weight(1f)) {
+                                    Text("−0.2s", color = tokens.primaryText)
+                                }
+                                OutlinedButton(onClick = { manager?.setLyricsOffsetMs(activeSong, 0L) }, modifier = Modifier.weight(1f)) {
+                                    Text("Reset", color = tokens.secondaryText)
+                                }
+                                OutlinedButton(onClick = { manager?.setLyricsOffsetMs(activeSong, com.aman.auramusic.online.player.LyricsOffsets.step(syncOffsetMs, 200L)) }, modifier = Modifier.weight(1f)) {
+                                    Text("+0.2s", color = tokens.primaryText)
+                                }
+                            }
+                        }
+                        HorizontalDivider(color = tokens.divider)
+                        PlaybackHubRow(
+                            icon = Icons.Rounded.Lyrics,
+                            tint = Color(0xFFAF52DE),
+                            title = if (hasImported) "Replace imported LRC / TTML" else "Import local LRC / TTML",
+                            subtitle = "Assign synced or enhanced lyrics to ${activeSong.title}",
+                            tokens = tokens
+                        ) {
+                            pendingLrcSong = activeSong
+                            runCatching { lrcPicker.launch(arrayOf("text/*", "application/octet-stream", "application/ttml+xml")) }
+                                .onFailure { pendingLrcSong = null }
+                        }
+                        if (hasImported) {
+                            HorizontalDivider(Modifier.padding(start = 58.dp), color = tokens.divider)
+                            PlaybackHubRow(
+                                icon = Icons.Rounded.DeleteOutline,
+                                tint = Color(0xFFFF3B30),
+                                title = "Remove imported lyrics",
+                                subtitle = "Restore automatic lyrics for ${activeSong.title}",
+                                tokens = tokens
+                            ) {
+                                scope.launch {
+                                    manager?.removeLocalLyrics(activeSong)
+                                    statsRefresh++
+                                }
+                            }
+                        }
+                        HorizontalDivider(color = tokens.divider)
+                    } else {
+                        Text(
+                            "Play a song to adjust its sync offset or import a local LRC / TTML file.",
+                            color = tokens.secondaryText,
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(16.dp)
+                        )
+                        HorizontalDivider(color = tokens.divider)
+                    }
+                    PlaybackHubRow(
+                        icon = Icons.Rounded.Storage,
+                        tint = Color(0xFF5856D6),
+                        title = "Clear lyrics cache",
+                        subtitle = "${cacheStats.cachedFiles} cached (${com.aman.auramusic.download.formatDownloadBytes(cacheStats.cachedBytes)}) · ${cacheStats.customFiles} imported",
+                        tokens = tokens
+                    ) {
+                        if (cacheStats.cachedFiles > 0 || cacheStats.cachedBytes > 0L) confirmClearCache = true
+                    }
                 }
             }
             item("fullscreen_lyric_label") { AuraMusicSectionLabel("PLAYER ABOVE SCRUBBER", tokens) }
@@ -1632,7 +1867,9 @@ private fun PlaybackAudioHubPage(
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val prefs = remember(context) { context.playbackOptions() }
-    val eqEnabled = prefs.getBoolean("equalizer", false)
+    val eqDevice by OnlinePlaybackManagerHolder.instanceFlow.collectAsState()
+    val eqPrefix = eqDevice?.deviceEq?.collectAsState()?.value?.prefix.orEmpty()
+    val eqEnabled = prefs.getBoolean(eqPrefix + "equalizer", false)
     val fadeSec = remember(prefs) { prefs.getInt("fade", 2).coerceIn(1, 12) }
     val transitionSubtitle = buildString {
         append(if (crossfadeEnabled) "Crossfade ${fadeSec}s" else "Crossfade off")
@@ -1656,7 +1893,7 @@ private fun PlaybackAudioHubPage(
                     icon = Icons.Rounded.GraphicEq,
                     tint = Color(0xFF34C759),
                     title = "Equalizer",
-                    subtitle = if (eqEnabled) "On · 10-band EQ" else "Shape the sound",
+                    subtitle = if (eqEnabled) "On · 10-band EQ" else "Audio Pro, AutoEQ and signal path",
                     tokens = tokens
                 ) { onOpen(AuraMusicSettingsRoute.EQUALIZER) }
                 HorizontalDivider(Modifier.padding(start = 58.dp), color = tokens.divider)
@@ -1716,32 +1953,63 @@ private fun PlaybackAudioHubPage(
 private fun EqualizerSettingsPage(tokens: ThemeTokens, contentPadding: PaddingValues) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val prefs = remember(context) { context.playbackOptions() }
-    var eqEnabled by remember { mutableStateOf(prefs.getBoolean("equalizer", false)) }
-    var mode by remember { mutableStateOf(com.aman.auramusic.online.player.eqMode(prefs)) }
+    val manager by OnlinePlaybackManagerHolder.instanceFlow.collectAsState()
+    val device = manager?.deviceEq?.collectAsState()?.value ?: DeviceEqState()
+    val prefix = device.prefix
+    fun stillCurrent() = device.sameTarget(manager?.deviceEq?.value)
+    LaunchedEffect(manager) { manager?.refreshEqOutput() }
+    var correction by remember(prefix, manager) { mutableStateOf(prefs.autoEq(prefix)) }
+    var eqEnabled by remember(prefix) { mutableStateOf(prefs.getBoolean(prefix + "equalizer", false)) }
+    var mode by remember(prefix) { mutableStateOf(com.aman.auramusic.online.player.eqMode(prefs, prefix)) }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, contentPadding.calculateBottomPadding() + 28.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        item("eq_device") {
+            AuraMusicSettingsCard(tokens) {
+                DeviceEqCard(device, tokens, create = { target -> manager?.createOutputEq(target) },
+                    remove = { id -> manager?.removeOutputEq(id) })
+            }
+        }
+        item("eq_pro") { AuraMusicSettingsCard(tokens) { AudioProCard(tokens) } }
+        item("eq_signal_path") { AuraMusicSettingsCard(tokens) { SignalPathCard(manager, tokens) } }
+        item("eq_correction") {
+            AuraMusicSettingsCard(tokens) {
+                androidx.compose.runtime.key(prefix, device.output?.key) {
+                    AutoEqCard(device, correction, eqEnabled, tokens) { selected ->
+                        if (manager?.selectAutoEq(device, selected) == true) correction = selected
+                    }
+                }
+            }
+        }
         item("eq_toggle") {
             AuraMusicSettingsCard(tokens) {
-                AuraMusicSwitchRow(mode.replaceFirstChar { it.uppercase() } + " EQ", "Only the selected profile can play", eqEnabled, tokens) {
-                    eqEnabled = it
-                    prefs.edit().putBoolean("equalizer", it).apply()
+                AuraMusicSwitchRow(if (correction != null) "AutoEQ" else mode.replaceFirstChar { it.uppercase() } + " EQ", "Only the selected profile can play", eqEnabled, tokens) {
+                    if (stillCurrent()) {
+                        eqEnabled = it
+                        prefs.edit().putBoolean(prefix + "equalizer", it).apply()
+                    }
                 }
                 HorizontalDivider(color = tokens.divider)
-                PrefOptionSwitch(prefs, "eq_bypass_lossless", "Bypass EQ on lossless", "Keep normalization and 8D settings unchanged", tokens)
-                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                var bypass by remember(prefix) { mutableStateOf(prefs.getBoolean(prefix + "eq_bypass_lossless", false)) }
+                AuraMusicSwitchRow("Bypass EQ on lossless", "Bypass graphic EQ, AutoEQ and Audio Pro. Keep normalization and 8D unchanged.", bypass, tokens) {
+                    if (stillCurrent()) {
+                        bypass = it
+                        prefs.edit().putBoolean(prefix + "eq_bypass_lossless", it).apply()
+                    }
+                }
+                if (correction == null) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
                     listOf("circular", "orbit", "sliders").forEach { key ->
                         FilterChip(selected = mode == key, onClick = {
-                            if (mode != key) {
-                                com.aman.auramusic.online.player.OnlinePlaybackManagerHolder.getIfCreated()?.setEqPreview(null)
-                                val current = com.aman.auramusic.online.player.loadEqBands(prefs).joinToString(",")
-                                val saved = prefs.getString("eq_profile_" + key, "0,0,0,0,0,0,0,0,0,0")
-                                prefs.edit().putString("eq_profile_" + mode, current)
-                                    .putString("eq_view_mode", key)
-                                    .putString("eq_bands", saved)
-                                    .putBoolean("eq_circular_view", key == "circular")
+                            if (mode != key && stillCurrent()) {
+                                manager?.setEqPreview(null, device)
+                                val current = com.aman.auramusic.online.player.loadEqBands(prefs, prefix).joinToString(",")
+                                val saved = prefs.getString(prefix + "eq_profile_" + key, "0,0,0,0,0,0,0,0,0,0")
+                                prefs.edit().putString(prefix + "eq_profile_" + mode, current)
+                                    .putString(prefix + "eq_view_mode", key)
+                                    .putString(prefix + "eq_bands", saved)
+                                    .putBoolean(prefix + "eq_circular_view", key == "circular")
                                     .apply()
                                 mode = key
                             }
@@ -1750,9 +2018,9 @@ private fun EqualizerSettingsPage(tokens: ThemeTokens, contentPadding: PaddingVa
                 }
             }
         }
-        item("eq_panel") {
+        if (correction == null) item("eq_panel") {
             AuraMusicSettingsCard(tokens) {
-                androidx.compose.runtime.key(mode) { AuraMusicEqualizerPanel(prefs, tokens, eqEnabled, mode) }
+                androidx.compose.runtime.key(mode, prefix, device.output?.key) { AuraMusicEqualizerPanel(prefs, tokens, eqEnabled, mode, device) }
             }
         }
         item("eq_note") {
@@ -1816,6 +2084,30 @@ private fun AudioQualitySettingsPage(
                 AuraMusicSwitchRow("Skip Silence", "Shorten sustained quiet passages", skipSilenceEnabled, tokens, onSkipSilenceChange)
                 HorizontalDivider(color = tokens.divider)
                 PrefOptionSwitch(prefs, "normalize", "Audio normalization", "Reduce loud peaks without boosting quiet audio", tokens)
+            }
+        }
+        item("replaygain_label") { AuraMusicSectionLabel("REPLAYGAIN", tokens) }
+        item("replaygain") {
+            var mode by remember { mutableStateOf(prefs.replayMode()) }
+            AuraMusicSettingsCard(tokens) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    ReplayMode.entries.forEach { option ->
+                        FilterChip(selected = mode == option, onClick = {
+                            mode = option
+                            prefs.edit().putString(REPLAY_MODE, option.name).apply()
+                        }, label = { Text(option.label) }, shape = CircleShape)
+                    }
+                }
+                Text(when (mode) {
+                    ReplayMode.OFF -> "Use loudness tags to balance playback volume. Untagged tracks stay unchanged."
+                    ReplayMode.TRACK -> "Balance each song using its track gain tag. Untagged songs stay unchanged."
+                    ReplayMode.ALBUM -> "Keep volume differences within an album. Uses track gain when album gain is missing."
+                }, color = tokens.secondaryText, fontSize = 13.sp, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp))
+                if (mode != ReplayMode.OFF) {
+                    HorizontalDivider(color = tokens.divider)
+                    PrefOptionSlider(prefs, REPLAY_TRIM, "Gain adjustment", 0, -12..12, " dB", tokens)
+                    PrefOptionSwitch(prefs, REPLAY_PROTECT, "Prevent clipping", "Limit boosts using peak tags. No boost without a valid peak.", tokens, default = true)
+                }
             }
         }
         item("spatial_label") { AuraMusicSectionLabel("8D SPATIAL AUDIO", tokens) }
@@ -1932,12 +2224,64 @@ private fun AudioBehaviourSettingsPage(tokens: ThemeTokens, contentPadding: Padd
         contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, contentPadding.calculateBottomPadding() + 28.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        item("match_label") { AuraMusicSectionLabel("SMART MATCH", tokens) }
+        item("match_card") {
+            AuraMusicSettingsCard(tokens) {
+                val enabled = PrefOptionSwitch(prefs, com.aman.auramusic.online.player.SMART_MATCH,
+                    "Prefer local copies", "After Aura downloads, try a matching library file before streaming. Applies to the next song you play.", tokens)
+                if (enabled) {
+                    HorizontalDivider(color = tokens.divider)
+                    PrefOptionSwitch(prefs, com.aman.auramusic.online.player.SMART_LOSSLESS,
+                        "Prefer lossless", "Choose a matching FLAC, ALAC or other lossless copy first.", tokens, true)
+                    Text("Checks title, artist, version and duration. Hidden folders are excluded. If a file is unavailable, Aura can stream the original song.",
+                        color = tokens.secondaryText, fontSize = 13.sp, modifier = Modifier.padding(16.dp))
+                }
+            }
+        }
         item("output_label") { AuraMusicSectionLabel("OUTPUT & BLUETOOTH", tokens) }
         item("output_card") {
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            var btMode by remember {
+                mutableStateOf(
+                    com.aman.auramusic.playback.BluetoothMediaButtonMode.fromKey(
+                        prefs.getString(com.aman.auramusic.playback.BluetoothMediaButtonMode.PREF_KEY, null)
+                    )
+                )
+            }
+            var sleepFade by remember { mutableStateOf(com.aman.auramusic.playback.SleepTimerController.isFadeEnabled(ctx)) }
             AuraMusicSettingsCard(tokens) {
                 PrefOptionSwitch(prefs, "bluetooth", "Resume on Bluetooth", "Resume a paused track when Bluetooth audio connects", tokens)
                 HorizontalDivider(color = tokens.divider)
                 PrefOptionSwitch(prefs, "mute", "Pause when muted", "Pause when media volume reaches zero", tokens)
+                HorizontalDivider(color = tokens.divider)
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Headset & Bluetooth buttons", color = tokens.primaryText, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Text(btMode.description, color = tokens.secondaryText, fontSize = 12.5.sp)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        com.aman.auramusic.playback.BluetoothMediaButtonMode.entries.forEach { option ->
+                            val selected = btMode == option
+                            androidx.compose.material3.FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    btMode = option
+                                    prefs.edit().putString(com.aman.auramusic.playback.BluetoothMediaButtonMode.PREF_KEY, option.key).apply()
+                                },
+                                label = { Text(option.label, maxLines = 1, fontSize = 12.sp) },
+                                modifier = Modifier.weight(1f),
+                                shape = CircleShape,
+                                colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = tokens.accent,
+                                    selectedLabelColor = tokens.onAccent
+                                )
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(color = tokens.divider)
+                AuraMusicSwitchRow("Sleep timer fade-out", "10-second fade on local VLC playback", sleepFade, tokens) { enabled ->
+                    sleepFade = enabled
+                    com.aman.auramusic.playback.SleepTimerController.setFadeEnabled(ctx, enabled)
+                }
             }
         }
         item("display_label") { AuraMusicSectionLabel("PLAYER BEHAVIOUR", tokens) }
@@ -2232,31 +2576,33 @@ private fun AuraMusicEqualizerPanel(
     prefs: android.content.SharedPreferences,
     tokens: com.aman.auramusic.ui.theme.engine.ThemeTokens,
     enabled: Boolean,
-    eqMode: String
+    eqMode: String,
+    device: DeviceEqState
 ) {
+    val prefix = device.prefix
     val playbackManager by com.aman.auramusic.online.player.OnlinePlaybackManagerHolder.instanceFlow.collectAsState()
     val latestManager by androidx.compose.runtime.rememberUpdatedState(playbackManager)
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    var bands by remember { mutableStateOf(com.aman.auramusic.online.player.loadEqBands(prefs)) }
+    var bands by remember { mutableStateOf(com.aman.auramusic.online.player.loadEqBands(prefs, prefix)) }
     var draftBands by remember(bands) { mutableStateOf(bands) }
     var customPresets by remember { mutableStateOf(loadCustomEqPresets(prefs)) }
     var showSaveDialog by remember { mutableStateOf(false) }
     var presetName by remember { mutableStateOf("") }
     var orbitReset by remember { mutableStateOf(0) }
     var orbitLayout by remember {
-        mutableStateOf(OrbitLayout.decode(prefs.getString("orbit_layout", null)) ?: OrbitLayout())
+        mutableStateOf(OrbitLayout.decode(prefs.getString(prefix + "orbit_layout", null)) ?: OrbitLayout())
     }
     var pointCount by remember {
-        mutableStateOf(prefs.getInt("eq_circle_points", 7).takeIf { it in CircularEqPointCounts } ?: 7)
+        mutableStateOf(prefs.getInt(prefix + "eq_circle_points", 7).takeIf { it in CircularEqPointCounts } ?: 7)
     }
 
     fun setPreview(next: List<Int>, headroom: Float = 0f) {
         if (!enabled) return
-        latestManager?.setEqPreview(com.aman.auramusic.online.player.EqPreviewState(next, headroom))
+        latestManager?.setEqPreview(com.aman.auramusic.online.player.EqPreviewState(next, headroom), device)
     }
 
     fun clearPreview() {
-        latestManager?.setEqPreview(null)
+        latestManager?.setEqPreview(null, device)
     }
 
     LaunchedEffect(enabled) {
@@ -2268,7 +2614,7 @@ private fun AuraMusicEqualizerPanel(
 
     DisposableEffect(eqMode, playbackManager) {
         onDispose {
-            playbackManager?.setEqPreview(null)
+            playbackManager?.setEqPreview(null, device)
         }
     }
 
@@ -2276,7 +2622,7 @@ private fun AuraMusicEqualizerPanel(
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
                 draftBands = bands
-                latestManager?.setEqPreview(null)
+                latestManager?.setEqPreview(null, device)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -2286,6 +2632,7 @@ private fun AuraMusicEqualizerPanel(
     }
 
     fun saveBands(next: List<Int>, headroom: Float = 0f, nextOrbitLayout: OrbitLayout? = null) {
+        if (!device.sameTarget(latestManager?.deviceEq?.value)) return
         val clamped = next.map { it.coerceIn(-12, 12) }
         val safeHeadroom = if (headroom.isFinite()) headroom.coerceIn(-12f, 0f) else 0f
         bands = clamped
@@ -2294,14 +2641,14 @@ private fun AuraMusicEqualizerPanel(
         val midAvg = (clamped[4] + clamped[5]) / 2
         val trebAvg = (clamped[7] + clamped[8] + clamped[9]) / 3
         val editor = prefs.edit()
-            .putString("eq_bands", clamped.joinToString(","))
-            .putString("eq_profile_" + eqMode, clamped.joinToString(","))
-            .putFloat("eq_preamp_" + eqMode, safeHeadroom)
-            .putInt("bass", bassAvg)
-            .putInt("middle", midAvg)
-            .putInt("treble", trebAvg)
+            .putString(prefix + "eq_bands", clamped.joinToString(","))
+            .putString(prefix + "eq_profile_" + eqMode, clamped.joinToString(","))
+            .putFloat(prefix + "eq_preamp_" + eqMode, safeHeadroom)
+            .putInt(prefix + "bass", bassAvg)
+            .putInt(prefix + "middle", midAvg)
+            .putInt(prefix + "treble", trebAvg)
         if (nextOrbitLayout != null) {
-            editor.putString("orbit_layout", nextOrbitLayout.encoded())
+            editor.putString(prefix + "orbit_layout", nextOrbitLayout.encoded())
         }
         editor.apply()
         clearPreview()
@@ -2391,7 +2738,7 @@ private fun AuraMusicEqualizerPanel(
                 },
                 onAuditionFlat = { flat ->
                     if (flat) {
-                        latestManager?.setEqPreview(com.aman.auramusic.online.player.FLAT_EQ_PREVIEW)
+                        latestManager?.setEqPreview(com.aman.auramusic.online.player.FLAT_EQ_PREVIEW, device)
                     } else {
                         clearPreview()
                     }
@@ -2424,8 +2771,10 @@ private fun AuraMusicEqualizerPanel(
                     FilterChip(
                         selected = selected,
                         onClick = {
-                            pointCount = count
-                            prefs.edit().putInt("eq_circle_points", count).apply()
+                            if (device.sameTarget(latestManager?.deviceEq?.value)) {
+                                pointCount = count
+                                prefs.edit().putInt(prefix + "eq_circle_points", count).apply()
+                            }
                         },
                         label = { Text("$count") },
                         shape = CircleShape,
@@ -2694,20 +3043,22 @@ private fun AccountSettingsPage(
     val signedIn = authState.displayName.isNotBlank() || authState.email.isNotBlank()
     val ytConnected = authState.youtubeAccessToken.isNotBlank()
     val spotifyFeed by com.aman.auramusic.spotify.SpotifyAccount.feed.collectAsState()
+    val dangerColor = androidx.compose.material3.MaterialTheme.colorScheme.error
+    val successColor = if (tokens.isDark) Color(0xFF30D158) else Color(0xFF116932)
     var confirmSignOut by remember { mutableStateOf(false) }
     var confirmYtDisconnect by remember { mutableStateOf(false) }
 
     if (confirmSignOut) {
         AlertDialog(
             onDismissRequest = { confirmSignOut = false },
-            containerColor = tokens.cardBackground,
+            containerColor = tokens.dialogBackground,
             titleContentColor = tokens.primaryText,
             textContentColor = tokens.secondaryText,
             title = { Text("Sign out?") },
             text = { Text("You can sign back in anytime. Local songs and downloads stay on your device.") },
             confirmButton = {
                 TextButton(onClick = { confirmSignOut = false; onSignOut() }) {
-                    Text("Sign out", color = Color(0xFFFF3B30), fontWeight = FontWeight.SemiBold)
+                    Text("Sign out", color = dangerColor, fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
@@ -2718,14 +3069,14 @@ private fun AccountSettingsPage(
     if (confirmYtDisconnect) {
         AlertDialog(
             onDismissRequest = { confirmYtDisconnect = false },
-            containerColor = tokens.cardBackground,
+            containerColor = tokens.dialogBackground,
             titleContentColor = tokens.primaryText,
             textContentColor = tokens.secondaryText,
             title = { Text("Disconnect YouTube Music?") },
             text = { Text("Account sync will stop until you reconnect YouTube Music.") },
             confirmButton = {
                 TextButton(onClick = { confirmYtDisconnect = false; onDisconnectYouTube() }) {
-                    Text("Disconnect", color = Color(0xFFFF3B30), fontWeight = FontWeight.SemiBold)
+                    Text("Disconnect", color = dangerColor, fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
@@ -2772,7 +3123,7 @@ private fun AccountSettingsPage(
                             modifier = Modifier
                                 .clip(CircleShape)
                                 .background(
-                                    if (signedIn) Color(0xFF34C759).copy(alpha = 0.15f)
+                                    if (signedIn) successColor.copy(alpha = 0.15f)
                                     else tokens.accent.copy(alpha = 0.14f)
                                 )
                                 .clickable { if (!signedIn) onContinueWithGoogle() }
@@ -2780,7 +3131,7 @@ private fun AccountSettingsPage(
                         ) {
                             Text(
                                 text = if (signedIn) "Active" else "Sign in",
-                                color = if (signedIn) Color(0xFF34C759) else tokens.accent,
+                                color = if (signedIn) successColor else tokens.accent,
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -2805,11 +3156,11 @@ private fun AccountSettingsPage(
                                     .weight(1f)
                                     .height(40.dp)
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(Color(0xFFFF3B30).copy(alpha = 0.14f))
+                                    .background(dangerColor.copy(alpha = 0.14f))
                                     .clickable { confirmSignOut = true },
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text("Sign Out", color = Color(0xFFFF3B30), fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                                Text("Sign Out", color = dangerColor, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
@@ -2841,14 +3192,14 @@ private fun AccountSettingsPage(
                         modifier = Modifier
                             .clip(CircleShape)
                             .background(
-                                if (ytConnected) Color(0xFFFF3B30).copy(alpha = 0.14f)
+                                if (ytConnected) dangerColor.copy(alpha = 0.14f)
                                 else tokens.accent.copy(alpha = 0.14f)
                             )
                             .padding(horizontal = 12.dp, vertical = 6.dp)
                     ) {
                         Text(
                             text = if (ytConnected) "Remove" else "Connect",
-                            color = if (ytConnected) Color(0xFFFF3B30) else tokens.accent,
+                            color = if (ytConnected) dangerColor else tokens.accent,
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -2945,28 +3296,26 @@ private fun LibraryContentSettingsPage(
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val studio = LocalPlayerStudio.current
-    val visible = remember(audioFolders, studio.hidden) { audioFolders.filterKeys { it !in studio.hidden } }
+    val visible = remember(audioFolders, studio.folderSelection) {
+        audioFolders.filterKeys { studio.folderSelection.isVisible(it) }
+    }
     val prefs = remember(context) { context.getSharedPreferences("aura_download_storage", android.content.Context.MODE_PRIVATE) }
     val playbackPrefs = remember(context) { context.playbackOptions() }
     var quality by remember { mutableStateOf(prefs.getInt("bitrate", 320)) }
     var wifi by remember { mutableStateOf(prefs.getBoolean("unmetered", false)) }
     var downloadOnLike by remember { mutableStateOf(playbackPrefs.getBoolean("download", false)) }
     var cap by remember { mutableStateOf(prefs.getInt("cacheMb", 0)) }
-    var audioBytes by remember { mutableStateOf(0L) }
-    var artworkBytes by remember { mutableStateOf(0L) }
-    var sizes by remember { mutableStateOf("..." to "...") }
+    var breakdown by remember { mutableStateOf(StorageBreakdown()) }
     var confirm by remember { mutableStateOf("") }
     var clear by remember { mutableStateOf("") }
     var confirmClearDownloads by remember { mutableStateOf(false) }
     var pendingCap by remember { mutableStateOf<Int?>(null) }
     val capChoices = remember { listOf(0, 64, 128, 256, 384) }
+    val audioBytes = breakdown.audioCacheBytes
 
-    fun formatSize(bytes: Long): String {
-        val mb = bytes / 1048576.0
-        return if (mb >= 1024.0) "%.2f GB".format(mb / 1024.0) else "%.1f MB".format(mb)
-    }
+    fun formatSize(bytes: Long): String = com.aman.auramusic.download.formatDownloadBytes(bytes)
 
-    LaunchedEffect(clear) {
+    LaunchedEffect(clear, downloadedCount) {
         val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             val loader = context.imageLoader
             if (clear == "audio") CacheManager.clearCache(context)
@@ -2974,23 +3323,63 @@ private fun LibraryContentSettingsPage(
                 loader.memoryCache?.clear()
                 loader.diskCache?.clear()
             }
+            if (clear == "trim") CacheManager.applyCacheLimit(context)
+            if (clear == "partials") {
+                val repo = com.aman.auramusic.download.DownloadRepository(context)
+                val keep = repo.getAll()
+                    .filter { it.statusEnum() in setOf(
+                        com.aman.auramusic.download.DownloadStatus.QUEUED,
+                        com.aman.auramusic.download.DownloadStatus.DOWNLOADING,
+                        com.aman.auramusic.download.DownloadStatus.PAUSED,
+                        com.aman.auramusic.download.DownloadStatus.FAILED
+                    ) }
+                    .mapTo(HashSet()) { it.songId }
+                repo.fileManager.cleanupOrphanedPartFiles(keep)
+            }
+            if (clear == "lyrics") {
+                com.aman.auramusic.online.player.OnlinePlaybackManagerHolder.getIfCreated()?.clearLyricsCache()
+                    ?: com.aman.auramusic.online.player.LocalLyricsLoader.clearDiskCache(context)
+            }
+            val dlRepo = com.aman.auramusic.download.DownloadRepository(context)
+            val completed = dlRepo.getAll().filter { it.statusEnum() == com.aman.auramusic.download.DownloadStatus.COMPLETED }
+            val dlBytes = completed.sumOf { it.totalBytes.coerceAtLeast(it.downloadedBytes) }
+            val (partCount, partBytes) = dlRepo.fileManager.getPartDirUsage()
+            val lyricStats = com.aman.auramusic.online.player.LocalLyricsLoader.cacheStats(context)
+            val tagDir = java.io.File(context.noBackupFilesDir, "library-tags")
+            val tagFiles = tagDir.listFiles()?.filter { it.isFile }.orEmpty()
+            val tagBytes = tagFiles.sumOf { it.length() }
             val aBytes = CacheManager.getCacheUsageBytes(context)
+            val aCount = CacheManager.getCachedEntries(context).size
+            val aLimit = CacheManager.activeLimitBytes(context)
             val iBytes = (loader.diskCache?.size ?: 0L) + (loader.memoryCache?.size ?: 0)
-            aBytes to iBytes
+            StorageBreakdown(
+                downloadsBytes = dlBytes,
+                downloadsCount = completed.size,
+                audioCacheBytes = aBytes,
+                audioCacheCount = aCount,
+                audioCacheLimitBytes = aLimit,
+                artworkBytes = iBytes,
+                partialBytes = partBytes,
+                partialCount = partCount,
+                lyricsBytes = lyricStats.cachedBytes,
+                lyricsCount = lyricStats.cachedFiles,
+                customLyricsBytes = lyricStats.customBytes,
+                customLyricsCount = lyricStats.customFiles,
+                tagArtworkBytes = tagBytes,
+                tagArtworkCount = tagFiles.size
+            )
         }
-        audioBytes = result.first
-        artworkBytes = result.second
-        sizes = formatSize(result.first) to formatSize(result.second)
+        breakdown = result
         if (clear.isNotBlank()) clear = ""
     }
 
     if (confirm.isNotEmpty()) AlertDialog(
         onDismissRequest = { confirm = "" },
-        containerColor = tokens.cardBackground,
+        containerColor = tokens.dialogBackground,
         titleContentColor = tokens.primaryText,
         textContentColor = tokens.secondaryText,
         title = { Text("Clear $confirm cache?") },
-        text = { Text("Downloaded songs and playlists will stay on your device.") },
+        text = { Text(if (confirm == "lyrics") "Auto-cached lyrics will be removed. Your imported LRC/TTML files stay safe." else "Downloaded songs and playlists will stay on your device.") },
         confirmButton = {
             TextButton({ clear = confirm; confirm = "" }) { Text("Clear", color = tokens.accent) }
         },
@@ -2998,15 +3387,16 @@ private fun LibraryContentSettingsPage(
             TextButton({ confirm = "" }) { Text("Cancel", color = tokens.secondaryText) }
         }
     )
+    val dangerColor = androidx.compose.material3.MaterialTheme.colorScheme.error
     if (confirmClearDownloads) AlertDialog(
         onDismissRequest = { confirmClearDownloads = false },
-        containerColor = tokens.cardBackground,
+        containerColor = tokens.dialogBackground,
         titleContentColor = tokens.primaryText,
         textContentColor = tokens.secondaryText,
         title = { Text("Clear all downloads?") },
         text = { Text("All downloaded offline songs and queued downloads will be removed. Local device audio files stay untouched.") },
         confirmButton = {
-            TextButton({ confirmClearDownloads = false; onClearAllDownloads() }) { Text("Clear all", color = Color(0xFFFF3B30)) }
+            TextButton({ confirmClearDownloads = false; onClearAllDownloads() }) { Text("Clear all", color = dangerColor) }
         },
         dismissButton = {
             TextButton({ confirmClearDownloads = false }) { Text("Cancel", color = tokens.secondaryText) }
@@ -3015,15 +3405,16 @@ private fun LibraryContentSettingsPage(
     pendingCap?.let { nextCap ->
         AlertDialog(
             onDismissRequest = { pendingCap = null },
-            containerColor = tokens.cardBackground,
+            containerColor = tokens.dialogBackground,
             titleContentColor = tokens.primaryText,
             textContentColor = tokens.secondaryText,
             title = { Text("Lower audio cache limit?") },
-            text = { Text("Your current audio cache (${sizes.first}) is larger than $nextCap MB. Older cached streams will be trimmed after restart.") },
+            text = { Text("Your current audio cache (${formatSize(audioBytes)}) is larger than $nextCap MB. Oldest cached streams will be trimmed immediately.") },
             confirmButton = {
                 TextButton(onClick = {
                     cap = nextCap
                     prefs.edit().putInt("cacheMb", nextCap).apply()
+                    clear = "trim"
                     pendingCap = null
                 }) { Text("Apply", color = tokens.accent) }
             },
@@ -3124,8 +3515,8 @@ private fun LibraryContentSettingsPage(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Clear all downloads", color = Color(0xFFFF3B30), fontSize = 15.5.sp, fontWeight = FontWeight.Medium)
-                        Text("Remove", color = Color(0xFFFF3B30).copy(alpha = 0.8f), fontSize = 13.5.sp)
+                        Text("Clear all downloads", color = dangerColor, fontSize = 15.5.sp, fontWeight = FontWeight.Medium)
+                        Text("Remove", color = dangerColor, fontSize = 13.5.sp)
                     }
                 }
             }
@@ -3133,11 +3524,43 @@ private fun LibraryContentSettingsPage(
         item("storage_label") { AuraMusicSectionLabel("STORAGE & CACHES", tokens) }
         item("storage_card") {
             AuraMusicSettingsCard(tokens) {
-                val capBytes = if (cap == 0) 384L * 1048576L else cap * 1048576L
+                val capBytes = breakdown.audioCacheLimitBytes.takeIf { it > 0L }
+                    ?: if (cap == 0) 384L * 1048576L else cap * 1048576L
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Storage usage", color = tokens.primaryText, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
+                        Text(formatSize(breakdown.totalManagedBytes), color = tokens.accent, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Row(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).background(tokens.divider)) {
+                        val segments = listOf(
+                            breakdown.downloadsBytes to Color(0xFF007AFF),
+                            breakdown.audioCacheBytes to Color(0xFF5856D6),
+                            breakdown.artworkBytes to Color(0xFFFF2D55),
+                            breakdown.partialBytes to Color(0xFFFF9500),
+                            (breakdown.lyricsBytes + breakdown.customLyricsBytes) to Color(0xFFAF52DE),
+                            breakdown.tagArtworkBytes to Color(0xFF34C759)
+                        )
+                        segments.forEach { (bytes, color) ->
+                            val frac = breakdown.fractionOf(bytes)
+                            if (frac > 0.005f) Box(Modifier.fillMaxHeight().weight(frac).background(color))
+                        }
+                    }
+                    Text(
+                        "${breakdown.downloadsCount} downloads (${formatSize(breakdown.downloadsBytes)}) · ${breakdown.audioCacheCount} cached segments (${formatSize(breakdown.audioCacheBytes)}) · ${formatSize(breakdown.artworkBytes)} artwork",
+                        fontSize = 12.sp,
+                        color = tokens.secondaryText
+                    )
+                    Text(
+                        "${breakdown.partialCount} partial (${formatSize(breakdown.partialBytes)}) · ${breakdown.lyricsCount} lyrics cache (${formatSize(breakdown.lyricsBytes)}) · ${breakdown.customLyricsCount} imported · ${breakdown.tagArtworkCount} tag files (${formatSize(breakdown.tagArtworkBytes)})",
+                        fontSize = 12.sp,
+                        color = tokens.secondaryText
+                    )
+                }
+                HorizontalDivider(color = tokens.divider)
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("Audio cache limit", color = tokens.primaryText, fontSize = 15.5.sp, fontWeight = FontWeight.Medium)
-                        Text(if (cap == 0) "Automatic" else "$cap MB", color = tokens.accent, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                        Text(if (cap == 0) "Automatic (${formatSize(capBytes)})" else "$cap MB", color = tokens.accent, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
                     }
                     val selectedIdx = capChoices.indexOf(cap).coerceAtLeast(0)
                     androidx.compose.material3.Slider(
@@ -3150,11 +3573,16 @@ private fun LibraryContentSettingsPage(
                                 else {
                                     cap = next
                                     prefs.edit().putInt("cacheMb", next).apply()
+                                    clear = "trim"
                                 }
                             }
                         },
                         valueRange = 0f..capChoices.lastIndex.toFloat(),
                         steps = capChoices.size - 2,
+                        modifier = Modifier.semantics {
+                            contentDescription = "Audio cache limit"
+                            stateDescription = if (cap == 0) "Automatic" else "$cap MB"
+                        },
                         colors = androidx.compose.material3.SliderDefaults.colors(
                             thumbColor = tokens.accent,
                             activeTrackColor = tokens.accent
@@ -3167,12 +3595,20 @@ private fun LibraryContentSettingsPage(
                         strokeCap = androidx.compose.ui.graphics.StrokeCap.Round,
                         modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp))
                     )
-                    Text("${sizes.first} audio · ${sizes.second} artwork · Limit applies after restart", fontSize = 12.sp, color = tokens.secondaryText)
+                    Text("Lowering the limit trims oldest streams right away.", fontSize = 12.sp, color = tokens.secondaryText)
                 }
                 HorizontalDivider(color = tokens.divider)
-                PlaybackHubRow(Icons.Rounded.Storage, Color(0xFF5856D6), "Clear audio cache", sizes.first, tokens) { confirm = "audio" }
+                PlaybackHubRow(Icons.Rounded.Storage, Color(0xFF5856D6), "Clear audio cache", formatSize(breakdown.audioCacheBytes), tokens) { confirm = "audio" }
                 HorizontalDivider(Modifier.padding(start = 58.dp), color = tokens.divider)
-                PlaybackHubRow(Icons.Rounded.Image, Color(0xFFFF2D55), "Clear artwork cache", sizes.second, tokens) { confirm = "artwork" }
+                PlaybackHubRow(Icons.Rounded.Image, Color(0xFFFF2D55), "Clear artwork cache", formatSize(breakdown.artworkBytes), tokens) { confirm = "artwork" }
+                HorizontalDivider(Modifier.padding(start = 58.dp), color = tokens.divider)
+                PlaybackHubRow(Icons.Rounded.Lyrics, Color(0xFFAF52DE), "Clear lyrics cache", formatSize(breakdown.lyricsBytes), tokens) { confirm = "lyrics" }
+                if (breakdown.partialCount > 0) {
+                    HorizontalDivider(Modifier.padding(start = 58.dp), color = tokens.divider)
+                    PlaybackHubRow(Icons.Rounded.DeleteSweep, Color(0xFFFF9500), "Clean orphaned partials", "${breakdown.partialCount} file(s) · ${formatSize(breakdown.partialBytes)}", tokens) {
+                        clear = "partials"
+                    }
+                }
             }
         }
     }
@@ -3216,6 +3652,7 @@ private fun HistorySettingsPage(
     contentPadding: PaddingValues,
     history: List<OnlineSong>,
     historyTimestamps: Map<String, Long>,
+    listenDetails: Map<String, ListenDetail>,
     currentTrackId: String?,
     onPlaySong: (OnlineSong, List<OnlineSong>) -> Unit,
     onRemoveItem: (OnlineSong) -> Unit,
@@ -3225,9 +3662,11 @@ private fun HistorySettingsPage(
     var filter by rememberSaveable { mutableStateOf("All") }
     var confirmClear by remember { mutableStateOf(false) }
 
-    val filtered = remember(history, searchText, filter) {
+    val filtered = remember(history, searchText, filter, listenDetails) {
         history.filter { s ->
             val matchFilter = when (filter) {
+                "Completed" -> listenDetails[s.id]?.outcome == ListenOutcome.COMPLETED
+                "Skipped" -> listenDetails[s.id]?.outcome == ListenOutcome.SKIPPED
                 "Local" -> s.source == com.aman.auramusic.online.model.AudioSource.LOCAL || s.extractorTier == "Offline Download"
                 "Online" -> s.source != com.aman.auramusic.online.model.AudioSource.LOCAL && s.extractorTier != "Offline Download"
                 "Lossless" -> {
@@ -3244,17 +3683,18 @@ private fun HistorySettingsPage(
         }
     }
 
+    val dangerColor = androidx.compose.material3.MaterialTheme.colorScheme.error
     if (confirmClear) {
         AlertDialog(
             onDismissRequest = { confirmClear = false },
-            containerColor = tokens.cardBackground,
+            containerColor = tokens.dialogBackground,
             titleContentColor = tokens.primaryText,
             textContentColor = tokens.secondaryText,
             title = { Text("Clear listening history?") },
             text = { Text("All ${history.size} items in Recently Played will be removed. Your saved songs and downloads stay untouched.") },
             confirmButton = {
                 TextButton(onClick = { confirmClear = false; onClearAll() }) {
-                    Text("Clear", color = Color(0xFFFF3B30), fontWeight = FontWeight.SemiBold)
+                    Text("Clear", color = dangerColor, fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
@@ -3324,6 +3764,8 @@ private fun HistorySettingsPage(
                     if (hasLocal) add("Local")
                     if (hasOnline) add("Online")
                     if (hasLossless) add("Lossless")
+                    add("Completed")
+                    add("Skipped")
                 }
                 if (chips.size > 1) {
                     Row(
@@ -3389,12 +3831,12 @@ private fun HistorySettingsPage(
                         modifier = Modifier
                             .height(42.dp)
                             .clip(RoundedCornerShape(13.dp))
-                            .background(Color(0xFFFF3B30).copy(alpha = 0.12f))
+                            .background(dangerColor.copy(alpha = 0.12f))
                             .clickable { confirmClear = true }
                             .padding(horizontal = 14.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Rounded.DeleteOutline, "Clear history", tint = Color(0xFFFF3B30), modifier = Modifier.size(19.dp))
+                        Icon(Icons.Rounded.DeleteOutline, "Clear history", tint = dangerColor, modifier = Modifier.size(19.dp))
                     }
                 }
             }
@@ -3436,9 +3878,7 @@ private fun HistorySettingsPage(
                         dateSongs.forEachIndexed { index, song ->
                             val active = song.id == currentTrackId
                             val fmt = song.format.trim().uppercase().takeIf { it.isNotBlank() && it.length <= 5 }
-                            val playedTime = if (dateLabel == "Today" || dateLabel == "Yesterday") {
-                                historyTimeLabel(historyTimestamps[song.id])
-                            } else null
+                            val playedTime = historyTimeLabel(historyTimestamps[song.id])
                             val duration = if (song.durationSeconds > 0) "%d:%02d".format(song.durationSeconds / 60, song.durationSeconds % 60) else null
                             if (index > 0) HorizontalDivider(Modifier.padding(start = 74.dp), color = tokens.divider)
                             Row(
@@ -3488,6 +3928,16 @@ private fun HistorySettingsPage(
                                                     .padding(horizontal = 4.dp, vertical = 1.dp)
                                             )
                                         }
+                                    }
+                                    listenDetails[song.id]?.let { detail ->
+                                        val elapsed = com.aman.auramusic.online.model.PlaybackState.formatTimeMs(detail.elapsedMs)
+                                        val outcome = when (detail.outcome) {
+                                            ListenOutcome.COMPLETED -> "Completed"
+                                            ListenOutcome.SKIPPED -> "Skipped"
+                                            ListenOutcome.PARTIAL -> null
+                                        }
+                                        Text(listOfNotNull("Listened $elapsed", outcome).joinToString(" · "),
+                                            color = tokens.secondaryText, fontSize = 12.sp)
                                     }
                                 }
                                 if (duration != null) {

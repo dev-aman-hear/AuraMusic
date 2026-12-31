@@ -32,13 +32,14 @@ object LastPlayedStore {
         prefs.edit(commit = true) {
             putString(KEY_SOURCE_TYPE, SOURCE_OFFLINE)
             putLong(KEY_OFFLINE_SONG_ID, song.id)
-            putLong(KEY_POSITION, positionMs)
+            putLong(KEY_POSITION, positionMs.coerceAtLeast(0L))
             putLong(KEY_DURATION, song.duration)
             putLong(KEY_TIMESTAMP, System.currentTimeMillis())
         }
     }
 
-    private const val MAX_PERSISTED_QUEUE = 100
+    fun isQueuePersistent(context: Context): Boolean =
+        context.getSharedPreferences("aura_playback_options", Context.MODE_PRIVATE).getBoolean("persistent", true)
 
     fun saveOnline(
         context: Context,
@@ -47,39 +48,36 @@ object LastPlayedStore {
         queue: List<OnlineSong> = emptyList()
     ) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val slimSong = song.copy(lyrics = null, syncedLyrics = null)
-        val songJson = try {
-            gson.toJson(slimSong)
-        } catch (_: Throwable) { "" }
-
-        val queueJson = try {
-            val persistQueue = queue.isNotEmpty() &&
-                context.getSharedPreferences("aura_playback_options", Context.MODE_PRIVATE)
-                    .getBoolean("persistent", true)
-            if (persistQueue) {
-                val idx = queue.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
-                val half = MAX_PERSISTED_QUEUE / 2
-                val start = (idx - half).coerceAtLeast(0)
-                val end = (start + MAX_PERSISTED_QUEUE).coerceAtMost(queue.size)
-                val window = queue.subList(start, end).map { it.copy(lyrics = null, syncedLyrics = null) }
-                gson.toJson(window)
+        val slimSong = PersistedQueue.validated(song) ?: return
+        val songJson: String
+        val queueJson: String
+        try {
+            songJson = gson.toJson(slimSong)
+            queueJson = if (isQueuePersistent(context)) {
+                gson.toJson(PersistedQueue.window(queue, song).mapNotNull(PersistedQueue::validated))
             } else ""
-        } catch (_: Throwable) { "" }
+        } catch (_: RuntimeException) {
+            android.util.Log.w("LastPlayedStore", "Could not encode playback snapshot; keeping previous state")
+            return
+        }
 
         prefs.edit(commit = false) {
             putString(KEY_SOURCE_TYPE, SOURCE_ONLINE)
             putString(KEY_ONLINE_SONG_JSON, songJson)
             putString(KEY_ONLINE_QUEUE_JSON, queueJson)
-            putLong(KEY_POSITION, positionMs)
+            putLong(KEY_POSITION, positionMs.coerceAtLeast(0L))
             putLong(KEY_DURATION, song.durationSeconds * 1000L)
             putLong(KEY_TIMESTAMP, System.currentTimeMillis())
         }
     }
 
-    fun updatePosition(context: Context, positionMs: Long) {
+    fun updatePosition(context: Context, positionMs: Long, song: OnlineSong) {
+        if (getLastSourceType(context) != SOURCE_ONLINE) return
+        val saved = getLastOnlineSong(context) ?: return
+        if (saved.id != song.id || saved.source != song.source) return
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit(commit = false) {
-            putLong(KEY_POSITION, positionMs)
+            putLong(KEY_POSITION, positionMs.coerceAtLeast(0L))
         }
     }
 
@@ -103,27 +101,30 @@ object LastPlayedStore {
 
     fun getLastPosition(context: Context): Long {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        return prefs.getLong(KEY_POSITION, 0L)
+        return prefs.getLong(KEY_POSITION, 0L).coerceAtLeast(0L)
     }
 
     fun getLastOnlineSong(context: Context): OnlineSong? {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val json = prefs.getString(KEY_ONLINE_SONG_JSON, null) ?: return null
         return try {
-            gson.fromJson(json, OnlineSong::class.java)
+            PersistedQueue.validated(gson.fromJson(json, OnlineSong::class.java))
         } catch (_: Exception) {
             null
         }
     }
 
     fun getLastOnlineQueue(context: Context): List<OnlineSong> {
-        if (!context.getSharedPreferences("aura_playback_options", Context.MODE_PRIVATE).getBoolean("persistent",true)) return emptyList()
+        if (!isQueuePersistent(context)) return emptyList()
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val json = prefs.getString(KEY_ONLINE_QUEUE_JSON, null)
-        if (json.isNullOrBlank()) return emptyList()
         return try {
             val type = object : TypeToken<List<OnlineSong>>() {}.type
-            gson.fromJson<List<OnlineSong>>(json, type) ?: emptyList()
+            val queue = if (json.isNullOrBlank()) listOfNotNull(getLastOnlineSong(context))
+                else gson.fromJson<List<OnlineSong?>>(json, type) ?: return emptyList()
+            val localOnly = context.getSharedPreferences("apple_music_library_store", Context.MODE_PRIVATE)
+                .getBoolean("local_only_mode", false)
+            PersistedQueue.restore(queue, localOnly)
         } catch (_: Exception) {
             emptyList()
         }

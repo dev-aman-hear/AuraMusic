@@ -314,106 +314,72 @@ fun AuraMusicRecordShelf(
 ) {
     if (items.isEmpty()) return
     val tokens = ThemeProvider.tokens
-    val listState = rememberLazyListState()
-    val fling = rememberSnapFlingBehavior(lazyListState = listState)
-    val centeredIndex by remember {
-        derivedStateOf {
-            val info = listState.layoutInfo
-            val center = info.viewportStartOffset + (info.viewportEndOffset - info.viewportStartOffset) / 2
-            info.visibleItemsInfo.minByOrNull { abs((it.offset + it.size / 2) - center) }?.index ?: 0
-        }
-    }
-
     Column(
         modifier = modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        LazyRow(
-            state = listState,
-            flingBehavior = fling,
-            contentPadding = PaddingValues(horizontal = 88.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(216.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            itemsIndexed(items, key = { idx, item -> "${item.id}_$idx" }) { index, item ->
-                val isCenter = index == centeredIndex
-                val rotY by animateFloatAsState(
-                    targetValue = when {
-                        index < centeredIndex -> 18f
-                        index > centeredIndex -> -18f
-                        else -> 0f
-                    },
-                    animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
-                    label = "shelf_tilt"
-                )
-                val scale by animateFloatAsState(
-                    targetValue = if (isCenter) 1.0f else 0.84f,
-                    animationSpec = spring(dampingRatio = 0.76f, stiffness = Spring.StiffnessMediumLow),
-                    label = "shelf_scale"
-                )
-                val alpha by animateFloatAsState(
-                    targetValue = if (isCenter) 1f else 0.62f,
-                    animationSpec = tween(220),
-                    label = "shelf_alpha"
-                )
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .width(196.dp)
-                        .graphicsLayer {
+        val centeredIndex = if (items.size == 1) {
+            Box(
+                modifier = Modifier.fillMaxWidth().height(216.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                RecordSleeve(items.single(), true, onItemClick)
+            }
+            0
+        } else {
+            val listState = rememberLazyListState()
+            val fling = rememberSnapFlingBehavior(lazyListState = listState)
+            val focusedIndex by remember(listState) {
+                derivedStateOf {
+                    val info = listState.layoutInfo
+                    val center = info.viewportStartOffset + (info.viewportEndOffset - info.viewportStartOffset) / 2
+                    info.visibleItemsInfo.minByOrNull { abs((it.offset + it.size / 2) - center) }?.index ?: 0
+                }
+            }
+            LazyRow(
+                state = listState,
+                flingBehavior = fling,
+                contentPadding = PaddingValues(horizontal = 88.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(216.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                itemsIndexed(items, key = { idx, item -> "${item.id}_$idx" }) { index, item ->
+                    val isCenter = index == focusedIndex
+                    val rotY by animateFloatAsState(
+                        targetValue = when {
+                            index < focusedIndex -> 18f
+                            index > focusedIndex -> -18f
+                            else -> 0f
+                        },
+                        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
+                        label = "shelf_tilt"
+                    )
+                    val scale by animateFloatAsState(
+                        targetValue = if (isCenter) 1.0f else 0.84f,
+                        animationSpec = spring(dampingRatio = 0.76f, stiffness = Spring.StiffnessMediumLow),
+                        label = "shelf_scale"
+                    )
+                    val alpha by animateFloatAsState(
+                        targetValue = if (isCenter) 1f else 0.62f,
+                        animationSpec = tween(220),
+                        label = "shelf_alpha"
+                    )
+                    RecordSleeve(
+                        item, isCenter, onItemClick,
+                        Modifier.graphicsLayer {
                             rotationY = rotY
                             scaleX = scale
                             scaleY = scale
                             this.alpha = alpha
                             cameraDistance = 14f * density
                         }
-                        .clickable { onItemClick(item) }
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(182.dp)
-                            .clip(RoundedCornerShape(AuraMusicTokens.SleeveCorner))
-                            .background(
-                                if (item.fallbackColors.size >= 2) {
-                                    Brush.linearGradient(item.fallbackColors)
-                                } else {
-                                    Brush.linearGradient(listOf(AuraMusicTokens.PanelRaised, AuraMusicTokens.Cabinet))
-                                }
-                            )
-                            .border(
-                                width = if (isCenter) 1.dp else 0.6.dp,
-                                color = if (isCenter) tokens.accentSecondary.copy(alpha = 0.45f) else AuraMusicTokens.Hairline,
-                                shape = RoundedCornerShape(AuraMusicTokens.SleeveCorner)
-                            )
-                    ) {
-                        if (!item.artworkUrl.isNullOrBlank()) {
-                            EmptyArtworkPlaceholder(
-                                modifier = Modifier.fillMaxSize(),
-                                artworkUrl = item.artworkUrl,
-                                cornerRadius = AuraMusicTokens.SleeveCorner,
-                                iconSize = 48.dp
-                            )
-                        }
-                    }
-                    // Subtle reflective plinth hint
-                    Box(
-                        modifier = Modifier
-                            .width(172.dp)
-                            .height(10.dp)
-                            .background(
-                                Brush.verticalGradient(
-                                    colors = listOf(
-                                        tokens.accent.copy(alpha = if (isCenter) 0.14f else 0.04f),
-                                        Color.Transparent
-                                    )
-                                )
-                            )
                     )
                 }
             }
+            focusedIndex
         }
 
         val active = items.getOrNull(centeredIndex)
@@ -449,6 +415,62 @@ fun AuraMusicRecordShelf(
             activeIndex = centeredIndex,
             accent = tokens.accent,
             inactive = AuraMusicTokens.HairlineStrong
+        )
+    }
+}
+
+@Composable
+private fun RecordSleeve(
+    item: AuraMusicShelfEntry,
+    isCenter: Boolean,
+    onItemClick: (AuraMusicShelfEntry) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val tokens = ThemeProvider.tokens
+    val shape = RoundedCornerShape(AuraMusicTokens.SleeveCorner)
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.width(196.dp).then(modifier).clickable { onItemClick(item) }
+    ) {
+        Box(
+            modifier = Modifier
+                .size(182.dp)
+                .clip(shape)
+                .background(
+                    if (item.fallbackColors.size >= 2) {
+                        Brush.linearGradient(item.fallbackColors)
+                    } else {
+                        Brush.linearGradient(listOf(AuraMusicTokens.PanelRaised, AuraMusicTokens.Cabinet))
+                    }
+                )
+                .border(
+                    width = if (isCenter) 1.dp else 0.6.dp,
+                    color = if (isCenter) tokens.accentSecondary.copy(alpha = 0.45f) else AuraMusicTokens.Hairline,
+                    shape = shape
+                )
+        ) {
+            if (!item.artworkUrl.isNullOrBlank()) {
+                EmptyArtworkPlaceholder(
+                    modifier = Modifier.fillMaxSize(),
+                    artworkUrl = item.artworkUrl,
+                    cornerRadius = AuraMusicTokens.SleeveCorner,
+                    iconSize = 48.dp
+                )
+            }
+        }
+        // Subtle reflective plinth hint
+        Box(
+            modifier = Modifier
+                .width(172.dp)
+                .height(10.dp)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            tokens.accent.copy(alpha = if (isCenter) 0.14f else 0.04f),
+                            Color.Transparent
+                        )
+                    )
+                )
         )
     }
 }

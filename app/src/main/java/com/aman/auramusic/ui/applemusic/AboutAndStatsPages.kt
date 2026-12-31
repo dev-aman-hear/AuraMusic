@@ -28,6 +28,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -57,6 +59,7 @@ import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
+import com.aman.auramusic.ui.theme.engine.ThemeProvider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -804,37 +807,38 @@ private fun safeOpenExternalUrl(context: Context, uriHandler: UriHandler, url: S
         .onFailure { Toast.makeText(context, "Unable to open link", Toast.LENGTH_SHORT).show() }
 }
 
-private data class SleepTimerSnapshot(
+private data class SleepTimerUiSnapshot(
     val label: String?,
-    val remainingMin: Long?,
-    val atTrackEnd: Boolean
+    val remainingMs: Long,
+    val atTrackEnd: Boolean,
+    val selectedMinutes: Int,
+    val fadeEnabled: Boolean
 )
 
 @Composable
-private fun rememberSleepTimerSnapshot(): SleepTimerSnapshot {
-    val sleepService = com.aman.auramusic.playback.PlaybackService.currentInstance
-    val sleepEndMs by remember(sleepService) {
-        sleepService?.sleepTimerEndTimeMsFlow ?: kotlinx.coroutines.flow.flowOf(null)
-    }.collectAsState(initial = null)
-    val sleepAtEnd by remember(sleepService) {
-        sleepService?.sleepAtTrackEndFlow ?: kotlinx.coroutines.flow.flowOf(false)
-    }.collectAsState(initial = false)
+private fun rememberSleepTimerSnapshot(tickMs: Long = 15_000L): SleepTimerUiSnapshot {
+    val context = LocalContext.current
+    LaunchedEffect(context) {
+        com.aman.auramusic.playback.SleepTimerController.ensureLoaded(context)
+    }
+    val raw by com.aman.auramusic.playback.SleepTimerController.state.collectAsState()
     var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(sleepEndMs) {
-        while (sleepEndMs != null) {
+    LaunchedEffect(raw.endWallMs, tickMs) {
+        nowMs = System.currentTimeMillis()
+        while (raw.endWallMs != null && raw.endWallMs!! > nowMs) {
+            kotlinx.coroutines.delay(tickMs)
             nowMs = System.currentTimeMillis()
-            kotlinx.coroutines.delay(15_000L)
         }
     }
-    val remainingMin = if (sleepEndMs != null && sleepEndMs!! > nowMs) {
-        ((sleepEndMs!! - nowMs) + 59_999L) / 60_000L
-    } else null
-    val label = when {
-        sleepAtEnd -> "End of track"
-        remainingMin != null -> "$remainingMin min left"
-        else -> null
-    }
-    return SleepTimerSnapshot(label, remainingMin, sleepAtEnd)
+    val remainingMs = com.aman.auramusic.playback.SleepTimerController.remainingMs(raw, nowMs)
+    val label = com.aman.auramusic.playback.SleepTimerPolicy.formatLabel(remainingMs, raw.atTrackEnd)
+    return SleepTimerUiSnapshot(
+        label = label,
+        remainingMs = remainingMs,
+        atTrackEnd = raw.atTrackEnd,
+        selectedMinutes = raw.selectedMinutes,
+        fadeEnabled = raw.fadeEnabled
+    )
 }
 
 @Composable
@@ -850,38 +854,40 @@ internal fun SleepTimerOverlay(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    val snapshot = rememberSleepTimerSnapshot()
+    val snapshot = rememberSleepTimerSnapshot(tickMs = 1_000L)
     val presets = remember {
-        listOf(
-            0 to "Off",
-            15 to "15 minutes",
-            30 to "30 minutes",
-            45 to "45 minutes",
-            60 to "60 minutes",
-            90 to "90 minutes",
-            -1 to "End of track"
-        )
+        com.aman.auramusic.playback.SleepTimerPolicy.PRESET_MINUTES.map { minutes ->
+            minutes to when (minutes) {
+                0 -> "Off"
+                com.aman.auramusic.playback.SleepTimerPolicy.TRACK_END_SENTINEL -> "End of track"
+                else -> "$minutes minutes"
+            }
+        }
     }
     val applyPreset: (Int) -> Unit = { minutes ->
-        val svc = com.aman.auramusic.playback.PlaybackService.currentInstance
-        if (svc == null) {
-            Toast.makeText(context, "Start playback to set a sleep timer", Toast.LENGTH_SHORT).show()
-        } else if (minutes == 0) {
-            svc.cancelSleepTimer()
-            onSelectPreset(0)
-            Toast.makeText(context, "Sleep timer off", Toast.LENGTH_SHORT).show()
-        } else {
-            svc.startSleepTimer(minutes)
-            onSelectPreset(minutes)
-            val msg = if (minutes == -1) "Sleep at end of track" else "Sleep timer set for $minutes min"
-            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        com.aman.auramusic.playback.SleepTimerController.applyPreset(context, minutes)
+        onSelectPreset(minutes)
+        val msg = when (minutes) {
+            0 -> "Sleep timer off"
+            com.aman.auramusic.playback.SleepTimerPolicy.TRACK_END_SENTINEL -> "Sleep at end of track"
+            else -> "Sleep timer set for $minutes min"
         }
+        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
         onDismiss()
+    }
+    val toggleFade: () -> Unit = {
+        val next = !snapshot.fadeEnabled
+        com.aman.auramusic.playback.SleepTimerController.setFadeEnabled(context, next)
+        Toast.makeText(
+            context,
+            if (next) "10s fade-out enabled (local playback)" else "Sleep fade-out disabled",
+            Toast.LENGTH_SHORT
+        ).show()
     }
     fun isPresetSelected(minutes: Int): Boolean = when (minutes) {
         0 -> snapshot.label == null
-        -1 -> snapshot.atTrackEnd
-        else -> snapshot.remainingMin != null && selectedPreset == minutes
+        com.aman.auramusic.playback.SleepTimerPolicy.TRACK_END_SENTINEL -> snapshot.atTrackEnd
+        else -> snapshot.remainingMs > 0L && (snapshot.selectedMinutes == minutes || selectedPreset == minutes)
     }
 
     if (useGlassMenu) {
@@ -896,7 +902,14 @@ internal fun SleepTimerOverlay(
                     dividerBefore = idx == 1 || minutes == -1,
                     onClick = { applyPreset(minutes) }
                 )
-            },
+            } + AuraMusicGlassMenuItem(
+                label = if (snapshot.fadeEnabled) "Fade out (10s local) · On" else "Fade out (10s local) · Off",
+                icon = if (snapshot.fadeEnabled) Icons.Rounded.Check else Icons.Rounded.Bedtime,
+                selected = snapshot.fadeEnabled,
+                dividerBefore = true,
+                dismissOnClick = false,
+                onClick = toggleFade
+            ),
             forceDark = forceDark,
             backdrop = backdrop,
             rightAlignedIcons = true,
@@ -906,22 +919,45 @@ internal fun SleepTimerOverlay(
     } else {
         AlertDialog(
             onDismissRequest = onDismiss,
+            containerColor = ThemeProvider.tokens.dialogBackground,
+            titleContentColor = ThemeProvider.tokens.primaryText,
+            textContentColor = ThemeProvider.tokens.secondaryText,
             title = { Text(if (snapshot.label != null) "Sleep Timer (${snapshot.label})" else "Sleep Timer") },
             text = {
-                Column {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
                     presets.forEach { (minutes, label) ->
                         val isSelected = isPresetSelected(minutes)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = 48.dp)
                                 .clickable { applyPreset(minutes) }
-                                .padding(vertical = 12.dp),
+                                .padding(vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(label, fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal)
                             if (isSelected) Icon(Icons.Rounded.Check, contentDescription = null)
                         }
+                    }
+                    HorizontalDivider(color = ThemeProvider.tokens.divider, modifier = Modifier.padding(vertical = 4.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clickable(onClick = toggleFade)
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text("Fade out (10s)", fontWeight = FontWeight.Medium)
+                            Text("Applies to local VLC playback", fontSize = 12.sp, color = ThemeProvider.tokens.secondaryText)
+                        }
+                        androidx.compose.material3.Switch(
+                            checked = snapshot.fadeEnabled,
+                            onCheckedChange = { toggleFade() }
+                        )
                     }
                 }
             },

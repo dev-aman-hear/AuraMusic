@@ -763,7 +763,7 @@ fun PlaylistDetailPage(
                                         .clickable { playPlaylist(false) },
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(Icons.Rounded.PlayArrow, contentDescription = "Play", tint = Color.Black, modifier = Modifier.size(30.dp))
+                                    Icon(Icons.Rounded.PlayArrow, contentDescription = "Play", tint = com.aman.auramusic.ui.theme.engine.ThemeProvider.tokens.onAccent, modifier = Modifier.size(30.dp))
                                 }
                             }
                         }
@@ -1181,7 +1181,7 @@ fun ArtistDetailPage(
                                     Icon(
                                         imageVector = Icons.Rounded.PlayArrow,
                                         contentDescription = "Play",
-                                        tint = Color.Black,
+                                        tint = com.aman.auramusic.ui.theme.engine.ThemeProvider.tokens.onAccent,
                                         modifier = Modifier.size(30.dp)
                                     )
                                 }

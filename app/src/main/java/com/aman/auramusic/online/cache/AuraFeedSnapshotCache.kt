@@ -1,5 +1,6 @@
 package com.aman.auramusic.online.cache
 
+import com.aman.auramusic.util.BoundedCache
 import android.content.Context
 import com.aman.auramusic.online.model.OnlinePlaylist
 import com.aman.auramusic.online.model.OnlineSong
@@ -16,7 +17,7 @@ object AuraFeedSnapshotCache {
     private val FRESH_TTL_MS = TimeUnit.MINUTES.toMillis(30)
     private val ARTIST_FRESH_TTL_MS = TimeUnit.HOURS.toMillis(6)
     private val MAX_STALE_MS = TimeUnit.DAYS.toMillis(7)
-    private val memorySongs = java.util.concurrent.ConcurrentHashMap<String, SongSnapshot>()
+    private val memorySongs = BoundedCache<String, SongSnapshot>(48)
     private val memoryPlaylists = java.util.concurrent.ConcurrentHashMap<String, PlaylistSnapshot>()
     @Volatile private var memoryArtists: ArtistSnapshot? = null
 

@@ -8,6 +8,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 class DownloadCoordinator(context: Context) {
@@ -15,17 +16,49 @@ class DownloadCoordinator(context: Context) {
     private val repository = DownloadRepository(context)
     private val queueManager = DownloadQueueManager(context)
     val stateManager = DownloadStateManager(context)
-    val localResolver = LocalMediaResolver(context)
+    val localResolver by lazy { LocalMediaResolver(context) }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     val allDownloads: Flow<List<DownloadEntity>> = stateManager.allDownloads
-    val downloadsBySongId: Flow<Map<String, DownloadEntity>> = stateManager.downloadsBySongId
+    val priorityOrder: StateFlow<List<String>> = queueManager.priorityOrder
 
     fun recoverAndVerifyOnStartup() {
         scope.launch {
             stateManager.verifyCompletedFiles()
+            repository.fileManager.cleanupOrphanedPartFiles(activePartKeepIds())
             queueManager.recoverInterruptedDownloads()
         }
+    }
+
+    fun verifyAndRepairDownloads(
+        onComplete: ((missingOrCorrupt: Int, orphansRemoved: Int, bytesFreed: Long) -> Unit)? = null
+    ) {
+        scope.launch {
+            val missingOrCorrupt = stateManager.verifyCompletedFiles(checkIntegrity = true)
+            val (orphansRemoved, bytesFreed) = repository.fileManager.cleanupOrphanedPartFiles(activePartKeepIds())
+            onComplete?.invoke(missingOrCorrupt, orphansRemoved, bytesFreed)
+        }
+    }
+
+    fun getPartDirUsage(): Pair<Int, Long> = repository.fileManager.getPartDirUsage()
+
+    fun cleanOrphanedParts(onComplete: ((Int, Long) -> Unit)? = null) {
+        scope.launch {
+            val (deletedCount, bytesFreed) = repository.fileManager.cleanupOrphanedPartFiles(activePartKeepIds())
+            onComplete?.invoke(deletedCount, bytesFreed)
+        }
+    }
+
+    fun moveToFront(songId: String) {
+        scope.launch { queueManager.moveToFront(songId) }
+    }
+
+    fun moveUp(songId: String) {
+        queueManager.moveUp(songId)
+    }
+
+    fun moveDown(songId: String) {
+        queueManager.moveDown(songId)
     }
 
     suspend fun requestDownload(song: OnlineSong): kotlin.Result<String> {
@@ -74,6 +107,7 @@ class DownloadCoordinator(context: Context) {
 
     fun cancelAndDelete(songId: String) {
         queueManager.cancel(songId)
+        queueManager.removePriority(songId)
         scope.launch { repository.deleteDownload(songId) }
     }
 
@@ -88,22 +122,11 @@ class DownloadCoordinator(context: Context) {
     }
 
     fun resumeAll() {
-        scope.launch {
-            repository.getAll()
-                .filter { it.statusEnum() == DownloadStatus.PAUSED }
-                .forEach { queueManager.resume(it.songId) }
-        }
+        scope.launch { queueManager.resumeAll() }
     }
 
     fun retryAllFailed() {
-        scope.launch {
-            repository.getAll()
-                .filter {
-                    it.statusEnum() == DownloadStatus.FAILED ||
-                        it.statusEnum() == DownloadStatus.FILE_MISSING
-                }
-                .forEach { queueManager.resume(it.songId) }
-        }
+        scope.launch { queueManager.retryAllFailed() }
     }
 
     fun setSafDownloadDirectory(treeUri: Uri?) {
@@ -112,14 +135,38 @@ class DownloadCoordinator(context: Context) {
 
     fun getSafDownloadDirectory(): Uri? = repository.fileManager.getSafDirectoryUri()
 
+    fun getSafDisplayName(): String? = repository.fileManager.getSafDisplayName()
+
+    fun isSafWritable(): Boolean = repository.fileManager.isSafWritable()
+
     fun clearAllDownloads() {
         scope.launch {
             repository.getAll().forEach { item ->
                 queueManager.cancel(item.songId)
+                queueManager.removePriority(item.songId)
                 repository.deleteDownload(item.songId)
+            }
+            queueManager.getPriorityOrder().forEach { id ->
+                queueManager.removePriority(id)
             }
         }
     }
+
+    private suspend fun activePartKeepIds(): Set<String> =
+        repository.getAll()
+            .filter { entity ->
+                when (entity.statusEnum()) {
+                    DownloadStatus.QUEUED,
+                    DownloadStatus.DOWNLOADING,
+                    DownloadStatus.PAUSED,
+                    DownloadStatus.FAILED -> true
+                    DownloadStatus.NONE,
+                    DownloadStatus.COMPLETED,
+                    DownloadStatus.FILE_MISSING -> false
+                }
+            }
+            .map { it.songId }
+            .toSet()
 
     /**
      * Queues every track in [songs] on the coordinator's own background scope so

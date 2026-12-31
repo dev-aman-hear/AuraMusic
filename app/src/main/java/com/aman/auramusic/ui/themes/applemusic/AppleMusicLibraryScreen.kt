@@ -28,14 +28,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForwardIos
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.*
-import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -49,7 +44,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -58,14 +52,16 @@ import com.aman.auramusic.online.model.OnlinePlaylist
 import com.aman.auramusic.online.model.OnlineSong
 import com.aman.auramusic.ui.applemusic.ArtworkSmartCache
 import com.aman.auramusic.ui.auramusic.tabs.LibraryImportDialog
-
-private data class AppleLibraryCategory(val label: String, val icon: ImageVector)
+import com.aman.auramusic.ui.library.LibraryCategory
+import com.aman.auramusic.ui.library.icon
+import com.aman.auramusic.ui.theme.engine.ThemePreset
 
 @Composable
 fun AppleMusicLibraryScreen(
     contentPadding: PaddingValues,
     onPlaylistClick: (title: String, subtitle: String) -> Unit,
     onCategoryClick: (String) -> Unit = {},
+    folderShortcut: (@Composable () -> Unit)? = null,
     likedSongs: List<OnlineSong> = emptyList(),
     onOpenLikedSongs: () -> Unit = {},
     recentlyAddedItems: List<Pair<String, String>> = emptyList(),
@@ -78,18 +74,7 @@ fun AppleMusicLibraryScreen(
     modifier: Modifier = Modifier
 ) {
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val categories = remember {
-        listOf(
-            AppleLibraryCategory("Playlists", Icons.AutoMirrored.Rounded.QueueMusic),
-            AppleLibraryCategory("Artists", Icons.Rounded.Person),
-            AppleLibraryCategory("Albums", Icons.Rounded.Album),
-            AppleLibraryCategory("Songs", Icons.Rounded.MusicNote),
-            AppleLibraryCategory("Local Songs", Icons.Rounded.PhoneAndroid),
-            AppleLibraryCategory("Downloaded", Icons.Rounded.DownloadDone),
-            AppleLibraryCategory("Most Played", Icons.Rounded.BarChart),
-            AppleLibraryCategory("History", Icons.Rounded.History)
-        )
-    }
+    val categories = LibraryCategory.forTheme(ThemePreset.APPLE_MUSIC)
 
     val context = androidx.compose.ui.platform.LocalContext.current
     val prefs = remember(context) { context.getSharedPreferences("aura_library_display",android.content.Context.MODE_PRIVATE) }
@@ -164,13 +149,13 @@ fun AppleMusicLibraryScreen(
                         .fillMaxWidth()
                         .padding(horizontal = AppleMusicDesign.gutter)
                 ) {
-                    categories.filter { isEditing || it.label !in hidden }.forEach { category ->
+                    categories.filter { isEditing || it.id !in hidden }.forEach { category ->
                         AppleMusicLinkRow(
-                            label = if (isEditing) (if (category.label in hidden) "Show " else "Hide ") + category.label else category.label,
+                            label = if (isEditing) (if (category.id in hidden) "Show " else "Hide ") + category.label else category.label,
                             icon = category.icon,
                             onClick = {
-                                if (!isEditing) onCategoryClick(category.label) else {
-                                    hidden = if (category.label in hidden) hidden - category.label else hidden + category.label
+                                if (!isEditing) onCategoryClick(category.id) else {
+                                    hidden = if (category.id in hidden) hidden - category.id else hidden + category.id
                                     prefs.edit().putStringSet("hidden",hidden).apply()
                                 }
                             }
@@ -179,6 +164,7 @@ fun AppleMusicLibraryScreen(
                 }
             }
 
+            if (folderShortcut != null) item(key = "pinned-folder") { folderShortcut() }
             item(key = "am-lib-liked") {
                 Box(
                     modifier = Modifier

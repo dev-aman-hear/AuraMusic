@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -32,8 +33,14 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ArrowDownward
@@ -395,16 +402,18 @@ fun NavigationStudioOverlay(
                             color = tokens.primaryText,
                             fontSize = 14.5.sp,
                             fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
                         IconButton(
                             onClick = { moveBy(dest, -1) },
                             enabled = index > 0,
-                            modifier = Modifier.size(34.dp)
+                            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.ArrowUpward,
-                                contentDescription = "Move up",
+                                contentDescription = "Move ${destinationLabel(dest)} up",
                                 tint = if (index > 0) tokens.secondaryText else tokens.tertiaryText.copy(alpha = 0.4f),
                                 modifier = Modifier.size(18.dp)
                             )
@@ -412,11 +421,11 @@ fun NavigationStudioOverlay(
                         IconButton(
                             onClick = { moveBy(dest, 1) },
                             enabled = index < workingOrder.lastIndex,
-                            modifier = Modifier.size(34.dp)
+                            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.ArrowDownward,
-                                contentDescription = "Move down",
+                                contentDescription = "Move ${destinationLabel(dest)} down",
                                 tint = if (index < workingOrder.lastIndex) tokens.secondaryText else tokens.tertiaryText.copy(alpha = 0.4f),
                                 modifier = Modifier.size(18.dp)
                             )
@@ -441,6 +450,7 @@ fun NavigationStudioOverlay(
                             Switch(
                                 checked = isVisible,
                                 onCheckedChange = { shown -> commit(tuning.withVisibility(dest, shown)) },
+                                modifier = Modifier.semantics { contentDescription = "Show ${destinationLabel(dest)}" },
                                 colors = SwitchDefaults.colors(
                                     checkedThumbColor = tokens.onAccent,
                                     checkedTrackColor = tokens.accent
@@ -1100,6 +1110,10 @@ private fun NavStudioMotionSlider(
             },
             valueRange = 0f..options.lastIndex.toFloat(),
             steps = (options.size - 2).coerceAtLeast(0),
+            modifier = Modifier.semantics {
+                contentDescription = "Slide Speed"
+                stateDescription = selected.label
+            },
             colors = SliderDefaults.colors(
                 thumbColor = tokens.accent,
                 activeTrackColor = tokens.accent,
@@ -1166,6 +1180,10 @@ private fun NavStudioSliderRow(
                 onCommit(current.roundToInt().coerceIn(range))
             },
             valueRange = range.first.toFloat()..range.last.toFloat(),
+            modifier = Modifier.semantics {
+                contentDescription = title
+                stateDescription = "${current.roundToInt().coerceIn(range)}$unit"
+            },
             colors = SliderDefaults.colors(
                 thumbColor = tokens.accent,
                 activeTrackColor = tokens.accent,
@@ -1190,31 +1208,42 @@ private fun NavCustomColorPicker(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
+                .horizontalScroll(rememberScrollState())
+                .selectableGroup(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            CustomAccentSwatches.forEach { swatch ->
+            CustomAccentSwatches.forEachIndexed { idx, swatch ->
                 val isSelected = swatch.toArgb() == (accentArgb or 0xFF000000.toInt())
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                         .clip(CircleShape)
-                        .background(swatch)
-                        .border(
-                            width = if (isSelected) 2.5.dp else 1.dp,
-                            color = if (isSelected) tokens.primaryText else tokens.divider,
-                            shape = CircleShape
-                        )
-                        .clickable { onCommit(swatch.toArgb()) },
+                        .selectable(selected = isSelected, role = Role.RadioButton) { onCommit(swatch.toArgb()) }
+                        .semantics {
+                            contentDescription = "Accent swatch ${idx + 1}"
+                        },
                     contentAlignment = Alignment.Center
                 ) {
-                    if (isSelected) {
-                        Icon(
-                            imageVector = Icons.Rounded.Check,
-                            contentDescription = null,
-                            tint = if (swatch == Color.White) Color.Black else Color.White,
-                            modifier = Modifier.size(16.dp)
-                        )
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(swatch)
+                            .border(
+                                width = if (isSelected) 2.5.dp else 1.dp,
+                                color = if (isSelected) tokens.primaryText else tokens.secondaryText.copy(alpha = 0.45f),
+                                shape = CircleShape
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isSelected) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = if (swatch.luminance() > 0.45f) Color.Black else Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -1224,7 +1253,7 @@ private fun NavCustomColorPicker(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text("Custom Hue", color = tokens.secondaryText, fontSize = 12.sp)
-            Text("${hue.roundToInt()}°", color = Color(accentArgb), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Text("${hue.roundToInt()}°", color = tokens.primaryText, fontSize = 12.sp, fontWeight = FontWeight.Bold)
         }
         Slider(
             value = hue,
@@ -1236,6 +1265,10 @@ private fun NavCustomColorPicker(
                 onCommit(android.graphics.Color.HSVToColor(floatArrayOf(hue, 0.85f, 0.96f)))
             },
             valueRange = 0f..360f,
+            modifier = Modifier.semantics {
+                contentDescription = "Custom Hue"
+                stateDescription = "${hue.roundToInt()} degrees"
+            },
             colors = SliderDefaults.colors(
                 thumbColor = Color(accentArgb),
                 activeTrackColor = Color(accentArgb),
@@ -1277,6 +1310,7 @@ private fun NavStudioToggleRow(
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
+            modifier = Modifier.semantics { contentDescription = title },
             colors = SwitchDefaults.colors(
                 checkedThumbColor = tokens.onAccent,
                 checkedTrackColor = tokens.accent

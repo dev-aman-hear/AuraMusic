@@ -50,16 +50,11 @@ class YouTubeIFramePlayer(
     private var webPlayerProgressRunnable: Runnable? = null
 
     private var currentVideoId: String? = null
+    private var playWhenReady = false
     private var pendingVideoId: String? = null
     private var pendingStartSeconds: Float = 0f
     private var currentDurationSec: Float = 0f
     private var currentPosSec: Float = 0f
-
-    init {
-        mainHandler.post {
-            initRiPlayEngine()
-        }
-    }
 
     private fun initRiPlayEngine() {
         try {
@@ -86,7 +81,8 @@ class YouTubeIFramePlayer(
                         pendingVideoId?.let { vid ->
                             if (!isUsingWebFallback) {
                                 currentVideoId = vid
-                                youTubePlayer.loadVideo(vid, pendingStartSeconds)
+                                if (playWhenReady) youTubePlayer.loadVideo(vid, pendingStartSeconds)
+                                else youTubePlayer.cueVideo(vid, pendingStartSeconds)
                             }
                             pendingVideoId = null
                             pendingStartSeconds = 0f
@@ -156,6 +152,7 @@ class YouTubeIFramePlayer(
 
     fun loadAndPlay(videoId: String, forceWebController: Boolean = false, startSeconds: Float = 0f) {
         mainHandler.post {
+            playWhenReady = true
             currentVideoId = videoId
             pendingVideoId = videoId
             pendingStartSeconds = startSeconds
@@ -169,6 +166,8 @@ class YouTubeIFramePlayer(
 
             if (isUsingWebFallback) {
                 loadDirectWebVideo(videoId, startSeconds)
+            } else if (legacyPlayerView == null) {
+                initRiPlayEngine()
             } else if (isRiPlayReady && activeYouTubePlayer != null) {
                 activeYouTubePlayer?.loadVideo(videoId, startSeconds)
                 pendingVideoId = null
@@ -181,7 +180,9 @@ class YouTubeIFramePlayer(
 
     fun play() {
         mainHandler.post {
+            playWhenReady = true
             if (isUsingWebFallback) {
+                if (webPlayerProgressRunnable == null) startWebPlayerTracker()
                 directWebPlayer?.evaluateJavascript("document.querySelector('video')?.play();", null)
             } else {
                 activeYouTubePlayer?.play()
@@ -191,7 +192,7 @@ class YouTubeIFramePlayer(
 
     fun pause() {
         mainHandler.post {
-            pendingVideoId = null
+            playWhenReady = false
             webPlayerProgressRunnable?.let { mainHandler.removeCallbacks(it) }
             webPlayerProgressRunnable = null
             try {
@@ -212,6 +213,7 @@ class YouTubeIFramePlayer(
             if (isUsingWebFallback) {
                 directWebPlayer?.evaluateJavascript("if (document.querySelector('video')) { document.querySelector('video').currentTime = $seconds; }", null)
             } else {
+                if (pendingVideoId != null) pendingStartSeconds = seconds
                 activeYouTubePlayer?.seekTo(seconds)
             }
         }
@@ -243,6 +245,7 @@ class YouTubeIFramePlayer(
                 webViewClient = object : WebViewClient() {
                     override fun onPageFinished(view: WebView?, url: String?) {
                         super.onPageFinished(view, url)
+                        if (!playWhenReady || view !== directWebPlayer || android.net.Uri.parse(url ?: return).getQueryParameter("v") != currentVideoId) return
                         view?.evaluateJavascript("""
                             (function() {
                                 var v = document.querySelector('video');
@@ -257,7 +260,6 @@ class YouTubeIFramePlayer(
                 webChromeClient = object : WebChromeClient() {}
             }
             directWebPlayer = wv
-            startWebPlayerTracker()
         } catch (e: Exception) {
             Log.e(tag, "Failed to init Direct Web Player: ${e.message}")
         }
@@ -267,20 +269,25 @@ class YouTubeIFramePlayer(
         listener.onPlaybackStateChanged(isPlaying = false, isBuffering = true)
         val url = if (startSeconds > 0f) "https://m.youtube.com/watch?v=$videoId&t=${startSeconds.toInt()}s" else "https://m.youtube.com/watch?v=$videoId"
         directWebPlayer?.loadUrl(url)
+        if (directWebPlayer != null) startWebPlayerTracker()
     }
 
     private fun startWebPlayerTracker() {
+        webPlayerProgressRunnable?.let { mainHandler.removeCallbacks(it) }
+        val expected = currentVideoId ?: return
         webPlayerProgressRunnable = object : Runnable {
             override fun run() {
+                if (webPlayerProgressRunnable !== this || !playWhenReady || expected != currentVideoId) return
                 if (isUsingWebFallback && directWebPlayer != null) {
                     directWebPlayer?.evaluateJavascript(
-                        "(function() { var v = document.querySelector('video'); return v ? [v.currentTime, v.duration, v.paused, v.ended].join(',') : ''; })()"
+                        "(function() { var v = document.querySelector('video'); return v ? [v.currentTime, v.duration, v.paused, v.ended, v.readyState, v.seeking, new URL(location.href).searchParams.get('v')].join(',') : ''; })()"
                     ) { result ->
+                        if (webPlayerProgressRunnable !== this || !playWhenReady || expected != currentVideoId) return@evaluateJavascript
                         try {
                             val clean = result?.replace("\"", "") ?: ""
                             if (clean.isNotBlank() && clean.contains(",")) {
                                 val parts = clean.split(",")
-                                if (parts.size >= 4) {
+                                if (parts.size == 7 && parts[6] == expected) {
                                     val cur = parts[0].toFloatOrNull() ?: 0f
                                     val dur = parts[1].toFloatOrNull() ?: 0f
                                     val isPaused = parts[2].toBoolean()
@@ -293,15 +300,18 @@ class YouTubeIFramePlayer(
                                             listener.onSongEnded()
                                         }
                                     } else {
-                                        listener.onPlaybackStateChanged(isPlaying = !isPaused, isBuffering = false)
+                                        val waiting = !isPaused && ((parts[4].toIntOrNull() ?: 0) < 3 || parts[5].toBoolean())
+                                        listener.onPlaybackStateChanged(isPlaying = !isPaused && !waiting, isBuffering = waiting)
                                         listener.onProgressUpdate((cur * 1000).toLong(), (dur * 1000).toLong())
                                     }
                                 }
                             }
-                        } catch (_: Exception) {}
+                        } catch (error: RuntimeException) {
+                            Log.w(tag, "Could not process web playback status", error)
+                        }
                     }
                 }
-                mainHandler.postDelayed(this, 300)
+                if (webPlayerProgressRunnable === this) mainHandler.postDelayed(this, 300)
             }
         }
         mainHandler.post(webPlayerProgressRunnable!!)
@@ -321,6 +331,8 @@ class YouTubeIFramePlayer(
 
     fun release() {
         mainHandler.post {
+            playWhenReady = false
+            pendingVideoId = null
             webPlayerProgressRunnable?.let { mainHandler.removeCallbacks(it) }
             webPlayerProgressRunnable = null
 

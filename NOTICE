@@ -121,3 +121,7 @@ app/src/main/java/com/aman/auramusic/online/network/apple/AppleChartsRepository.
 Adapted from Levyra DeepSound (GPL-3.0): AppleMusicEditorialRepository,
 AppleMusicCatalogPage, AppleMusicHomeShelves, and ChartsRepository.
 Fallback to Apple's public RSS top songs feed (adapted from Levyra ChartsRepository)
+
+app/src/main/assets/autoeq/profiles.tsv
+Adapted from AutoEq, copyright (c) 2018-2022 Jaakko Pasanen (MIT).
+Source revision, adaptation notes and license: app/src/main/assets/autoeq/NOTICE.txt

@@ -15,6 +15,7 @@ import coil.request.ImageRequest
 import coil.request.SuccessResult
 import com.aman.auramusic.ui.theme.engine.glassBackdropSource
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -156,6 +157,8 @@ internal data class ArtworkPaletteColors(
 
 private object ArtworkPaletteCache {
     private const val MAX_ENTRIES = 64
+    private val locks = Array(8) { kotlinx.coroutines.sync.Mutex() }
+    fun lockFor(key: String) = locks[key.hashCode() and locks.lastIndex]
     private val cache = object : LinkedHashMap<String, ArtworkPaletteColors>(MAX_ENTRIES, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ArtworkPaletteColors>?): Boolean =
             size > MAX_ENTRIES
@@ -211,42 +214,35 @@ internal fun rememberArtworkPalette(
             target = fallback
             return@LaunchedEffect
         }
-        val cached = ArtworkPaletteCache.get(artworkUrl)
-        if (cached != null) {
-            target = cached
-            return@LaunchedEffect
-        }
-        val extracted = withContext(Dispatchers.IO) {
-            runCatching {
-                val request = ImageRequest.Builder(context)
-                    .data(artworkUrl)
-                    .size(96)
-                    .allowHardware(false)
-                    .build()
-                val result = context.imageLoader.execute(request) as? SuccessResult ?: return@runCatching null
-                val bitmap = (result.drawable as? BitmapDrawable)?.bitmap ?: return@runCatching null
-                val palette = Palette.from(bitmap).maximumColorCount(8).generate()
-                val dom = Color(palette.getDominantColor(fallback.topBg.toArgb()))
-                val darkMuted = Color(palette.getDarkMutedColor(fallback.midBg.toArgb()))
-                val darkVibrant = Color(palette.getDarkVibrantColor(fallback.bottomBg.toArgb()))
-                val vibrant = Color(palette.getVibrantColor(fallback.accent.toArgb()))
-                val lightVibrant = Color(palette.getLightVibrantColor(vibrant.toArgb()))
-                fun darken(c: Color, factor: Float): Color =
-                    Color(c.red * factor, c.green * factor, c.blue * factor, 1f)
-                ArtworkPaletteColors(
-                    topBg = darken(dom, 0.38f),
-                    midBg = darken(darkMuted, 0.28f),
-                    bottomBg = darken(darkVibrant, 0.20f),
-                    accent = lightVibrant.copy(alpha = 0.95f),
-                    glow = vibrant.copy(alpha = 0.28f)
-                )
-            }.getOrNull()
-        }
-        if (extracted != null) {
-            ArtworkPaletteCache.put(artworkUrl, extracted)
-            target = extracted
-        } else {
-            target = fallback
+        target = ArtworkPaletteCache.get(artworkUrl) ?: ArtworkPaletteCache.lockFor(artworkUrl).withLock {
+            ArtworkPaletteCache.get(artworkUrl)?.let { return@withLock it }
+            val extracted = withContext(Dispatchers.IO) {
+                runCatching {
+                    val request = ImageRequest.Builder(context)
+                        .data(artworkUrl)
+                        .size(96)
+                        .allowHardware(false)
+                        .build()
+                    val result = context.imageLoader.execute(request) as? SuccessResult ?: return@runCatching null
+                    val bitmap = (result.drawable as? BitmapDrawable)?.bitmap ?: return@runCatching null
+                    val palette = Palette.from(bitmap).maximumColorCount(8).generate()
+                    val dom = Color(palette.getDominantColor(fallback.topBg.toArgb()))
+                    val darkMuted = Color(palette.getDarkMutedColor(fallback.midBg.toArgb()))
+                    val darkVibrant = Color(palette.getDarkVibrantColor(fallback.bottomBg.toArgb()))
+                    val vibrant = Color(palette.getVibrantColor(fallback.accent.toArgb()))
+                    val lightVibrant = Color(palette.getLightVibrantColor(vibrant.toArgb()))
+                    fun darken(c: Color, factor: Float): Color =
+                        Color(c.red * factor, c.green * factor, c.blue * factor, 1f)
+                    ArtworkPaletteColors(
+                        topBg = darken(dom, 0.38f),
+                        midBg = darken(darkMuted, 0.28f),
+                        bottomBg = darken(darkVibrant, 0.20f),
+                        accent = lightVibrant.copy(alpha = 0.95f),
+                        glow = vibrant.copy(alpha = 0.28f)
+                    )
+                }.getOrNull()
+            }
+            extracted?.also { ArtworkPaletteCache.put(artworkUrl, it) } ?: fallback
         }
     }
 
@@ -285,6 +281,7 @@ fun AppleMusicPlayerSheet(
     onSeekToLyricMs: (Long) -> Unit = {},
     lyricBlurEnabled: Boolean = true,
     lyricSize: String = "Medium",
+    lyricOffsetMs: Long = 0L,
     queueSongs: List<AppleMusicTrackUi> = emptyList(),
     applePlayhead: androidx.compose.runtime.State<Long>? = null,
     animatedArt: Boolean = true,
@@ -445,7 +442,7 @@ fun AppleMusicPlayerSheet(
             ) { page, reading ->
                 if (page == PlayerSheetMode.LYRICS) {
                     AppleMusicLyrics(lyrics, durationMs, applePlayhead?.value ?: positionMs, track.isPlaying && !track.isBuffering, lyricSize, lyricBlurEnabled, isLoadingLyrics,
-                        onSeekToLyricMs, reading, track.title, track.artist)
+                        onSeekToLyricMs, reading, track.title, track.artist, offsetMs = lyricOffsetMs)
                 } else {
                     AppleMusicQueue(queueSongs, currentQueueIndex, isShuffleEnabled, isRepeatEnabled, isRepeatOne,
                         onToggleShuffle, onToggleRepeat, onQueueItemClick, onMoveQueueItem, clearQueue, reading)
@@ -571,7 +568,8 @@ fun AppleMusicPlayerSheet(
                                     onSeekToLyricMs(ms)
                                 },
                                 lyricBlurEnabled = lyricBlurEnabled,
-                                lyricSize = lyricSize
+                                lyricSize = lyricSize,
+                                lyricOffsetMs = lyricOffsetMs
                             )
                         }
                         PlayerSheetMode.QUEUE -> SecondaryPlayerLayout(
@@ -729,6 +727,7 @@ fun AppleMusicPlayerSheet(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
                             .padding(horizontal = 20.dp, vertical = 18.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
@@ -756,6 +755,11 @@ fun AppleMusicPlayerSheet(
                             fontSize = 13.sp,
                             textAlign = TextAlign.Center
                         )
+                        track.availabilitySong?.let { song ->
+                            Spacer(Modifier.height(4.dp))
+                            Text("Availability: ${rememberTrackAvailability(song)}", color = AppleMusicTokens.TextPrimary,
+                                fontSize = 13.sp, textAlign = TextAlign.Center)
+                        }
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             text = track.title,
@@ -1360,8 +1364,12 @@ fun LyricsPageContent(
     onSeekToLyricMs: (Long) -> Unit = {},
     lyricBlurEnabled: Boolean = true,
     lyricSize: String = "Medium",
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    lyricOffsetMs: Long = 0L
 ) {
+    val studio = LocalPlayerStudio.current
+    val fontStyle = resolveLyricFont(studio)
+    val motion = resolveLyricMotion(studio)
     val listState = rememberLazyListState()
     var tappedLine by remember(liveLines) { mutableIntStateOf(-1) }
     val apple = com.aman.auramusic.ui.theme.engine.ThemeProvider.tokens.preset == com.aman.auramusic.ui.theme.engine.ThemePreset.APPLE_MUSIC
@@ -1423,10 +1431,10 @@ fun LyricsPageContent(
                     itemsIndexed(liveLines) { index, line ->
                         val isActive = index == activeLine
                         val distance = if (activeLine >= 0) abs(index - activeLine).coerceIn(0, 4) else 1
-                        val blurDp = if ((!apple || synced) && !isActive && lyricBlurEnabled) (distance * 1.35f).dp else 0.dp
+                        val blurDp = if ((!apple || synced) && !isActive && lyricBlurEnabled && motion.allowBlur) (distance * 1.35f).dp else 0.dp
                         val alpha by animateFloatAsState(
                             if (isActive || (apple && !synced)) 1f else (0.44f - (distance * 0.05f)).coerceAtLeast(0.22f),
-                            tween(if (apple) AppleLyricsTokens.FOCUS_MS else 0, easing = AppleLyricsEase), label = "lyric-focus"
+                            tween(if (apple && motion.focusMs > 0) AppleLyricsTokens.FOCUS_MS else motion.focusMs, easing = AppleLyricsEase), label = "lyric-focus"
                         )
                         val lineSize = when {
                             !apple -> if (isActive) activeSp else inactiveSp
@@ -1438,6 +1446,7 @@ fun LyricsPageContent(
                             text = line,
                             color = Color.White.copy(alpha = alpha),
                             style = TextStyle(
+                                fontFamily = fontStyle.fontFamily(),
                                 fontSize = lineSize,
                                 lineHeight = lineSize * 1.22f,
                                 fontWeight = FontWeight.Bold,
@@ -1457,7 +1466,7 @@ fun LyricsPageContent(
                                 ) {
                                     tappedLine = index
                                     lyricTimestampsMs.getOrNull(index)?.let { ts ->
-                                        if (ts >= 0L) onSeekToLyricMs(ts)
+                                        if (ts >= 0L) onSeekToLyricMs((ts + lyricOffsetMs).coerceAtLeast(0L))
                                     }
                                 }
                         )

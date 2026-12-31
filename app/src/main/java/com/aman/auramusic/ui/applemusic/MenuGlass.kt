@@ -65,6 +65,64 @@ internal fun rememberMenuGlassStyle(studio: PlayerStudio, enabled: Boolean): Aur
         studio.get("g.lens", 18), studio.flag("g.depth", true), studio.flag("g.prism", true),
         studio.get("g.resolution", 85))
 
+internal const val MENU_CONTRAST_KEY = "g.menuContrast"
+
+internal data class MenuGlassFilm(
+    val pigment: Color,
+    val liveTopAlpha: Float,
+    val liveBottomAlpha: Float,
+    val fallbackTopAlpha: Float,
+    val fallbackBottomAlpha: Float,
+    val isOpaque: Boolean
+)
+
+internal fun computeMenuGlassFilm(
+    config: AuraGlassConfig,
+    neutral: Color,
+    dark: Boolean,
+    overPlayer: Boolean,
+    increasedContrast: Boolean,
+    isGlassActive: Boolean
+): MenuGlassFilm {
+    val cfg = config.normalized()
+    if (!isGlassActive || !cfg.isTranslucent) {
+        return MenuGlassFilm(
+            pigment = neutral.copy(alpha = 1f),
+            liveTopAlpha = 1f,
+            liveBottomAlpha = 1f,
+            fallbackTopAlpha = 1f,
+            fallbackBottomAlpha = 1f,
+            isOpaque = true
+        )
+    }
+
+    val tint = cfg.customTint
+    val pigment = if (tint.isChromaticTint()) lerp(neutral, tint, 0.18f) else neutral
+    val base = when {
+        overPlayer -> 0.60f
+        dark -> 0.46f
+        else -> 0.49f
+    }
+    val liveBoost = if (increasedContrast) 0.12f else 0f
+    val liveMin = if (overPlayer) 0.60f else 0.46f
+    val liveTop = (base + (0.96f - base) * cfg.opacity + liveBoost).coerceIn(liveMin, 0.98f)
+    val liveBottom = (liveTop - 0.03f).coerceAtLeast(if (overPlayer) 0.56f else 0.42f)
+
+    val fallbackBase = if (overPlayer) 0.88f else 0.84f
+    val fallbackBoost = if (increasedContrast) 0.04f else 0f
+    val fallbackTop = (fallbackBase + (0.98f - fallbackBase) * cfg.opacity + fallbackBoost).coerceIn(0.84f, 0.98f)
+    val fallbackBottom = (fallbackTop - 0.02f).coerceAtLeast(0.82f)
+
+    return MenuGlassFilm(
+        pigment = pigment,
+        liveTopAlpha = liveTop,
+        liveBottomAlpha = liveBottom,
+        fallbackTopAlpha = fallbackTop,
+        fallbackBottomAlpha = fallbackBottom,
+        isOpaque = false
+    )
+}
+
 @Composable
 internal fun Modifier.menuGlassPane(
     shape: Shape, backdrop: GlassBackdropState?, dark: Boolean, overPlayer: Boolean = false
@@ -72,30 +130,37 @@ internal fun Modifier.menuGlassPane(
     val config = LocalMenuConfig.current ?: LocalAuraGlassConfig.current
     val style = LocalAuraGlassStyle.current
     val radius = style.blurDp ?: 0f
-    val neutral = if (dark) Color(0xff17171c) else Color(0xfffafafc)
+    val themeTokens = com.aman.auramusic.ui.theme.engine.ThemeProvider.tokens
+    val neutral = if (dark) Color(0xff17171c) else themeTokens.elevatedSurface
+    val increasedContrast = LocalPlayerStudio.current.flag(MENU_CONTRAST_KEY, false)
+    val film = computeMenuGlassFilm(
+        config = config,
+        neutral = neutral,
+        dark = dark,
+        overPlayer = overPlayer,
+        increasedContrast = increasedContrast,
+        isGlassActive = radius > 0f && config.isTranslucent
+    )
     val pane = shadow(if (style.depthEffect) 24.dp else 14.dp, shape, clip = false,
         ambientColor = Color.Black.copy(.18f), spotColor = Color.Black.copy(if (dark) .38f else .22f)).clip(shape)
-    if (radius <= 0f || !config.isTranslucent) return pane.background(neutral)
+    if (film.isOpaque) return pane.background(film.pigment)
 
-    val tint = config.customTint
-    val pigment = lerp(neutral, tint, if (tint.isChromaticTint()) .22f else .065f)
-    val floor = when {
-        overPlayer -> .70f
-        dark -> .51f
-        else -> .65f
-    }
-    val alpha = floor + (.96f - floor) * config.opacity
     val veil = Brush.verticalGradient(listOf(
-        pigment.copy(alpha = alpha), pigment.copy(alpha = (alpha - .055f).coerceAtLeast(.48f))
+        film.pigment.copy(alpha = film.liveTopAlpha),
+        film.pigment.copy(alpha = film.liveBottomAlpha)
+    ))
+    val fallbackVeil = Brush.verticalGradient(listOf(
+        film.pigment.copy(alpha = film.fallbackTopAlpha),
+        film.pigment.copy(alpha = film.fallbackBottomAlpha)
     ))
     val live = backdrop != null && backdrop.enabled && backdrop.sampling && backdrop.layer != null
     val surface = if (live && backdrop != null) {
         Modifier.menuFrost(
             backdrop, radius.dp, shape,
             onDrawFrosted = { drawRect(veil) },
-            onDrawFallback = { drawRect(pigment.copy(alpha = .94f)) }
+            onDrawFallback = { drawRect(fallbackVeil) }
         )
-    } else Modifier.background(pigment.copy(alpha = .94f))
+    } else Modifier.background(fallbackVeil)
 
     return pane.then(surface).drawWithCache {
         val outline = shape.createOutline(size, layoutDirection, this)
@@ -105,18 +170,18 @@ internal fun Modifier.menuGlassPane(
             start = Offset.Zero, end = Offset(size.width, size.height)
         )
         val glow = Brush.radialGradient(
-            colors = listOf(Color.White.copy(if (dark) .11f else .32f), Color.Transparent),
-            center = Offset(size.width * .22f, 0f), radius = size.maxDimension.coerceAtLeast(1f) * .75f
+            colors = listOf(Color.White.copy(if (dark) .055f else .18f), Color.Transparent),
+            center = Offset(size.width * .22f, 0f), radius = size.maxDimension.coerceAtLeast(1f) * .72f
         )
-        val bevel = Stroke(1.6.dp.toPx())
-        val inner = Stroke(4.dp.toPx())
+        val bevel = Stroke(1.25.dp.toPx())
+        val inner = Stroke(3.2.dp.toPx())
         val depth = Stroke(8.dp.toPx())
         onDrawWithContent {
             if (style.depthEffect) drawOutline(outline, Color.Black, alpha = if (dark) .09f else .04f, style = depth)
             drawRect(glow)
             drawContent()
             if (style.rimOpacity > 0f) {
-                drawOutline(outline, edge, alpha = style.rimOpacity * .22f, style = inner)
+                drawOutline(outline, edge, alpha = style.rimOpacity * .20f, style = inner)
                 drawOutline(outline, edge, alpha = style.rimOpacity, style = bevel)
             }
         }

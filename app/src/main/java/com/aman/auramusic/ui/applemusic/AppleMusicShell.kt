@@ -14,7 +14,6 @@ import com.aman.auramusic.data.model.ThemeMode
 import com.aman.auramusic.party.PartyConnectionMode
 import com.aman.auramusic.party.PartyModeRepository
 import com.aman.auramusic.party.PartyRole
-import com.aman.auramusic.playback.PlaybackService
 import com.aman.auramusic.ui.theme.engine.AuraGlassLook
 import com.aman.auramusic.ui.theme.engine.AuraGlassStyle
 import com.aman.auramusic.ui.theme.engine.AuraNavStyle
@@ -52,6 +51,10 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.FormatQuote
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -80,7 +83,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
@@ -93,7 +95,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.only
@@ -114,24 +115,48 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aman.auramusic.online.model.AudioSource
+import com.aman.auramusic.online.model.PlaybackState
 import com.aman.auramusic.online.model.OnlineSong
 import com.aman.auramusic.online.model.OnlinePlaylist
 import com.aman.auramusic.online.network.piped.PipedService
-import com.aman.auramusic.online.network.repository.OnlineMusicRepository
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.ensureActive
 import com.aman.auramusic.online.network.repository.YouTubeArtistRepositoryImpl
 import com.aman.auramusic.online.player.OnlinePlaybackManagerHolder
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/**
- * Root reusable shell for the iOS 26 / 27 Apple Music–inspired Aura Music UI.
- * Uses empty/dummy track state for the UI-first phase.
- */
+internal fun PlaybackState.shellState() = copy(
+    currentPositionMs = 0L, bufferedPositionMs = 0L, activeLyricsLineIndex = -1
+)
+
+@Composable
+private fun PlaybackDockTiming(
+    track: AppleMusicTrackUi,
+    ticks: androidx.compose.runtime.State<PlaybackState>,
+    content: @Composable (AppleMusicTrackUi, Long) -> Unit
+) {
+    val tick = ticks.value
+    content(track.copy(progress = tick.progress), tick.currentPositionMs)
+}
+
+@Composable
+private fun <T> PersistLibraryChanges(value: T, save: (T) -> Unit) {
+    var written by remember { mutableStateOf(value) }
+    LaunchedEffect(value) {
+        if (value != written) {
+            save(value)
+            written = value
+        }
+    }
+}
+
 @Composable
 fun AppleMusicShell(
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    pendingLaunchAction: kotlinx.coroutines.flow.StateFlow<com.aman.auramusic.playback.SystemLaunchAction?>? = null,
+    onLaunchActionConsumed: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -139,36 +164,12 @@ fun AppleMusicShell(
     val playbackManager = holderManager ?: remember(context) { OnlinePlaybackManagerHolder.get(context) }
     val downloadCoordinator = remember(context) { com.aman.auramusic.download.DownloadCoordinator(context) }
     val allDownloads by downloadCoordinator.allDownloads.collectAsStateWithLifecycle(initialValue = emptyList())
-    val downloadsBySongId by downloadCoordinator.downloadsBySongId.collectAsStateWithLifecycle(initialValue = emptyMap())
+    val downloadPriority by downloadCoordinator.priorityOrder.collectAsStateWithLifecycle()
     var safDownloadUri by remember { mutableStateOf(downloadCoordinator.getSafDownloadDirectory()) }
-    var recommendedLibraryPlaylists by remember {
-        mutableStateOf(
-            listOf(
-                com.aman.auramusic.online.model.OnlinePlaylist(
-                    id = "RDCLAK5uy_kmPRjHDECIcuVwnKsx2Ng7fyNgFKWNJFs",
-                    title = "Today's Biggest Hits",
-                    subtitle = "YouTube Music",
-                    source = AudioSource.YOUTUBE
-                ),
-                com.aman.auramusic.online.model.OnlinePlaylist(
-                    id = "RDCLAK5uy_n9Fbdw7e6ap-98_A-8JYBmPv64v-Uaq1g",
-                    title = "Bollywood Hitlist",
-                    subtitle = "YouTube Music",
-                    source = AudioSource.YOUTUBE
-                ),
-                com.aman.auramusic.online.model.OnlinePlaylist(
-                    id = "RDCLAK5uy_kset8DisdE7LSD4TNjUqsK7_8X3X5-1Q4",
-                    title = "Chill Vibes",
-                    subtitle = "YouTube Music",
-                    source = AudioSource.YOUTUBE
-                )
-            )
-        )
-    }
-    val repository = remember(playbackManager) { playbackManager.sharedRepository }
-    val artistRepository = remember(repository) {
-        YouTubeArtistRepositoryImpl(PipedService(repository.httpClient), repository)
-    }
+    val lyricsOffsetMs by playbackManager.lyricsOffsetMs.collectAsStateWithLifecycle()
+    val repository by remember(playbackManager) { lazy { playbackManager.sharedRepository } }
+    val pipedService by remember(playbackManager) { lazy { repository.pipedService } }
+    val artistRepository by remember(playbackManager) { lazy { YouTubeArtistRepositoryImpl(pipedService, repository) } }
     val playbackTicks = playbackManager.playbackState.collectAsStateWithLifecycle()
     val musicViewModel: com.aman.auramusic.viewmodel.MusicViewModel = androidx.hilt.navigation.compose.hiltViewModel()
     val appSettings by musicViewModel.settings.collectAsStateWithLifecycle()
@@ -180,46 +181,41 @@ fun AppleMusicShell(
         )
     }
     val studio = remember(context) { PlayerStudio(context) }
-    val scannedSongs by musicViewModel.songs.collectAsStateWithLifecycle()
-    val rawDeviceSongs = remember(scannedSongs, studio.hidden) {
-        scannedSongs.filterNot { audioFolder(it.filePath) in studio.hidden }
+    val audioPermission = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+        android.Manifest.permission.READ_MEDIA_AUDIO
+    } else {
+        android.Manifest.permission.READ_EXTERNAL_STORAGE
     }
-    val folders = remember(scannedSongs) {
-        scannedSongs.groupingBy { audioFolder(it.filePath) }.eachCount().toSortedMap()
+    fun canReadAudio() = androidx.core.content.ContextCompat.checkSelfPermission(context, audioPermission) ==
+        android.content.pm.PackageManager.PERMISSION_GRANTED
+    var audioGranted by remember { mutableStateOf(canReadAudio()) }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+        val granted = canReadAudio()
+        if (granted && !audioGranted) musicViewModel.loadSongs(forceRefresh = true)
+        audioGranted = granted
     }
-    val deviceOnlineSongs = remember(rawDeviceSongs) {
-        rawDeviceSongs.map { s ->
-            val ext = s.filePath.substringAfterLast('.', "").lowercase()
-            val mime = s.mimeType.lowercase()
-            val (fmt, codec, br) = when {
-                ext in setOf("dsf", "dff", "ape", "alac", "wma") -> Triple(ext.uppercase(), ext.uppercase(), "Local")
-                mime.contains("alac") -> Triple("ALAC", "Apple Lossless (ALAC)", "Lossless")
-                ext == "flac" || mime.contains("flac") -> Triple("FLAC", "Lossless FLAC", "Lossless")
-                ext == "wav" || mime.contains("wav") -> Triple("WAV", "Hi-Res PCM", "Uncompressed")
-                ext == "alac" || ext == "m4a" || mime.contains("mp4") -> Triple("AAC / ALAC", "M4A / ALAC", "Lossless / 256k")
-                ext == "opus" || ext == "ogg" || mime.contains("ogg") || mime.contains("opus") -> Triple("OPUS", "Opus / OGG", "256 kbps")
-                else -> Triple("MP3", "MP3 Audio", "320 kbps")
+    val indexedSongs by musicViewModel.songs.collectAsStateWithLifecycle()
+    val scannedSongs = if (audioGranted) indexedSongs else emptyList()
+    var editRevision by remember { mutableStateOf(0) }
+    val folderSelection = studio.folderSelection
+    var projection by remember(scannedSongs, folderSelection) {
+        mutableStateOf<DeviceLibrary?>(if (scannedSongs.isEmpty()) DeviceLibrary.Empty else null)
+    }
+    LaunchedEffect(scannedSongs, folderSelection, editRevision) {
+        if (scannedSongs.isNotEmpty()) {
+            projection = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                projectDeviceLibrary(scannedSongs, folderSelection) { applyLibraryEdits(context.applicationContext, it) }
             }
-            OnlineSong(
-                id = "local_${s.id}",
-                title = s.title,
-                artist = s.artist,
-                album = s.album,
-                artworkUrl = s.artworkUri.orEmpty(),
-                durationSeconds = (s.duration / 1000L).coerceAtLeast(0L),
-                source = AudioSource.LOCAL,
-                streamUrl = s.uri.takeIf { it.startsWith("content://") } ?: s.filePath.ifBlank { s.uri },
-                bitrate = br,
-                format = fmt,
-                extractorTier = "Device Storage",
-                audioCodec = codec
-            )
         }
     }
+    val device = projection ?: DeviceLibrary.Empty
+    val rawDeviceSongs = device.visible
+    val folders = device.folders
+    val deviceOnlineSongs = device.tracks
 
     val likedSongs = remember { mutableStateListOf<OnlineSong>().apply { addAll(AppleMusicLibraryStore.loadSongs(context, "liked_songs")) } }
-    val recentlyPlayedSongs = remember { mutableStateListOf<OnlineSong>().apply { addAll(AppleMusicLibraryStore.loadSongs(context, "recent_songs")) } }
-    val recentTimestamps = remember { androidx.compose.runtime.mutableStateMapOf<String, Long>().apply { putAll(AppleMusicLibraryStore.loadRecentTimestamps(context)) } }
+    val listeningHistory by playbackManager.listening.history.collectAsStateWithLifecycle()
+    val recentlyPlayedSongs = listeningHistory.songs
     val librarySongs = remember { mutableStateListOf<OnlineSong>().apply { addAll(AppleMusicLibraryStore.loadSongs(context, "library_songs")) } }
     val libraryAlbums = remember { mutableStateListOf<Pair<String, String>>().apply { addAll(AppleMusicLibraryStore.loadPairs(context, "library_albums")) } }
     val libraryPlaylists = remember { mutableStateListOf<Pair<String, String>>().apply { addAll(AppleMusicLibraryStore.loadPairs(context, "library_playlists")) } }
@@ -231,18 +227,14 @@ fun AppleMusicShell(
         mutableStateOf(ThemeRepository.loadThemeMode(context))
     }
     var isPlayerExpanded by rememberSaveable { mutableStateOf(false) }
+    var visualMode by rememberSaveable { mutableStateOf<VisualMode?>(null) }
     var playerMode by rememberSaveable { mutableStateOf(PlayerSheetMode.PLAYER) }
-    // Keep 150 ms playhead samples out of the screen tree behind the lyrics.
     val playhead = remember(playbackTicks) {
         androidx.compose.runtime.derivedStateOf { playbackTicks.value.currentPositionMs }
     }
     val playbackState by remember(playbackTicks) {
         androidx.compose.runtime.derivedStateOf(androidx.compose.runtime.structuralEqualityPolicy()) {
-            val state = playbackTicks.value
-            if (isPlayerExpanded && playerMode == PlayerSheetMode.LYRICS &&
-                ThemePreset.fromLegacySkin(appSkin) == ThemePreset.APPLE_MUSIC) {
-                state.copy(currentPositionMs = 0L, bufferedPositionMs = 0L, activeLyricsLineIndex = -1)
-            } else state
+            playbackTicks.value.shellState()
         }
     }
     var navBarStyle by remember {
@@ -267,11 +259,15 @@ fun AppleMusicShell(
     var animatedArtwork by remember { mutableStateOf(AppleMusicLibraryStore.animatedArtwork(context)) }
     var squareArtwork by remember { mutableStateOf(AppleMusicLibraryStore.squareArtwork(context)) }
     var localOnlyMode by remember { mutableStateOf(AppleMusicLibraryStore.loadLocalOnlyMode(context)) }
-    val offlineTracks = remember(deviceOnlineSongs, allDownloads, localOnlyMode, studio.hidden, scannedSongs) {
-        val indexed = scannedSongs.flatMap { listOf(it.uri, it.filePath) }.toHashSet()
-        (deviceOnlineSongs + allDownloads.filter {
-            it.statusEnum() == com.aman.auramusic.download.DownloadStatus.COMPLETED && it.localPathOrUri.isNotBlank() &&
-                it.localPathOrUri !in indexed && audioFolder(it.localPathOrUri) !in studio.hidden
+    val indexed = device.locations
+    val completedDownloads = remember(allDownloads) {
+        allDownloads.filter { it.statusEnum() == com.aman.auramusic.download.DownloadStatus.COMPLETED && it.localPathOrUri.isNotBlank() }
+    }
+    val offlineTracks = remember(projection, completedDownloads, folderSelection) {
+        if (projection == null) return@remember emptyList<OnlineSong>()
+        (deviceOnlineSongs + completedDownloads.filter {
+            it.localPathOrUri !in indexed &&
+                (!folderSelection.legacyExclusionMode || folderSelection.isVisible(audioFolder(it.localPathOrUri)))
         }.map { d ->
             OnlineSong(id = d.songId, title = d.title, artist = d.artist, album = d.album,
                 artworkUrl = d.artworkUrl.takeUnless { it.startsWith("http") }.orEmpty(),
@@ -288,15 +284,11 @@ fun AppleMusicShell(
     var lyricBlurEnabled by remember { mutableStateOf(AppleMusicLibraryStore.loadLyricBlur(context)) }
     var lyricSize by remember { mutableStateOf(AppleMusicLibraryStore.loadLyricSize(context)) }
 
-    val audioPermission = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-        android.Manifest.permission.READ_MEDIA_AUDIO
-    } else {
-        android.Manifest.permission.READ_EXTERNAL_STORAGE
-    }
     val audioPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) musicViewModel.loadSongs(forceRefresh = true)
+        if (granted && !audioGranted) musicViewModel.loadSongs(forceRefresh = true)
+        audioGranted = granted
     }
     LaunchedEffect(Unit) {
         val savedBitrate = AppleMusicLibraryStore.loadAudioQualityBitrate(context)
@@ -314,26 +306,25 @@ fun AppleMusicShell(
         }
     }
 
-    LaunchedEffect(likedSongs.toList()) {
-        AppleMusicLibraryStore.saveSongs(context, "liked_songs", likedSongs)
+    val likedSnapshot = likedSongs.toList()
+    val recentSnapshot = remember(device, recentlyPlayedSongs) { device.references.display(recentlyPlayedSongs) }
+    val librarySnapshot = librarySongs.toList()
+    val visibleLiked = remember(device, likedSnapshot) { device.references.display(likedSnapshot) }
+    val visibleLibrary = remember(device, librarySnapshot) { device.references.display(librarySnapshot) }
+    PersistLibraryChanges(likedSnapshot) {
+        AppleMusicLibraryStore.saveSongs(context, "liked_songs", it)
     }
-    LaunchedEffect(recentlyPlayedSongs.toList()) {
-        AppleMusicLibraryStore.saveSongs(context, "recent_songs", recentlyPlayedSongs)
+    PersistLibraryChanges(librarySnapshot) {
+        AppleMusicLibraryStore.saveSongs(context, "library_songs", it)
     }
-    LaunchedEffect(recentTimestamps.toMap()) {
-        AppleMusicLibraryStore.saveRecentTimestamps(context, recentTimestamps)
+    PersistLibraryChanges(libraryAlbums.toList()) {
+        AppleMusicLibraryStore.savePairs(context, "library_albums", it)
     }
-    LaunchedEffect(librarySongs.toList()) {
-        AppleMusicLibraryStore.saveSongs(context, "library_songs", librarySongs)
+    PersistLibraryChanges(libraryPlaylists.toList()) {
+        AppleMusicLibraryStore.savePairs(context, "library_playlists", it)
     }
-    LaunchedEffect(libraryAlbums.toList()) {
-        AppleMusicLibraryStore.savePairs(context, "library_albums", libraryAlbums)
-    }
-    LaunchedEffect(libraryPlaylists.toList()) {
-        AppleMusicLibraryStore.savePairs(context, "library_playlists", libraryPlaylists)
-    }
-    LaunchedEffect(libraryArtists.toList()) {
-        AppleMusicLibraryStore.savePairs(context, "library_artists", libraryArtists)
+    PersistLibraryChanges(libraryArtists.toList()) {
+        AppleMusicLibraryStore.savePairs(context, "library_artists", it)
     }
 
     var liveTrendingSongs by remember { mutableStateOf<List<OnlineSong>>(emptyList()) }
@@ -349,20 +340,10 @@ fun AppleMusicShell(
     var isDetailLoading by remember { mutableStateOf(false) }
 
     val playCounts = remember(context) { context.getSharedPreferences("library_play_counts",android.content.Context.MODE_PRIVATE) }
-    val offlineFolderMap = remember(rawDeviceSongs) {
-        rawDeviceSongs.associate { "local_" + it.id to audioFolder(it.filePath) }
-    }
-    val likedSnapshot = likedSongs.toList()
-    val recentSnapshot = recentlyPlayedSongs.toList()
-    val offlineData = remember(offlineTracks, likedSnapshot, recentSnapshot, offlineFolderMap) {
-        buildOfflineLibraryData(
-            offlineTracks = offlineTracks,
-            likedSongs = likedSnapshot,
-            recentlyPlayedSongs = recentSnapshot,
-            playCounts = playCounts,
-            folderMap = offlineFolderMap
-        )
-    }
+    val offlineFolderMap = device.byTrack
+    val offlineData = if (localOnlyMode) {
+        rememberOfflineLibrary(offlineTracks, offlineFolderMap, visibleLiked, recentSnapshot, playCounts)
+    } else OfflineLibraryData.Empty
     LaunchedEffect(localOnlyMode, offlineData) {
         if (!localOnlyMode) return@LaunchedEffect
         offlineData.albums.forEach { alb ->
@@ -378,29 +359,8 @@ fun AppleMusicShell(
             if (art.artworkUrl.isNotBlank()) ArtworkSmartCache.put("artist:${art.name}", art.artworkUrl)
         }
     }
-    var countedId by rememberSaveable { mutableStateOf<String?>(null) }
-    LaunchedEffect(playbackState.currentSong?.id,playbackState.isPlaying) {
-        val song = playbackState.currentSong ?: return@LaunchedEffect
-        if (playbackState.isPlaying && song.id != countedId) {
-            countedId = song.id
-            playCounts.edit().putInt(song.id,playCounts.getInt(song.id,0)+1).apply()
-        }
-    }
-    LaunchedEffect(playbackState.currentSong?.id) {
-        val song = playbackState.currentSong ?: return@LaunchedEffect
-        val now = System.currentTimeMillis()
-        recentlyPlayedSongs.removeAll { it.id == song.id }
-        recentlyPlayedSongs.add(0, song)
-        recentTimestamps[song.id] = now
-        if (recentlyPlayedSongs.size > 100) {
-            val dropped = recentlyPlayedSongs.removeAt(recentlyPlayedSongs.lastIndex)
-            recentTimestamps.remove(dropped.id)
-        }
-    }
-
-    val pipedService = remember(repository) { com.aman.auramusic.online.network.piped.PipedService(repository.httpClient) }
-    val appleChartsRepository = remember(repository, context) {
-        com.aman.auramusic.online.network.apple.AppleChartsRepository(repository.httpClient, context.filesDir)
+    val appleChartsRepository by remember(playbackManager, context) {
+        lazy { com.aman.auramusic.online.network.apple.AppleChartsRepository(repository.httpClient, context.filesDir) }
     }
     val chartStorefront = remember {
         com.aman.auramusic.online.network.apple.AppleStorefronts.normalize(java.util.Locale.getDefault().country)
@@ -411,35 +371,25 @@ fun AppleMusicShell(
     var dailyCharts by remember { mutableStateOf<List<com.aman.auramusic.online.network.apple.AppleDailyChart>>(emptyList()) }
     var cityCharts by remember { mutableStateOf<List<com.aman.auramusic.online.network.apple.AppleCityChart>>(emptyList()) }
     var openChart by remember { mutableStateOf<com.aman.auramusic.ui.themes.applemusic.AuraChartRef?>(null) }
-    LaunchedEffect(Unit, localOnlyMode) {
-        if (localOnlyMode) return@LaunchedEffect
-        val updatedRecs = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            val recs = recommendedLibraryPlaylists.map { rec ->
-                val cached = ArtworkSmartCache.get("playlist:${rec.title}")
-                if (!cached.isNullOrBlank()) {
-                    rec.copy(artworkUrl = cached)
-                } else {
-                    val (pl, tracks) = runCatching { pipedService.fetchPlaylistDetails(rec.id, null) }
-                        .getOrDefault(rec to emptyList())
-                    val art = pl.artworkUrl.ifBlank { tracks.firstOrNull()?.artworkUrl.orEmpty() }
-                    if (art.isNotBlank()) ArtworkSmartCache.put("playlist:${rec.title}", art)
-                    rec.copy(artworkUrl = art)
-                }
-            }
-            AppleMusicLibraryStore.saveArtworkCache(context, ArtworkSmartCache.snapshot())
-            recs
-        }
-        recommendedLibraryPlaylists = updatedRecs
-    }
+    var selectedTab by rememberSaveable { mutableStateOf(AppleMusicTab.HOME) }
+    val recommendedLibraryPlaylists = rememberLibraryRecommendations(
+        enabled = !localOnlyMode && selectedTab == AppleMusicTab.LIBRARY,
+        service = { pipedService }
+    )
     val authManager = remember(context) { com.aman.auramusic.auth.AuraAuthManager(context) }
     val authState by authManager.state.collectAsState()
 
     var openSection by remember { mutableStateOf<String?>(null) }
+    var reviewFolders by rememberSaveable { mutableStateOf(false) }
     var openSettings by rememberSaveable { mutableStateOf(false) }
     val spotifyReturned by com.aman.auramusic.spotify.SpotifyAccount.returned.collectAsState()
+    LaunchedEffect(openSettings) { if (!openSettings) reviewFolders = false }
     LaunchedEffect(spotifyReturned) { if (spotifyReturned) openSettings = true }
     var openPartyMode by remember { mutableStateOf(false) }
     var showSleepTimerMenu by remember { mutableStateOf(false) }
+    val activeLoop by playbackManager.sectionRepeat.collectAsStateWithLifecycle()
+    val loopLabel = if (activeLoop == null) "A–B repeat" else "A–B repeat · On"
+    var loopSong by remember { mutableStateOf<OnlineSong?>(null) }
     var selectedSleepPreset by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     var homeResetTrigger by remember { androidx.compose.runtime.mutableIntStateOf(0) }
 
@@ -491,9 +441,15 @@ fun AppleMusicShell(
     }
     fun requestPlayback(song: OnlineSong, songs: List<OnlineSong>) {
         val active = playbackManager.playbackState.value.queue
-        if (options.getBoolean("ask",false) && active.size > 1 && songs.isNotEmpty() &&
-            active.map { it.id } != songs.map { it.id }) pendingQueue = song to songs
-        else startSelection(song,songs)
+        val selected = device.references.displaySong(song)
+        if (selected == null) {
+            android.widget.Toast.makeText(context, "Track unavailable. Check music access and rescan Library Explorer.", android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
+        val queue = device.references.display(songs)
+        if (options.getBoolean("ask",false) && active.size > 1 && queue.isNotEmpty() &&
+            !sameQueueOrder(active, queue)) pendingQueue = selected to queue
+        else startSelection(selected, queue)
     }
     pendingQueue?.let { (song,songs) ->
         androidx.compose.material3.AlertDialog(onDismissRequest = { pendingQueue = null },
@@ -507,10 +463,16 @@ fun AppleMusicShell(
             coroutineScope.launch { downloadCoordinator.requestDownload(song) }
     }
     var importSheetApple by remember { mutableStateOf<Boolean?>(null) }
+    var pendingCollectionImports by remember { mutableStateOf(0) }
     var liveImportKey by remember { mutableStateOf<String?>(null) }
     var liveImportSubtitle by remember { mutableStateOf<String?>(null) }
     var liveImportProgress by remember { mutableStateOf<Float?>(null) }
     var liveImportJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    fun clearImportStatus() {
+        liveImportKey = null
+        liveImportSubtitle = null
+        liveImportProgress = null
+    }
     androidx.compose.runtime.DisposableEffect(Unit) {
         onDispose { liveImportJob?.cancel() }
     }
@@ -518,9 +480,7 @@ fun AppleMusicShell(
         if (localOnlyMode) {
             importSheetApple = null
             liveImportJob?.cancel()
-            liveImportKey = null
-            liveImportSubtitle = null
-            liveImportProgress = null
+            clearImportStatus()
         }
     }
 
@@ -564,10 +524,26 @@ fun AppleMusicShell(
         )
     }
 
-    val partyRepository = remember(context) { PartyModeRepository(context = context) }
-    val partyState by partyRepository.state.collectAsState()
-    androidx.compose.runtime.DisposableEffect(partyRepository) {
-        onDispose { partyRepository.close() }
+    val party = remember(context) { lazy { PartyModeRepository(context = context) } }
+    val partyRepository by party
+    var partyStarted by remember(party) { mutableStateOf(false) }
+    val partyState = if (partyStarted) {
+        partyRepository.state.collectAsState().value
+    } else remember { com.aman.auramusic.party.PartyUiState() }
+    androidx.lifecycle.compose.LifecycleStartEffect(playbackManager) {
+        playbackManager.playerUiVisible = true
+        onStopOrDispose { playbackManager.playerUiVisible = false }
+    }
+    androidx.compose.runtime.DisposableEffect(playbackManager, partyState.connected) {
+        playbackManager.partyTiming = partyState.connected
+        onDispose { playbackManager.partyTiming = false }
+    }
+    val matchEnabled by playbackManager.smartMatchEnabled.collectAsStateWithLifecycle()
+    LaunchedEffect(playbackManager, matchEnabled, deviceOnlineSongs, partyState.connected) {
+        playbackManager.setMatchLibrary(if (matchEnabled && !partyState.connected) deviceOnlineSongs else emptyList())
+    }
+    androidx.compose.runtime.DisposableEffect(party) {
+        onDispose { if (party.isInitialized()) partyRepository.close() }
     }
     var newFeaturedSongs by remember { mutableStateOf<List<OnlineSong>>(emptyList()) }
     var newLatestReleases by remember { mutableStateOf<List<OnlineSong>>(emptyList()) }
@@ -617,11 +593,14 @@ fun AppleMusicShell(
             trackOfTheMoment = cachedFeatured.firstOrNull() ?: cachedFresh.firstOrNull()
         )
 
+        val feedRequests = kotlinx.coroutines.sync.Semaphore(4)
         suspend fun fetchAndCacheSongs(bucket: String, query: String, current: List<OnlineSong>): List<OnlineSong> {
             if (current.isNotEmpty() && cache.isFresh(context, bucket)) return current
             val fresh = runCatching {
-                val combined = repository.search(query, AudioSource.ALL)
-                combined.distinctBy { "${it.title.trim().lowercase()}|${it.artist.trim().lowercase()}" }.take(24)
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val combined = feedRequests.withPermit { repository.search(query, AudioSource.ALL) }
+                    combined.asSequence().distinctBy { "${it.title.trim().lowercase()}|${it.artist.trim().lowercase()}" }.take(24).toList()
+                }
             }.getOrDefault(emptyList())
             if (fresh.isNotEmpty()) {
                 cache.saveSongs(context, bucket, fresh)
@@ -717,7 +696,7 @@ fun AppleMusicShell(
         }
         val year = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
         sectionSongs = when (sec) {
-            "Recently Played" -> recentlyPlayedSongs.toList()
+            "Recently Played" -> emptyList()
             "New Albums" -> (effectiveHomeFeed.newAlbums + effectiveHomeFeed.recentReleases).distinctBy { it.albumPage().title to it.artist }.ifEmpty { runCatching { repository.search("New Albums $year", AudioSource.ALL) }.getOrDefault(emptyList()) }
             "Top Songs of $year" -> effectiveHomeFeed.topSongsOfYear.ifEmpty { runCatching { repository.search("Top Songs of $year", AudioSource.ALL) }.getOrDefault(emptyList()) }
             "Best New Songs" -> effectiveHomeFeed.bestNewSongs.ifEmpty { runCatching { repository.search("Best New Songs $year", AudioSource.ALL) }.getOrDefault(emptyList()) }
@@ -744,13 +723,16 @@ fun AppleMusicShell(
                     "Viral 50 Global $year",
                     "Most Played Songs $year"
                 )
-                val combined = mutableListOf<OnlineSong>()
+                val combined = linkedMapOf<String, OnlineSong>()
                 for (q in queries) {
                     val res = runCatching { repository.search(q, AudioSource.ALL) }.getOrDefault(emptyList())
-                    combined.addAll(res)
-                    if (combined.distinctBy { it.id }.size >= 100) break
+                    for (song in res) {
+                        combined.putIfAbsent(song.id, song)
+                        if (combined.size == 100) break
+                    }
+                    if (combined.size == 100) break
                 }
-                combined.distinctBy { it.id }.take(100)
+                combined.values.toList()
             }
             else -> runCatching {
                 val cleanQuery = sec.removePrefix("City Charts: ").removePrefix("Mood Journey: ")
@@ -759,10 +741,10 @@ fun AppleMusicShell(
         }
     }
 
-    LaunchedEffect(playbackManager) {
-        val cachedHome = com.aman.auramusic.online.cache.AuraFeedSnapshotCache.loadSongs(
-            context, com.aman.auramusic.online.cache.AuraFeedSnapshotCache.BUCKET_HOME_TRENDING
-        )
+    LaunchedEffect(playbackManager, localOnlyMode) {
+        if (localOnlyMode) return@LaunchedEffect
+        val cache = com.aman.auramusic.online.cache.AuraFeedSnapshotCache
+        val cachedHome = cache.loadSongs(context, cache.BUCKET_HOME_TRENDING)
         if (liveTrendingSongs.isEmpty() && cachedHome.isNotEmpty()) {
             liveTrendingSongs = cachedHome
             cachedHome.forEach { song ->
@@ -770,36 +752,37 @@ fun AppleMusicShell(
                 ArtworkSmartCache.put(song.title, song.artworkUrl)
             }
         }
-        val cachedArtists = com.aman.auramusic.online.cache.AuraFeedSnapshotCache.loadArtists(context)
+        val cachedArtists = cache.loadArtists(context)
         if (randomArtists.isEmpty() && cachedArtists.isNotEmpty()) {
             randomArtists = cachedArtists
         }
 
-        var fetched = runCatching {
-            repository.getTrending(AudioSource.YOUTUBE)
-        }.getOrDefault(emptyList())
-        if (fetched.isEmpty()) {
-            fetched = runCatching {
-                repository.search("Top Global Hits", AudioSource.YOUTUBE)
+        if (cachedHome.isEmpty() || !cache.isFresh(context, cache.BUCKET_HOME_TRENDING)) {
+            var fetched = runCatching {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { repository.getTrending(AudioSource.YOUTUBE) }
             }.getOrDefault(emptyList())
-        }
-        if (fetched.isEmpty()) {
-            fetched = runCatching {
-                repository.search("Pop Hits", AudioSource.YOUTUBE)
-            }.getOrDefault(emptyList())
-        }
-        if (fetched.isNotEmpty()) {
-            liveTrendingSongs = fetched
-            com.aman.auramusic.online.cache.AuraFeedSnapshotCache.saveSongs(
-                context, com.aman.auramusic.online.cache.AuraFeedSnapshotCache.BUCKET_HOME_TRENDING, fetched
-            )
-            fetched.forEach { song ->
-                ArtworkSmartCache.put("${song.title}|${song.artist}", song.artworkUrl)
-                ArtworkSmartCache.put(song.title, song.artworkUrl)
+            if (fetched.isEmpty()) {
+                fetched = runCatching {
+                    repository.search("Top Global Hits", AudioSource.YOUTUBE)
+                }.getOrDefault(emptyList())
+            }
+            if (fetched.isEmpty()) {
+                fetched = runCatching {
+                    repository.search("Pop Hits", AudioSource.YOUTUBE)
+                }.getOrDefault(emptyList())
+            }
+            if (fetched.isNotEmpty()) {
+                liveTrendingSongs = fetched
+                cache.saveSongs(context, cache.BUCKET_HOME_TRENDING, fetched)
+                fetched.forEach { song ->
+                    ArtworkSmartCache.put("${song.title}|${song.artist}", song.artworkUrl)
+                    ArtworkSmartCache.put(song.title, song.artworkUrl)
+                }
             }
         }
+        if (cachedArtists.isNotEmpty() && cache.isFresh(context, "home_artists")) return@LaunchedEffect
         val trendingArtists = runCatching {
-            artistRepository.getTrendingArtists()
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { artistRepository.getTrendingArtists() }
         }.getOrDefault(emptyList())
         if (trendingArtists.isNotEmpty()) {
             val sanitizer = com.aman.auramusic.ui.themes.applemusic.AuraArtistSanitizer
@@ -812,7 +795,7 @@ fun AppleMusicShell(
             ).shuffled().take(12)
             if (mappedArtists.isNotEmpty()) {
                 randomArtists = mappedArtists
-                com.aman.auramusic.online.cache.AuraFeedSnapshotCache.saveArtists(context, mappedArtists)
+                cache.saveArtists(context, mappedArtists)
             }
         }
     }
@@ -823,9 +806,7 @@ fun AppleMusicShell(
     val artistsListState = androidx.compose.foundation.lazy.rememberLazyListState()
     val searchListState = androidx.compose.foundation.lazy.rememberLazyListState()
 
-    var selectedTab by rememberSaveable { mutableStateOf(AppleMusicTab.HOME) }
     val dockScrollState = rememberAuraDockScrollState()
-    val dockCompaction by dockScrollState.animatedCompaction()
     var releases by remember { mutableStateOf<List<OnlinePlaylist>>(emptyList()) }
     var community by remember { mutableStateOf<List<OnlinePlaylist>>(emptyList()) }
     var moodCategories by remember { mutableStateOf<List<com.aman.auramusic.online.network.piped.MoodGenreCategory>>(emptyList()) }
@@ -952,153 +933,110 @@ fun AppleMusicShell(
         val provider = if (isApple) "Apple Music" else "Spotify"
         val finalTitle = customTitle.ifBlank { list.title }.ifBlank { "$provider Playlist" }
         val coverArt = artworkOverride.ifBlank { list.artwork }
+        val matches = AppleMusicLibraryStore.beginImport(context, finalTitle) ?: run {
+            if (openPlaylist?.first == liveImportKey) openPlaylist = null
+            clearImportStatus()
+            isDetailLoading = false
+            return
+        }
         if (coverArt.isNotBlank()) {
             ArtworkSmartCache.put("playlist:$finalTitle", coverArt)
             AppleMusicLibraryStore.saveArtworkCache(context, ArtworkSmartCache.snapshot())
         }
-        val working = list.tracks.mapIndexed { i, track ->
-            OnlineSong(
-                id = "${IMPORT_PENDING_PREFIX}$i",
-                title = track.title,
-                artist = track.artist,
-                album = finalTitle,
-                artworkUrl = coverArt,
-                durationSeconds = track.seconds,
-                source = AudioSource.YOUTUBE,
-                extractorTier = "Matching…"
-            )
-        }.toMutableList()
+        val working = list.pendingSongs(finalTitle, coverArt)
         val total = list.tracks.size
         liveImportKey = finalTitle
         liveImportSubtitle = if (total > 0) "$provider · Matching 0/$total…" else "$provider · 0 tracks"
         liveImportProgress = if (total > 0) 0f else null
-        openImportedPlaylist(finalTitle to "$provider · $total tracks", working.toList(), loading = false)
+        openImportedPlaylist(finalTitle to "$provider · $total tracks", matches.previewSongs(working.toList()), loading = false)
         if (total == 0) return
 
         liveImportJob = coroutineScope.launch {
             var done = 0
             var matched = 0
-            val matchedMap = linkedMapOf<Int, OnlineSong>()
             fun syncSavedIfPresent(finalPass: Boolean) {
+                if (matches.size == 0) return
                 val idx = libraryPlaylists.indexOfFirst { it.first.equals(finalTitle, ignoreCase = true) }
-                if (idx >= 0) {
-                    val savedMatches = matchedMap.entries.sortedBy { it.key }.map { it.value }.distinctBy { it.id }
-                    if (savedMatches.isNotEmpty()) {
-                        AppleMusicLibraryStore.saveSongs(context, "custom_playlist_$finalTitle", savedMatches)
-                        val label = if (finalPass) "$provider · ${savedMatches.size} tracks" else "$provider · Matching $done/$total…"
-                        libraryPlaylists[idx] = finalTitle to label
-                    }
-                }
+                if (idx < 0) return
+                if (!AppleMusicLibraryStore.saveImport(context, finalTitle, matches, finalPass)) return
+                val label = if (finalPass) "$provider · ${matches.size} tracks" else "$provider · Matching $done/$total…"
+                libraryPlaylists[idx] = finalTitle to label
             }
-            list.tracks.indices.chunked(3).forEach { batch ->
-                val batchResults = batch.map { i ->
-                    async(kotlinx.coroutines.Dispatchers.IO) {
-                        val track = list.tracks[i]
-                        val query = track.title + " " + track.artist.substringBefore(',').substringBefore(';')
-                        val found = try {
-                            SpotifyPlaylistSource.match(track, repository.searchImportCandidates(query))
-                                ?: SpotifyPlaylistSource.match(track, repository.search(query, AudioSource.JIOSAAVN))
-                        } catch (cancel: kotlinx.coroutines.CancellationException) {
-                            throw cancel
-                        } catch (_: Exception) {
-                            null
-                        }
-                        i to found
-                    }
-                }.awaitAll()
+            for (start in list.tracks.indices step IMPORT_BATCH_SIZE) {
+                val batchResults = list.matchBatch(start) { repository }
                 batchResults.forEach { (i, found) ->
                     done++
                     if (found != null) {
                         matched++
-                        matchedMap[i] = found
+                        matches.add(found)
                         working[i] = found
                     } else {
                         working[i] = working[i].copy(extractorTier = "Not found")
                     }
                 }
-                val isSavedNow = libraryPlaylists.any { it.first.equals(finalTitle, ignoreCase = true) }
-                if (!isSavedNow && openPlaylist?.first != finalTitle) {
+                if (openPlaylist?.first != finalTitle && libraryPlaylists.none { it.first.equals(finalTitle, ignoreCase = true) }) {
                     return@launch
                 }
-                if (liveImportKey == finalTitle) {
-                    detailSongs = working.toList()
+                syncSavedIfPresent(finalPass = done == total)
+                if (liveImportKey == finalTitle && done < total) {
+                    detailSongs = matches.previewSongs(working.toList())
                     liveImportSubtitle = "$provider · Matching $done/$total… ($matched matched)"
                     liveImportProgress = done.toFloat() / total.coerceAtLeast(1)
                 }
-                syncSavedIfPresent(finalPass = false)
             }
-            val finalArt = coverArt.ifBlank { matchedMap.values.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl.orEmpty() }
+            val finalArt = coverArt.ifBlank { matches.firstArtwork }
             if (finalArt.isNotBlank()) {
                 ArtworkSmartCache.put("playlist:$finalTitle", finalArt)
                 AppleMusicLibraryStore.saveArtworkCache(context, ArtworkSmartCache.snapshot())
             }
             if (liveImportKey == finalTitle) {
-                detailSongs = working.toList()
+                detailSongs = matches.previewSongs(working.toList())
                 liveImportProgress = null
                 liveImportSubtitle = "$provider · $matched of $total tracks"
             }
-            syncSavedIfPresent(finalPass = true)
         }
     }
     fun handleSmartYtmImport(url: String, customTitle: String) {
         val trimmed = url.trim()
-        if (isSpotifyImportLink(trimmed)) {
-            if (SpotifyPlaylistSource.id(trimmed) == null) {
-                importSheetApple = false
-                android.widget.Toast.makeText(context, "Paste a public Spotify playlist link", android.widget.Toast.LENGTH_SHORT).show()
-                return
-            }
-            liveImportJob?.cancel()
-            val placeholder = customTitle.ifBlank { "Spotify Playlist" }
-            liveImportKey = placeholder
-            liveImportSubtitle = "Spotify · Loading tracks…"
-            liveImportProgress = 0f
-            openImportedPlaylist(placeholder to "Spotify", emptyList(), loading = true)
-            liveImportJob = coroutineScope.launch {
-                val loaded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    runCatching { SpotifyPlaylistSource.preview(trimmed) }.getOrNull()
-                }
-                if (loaded != null && loaded.tracks.isNotEmpty()) {
-                    startLiveImportList(loaded, isApple = false, customTitle = customTitle)
-                } else {
-                    liveImportKey = null
-                    liveImportSubtitle = null
-                    liveImportProgress = null
-                    isDetailLoading = false
-                    if (openPlaylist?.first == placeholder) openPlaylist = null
-                    android.widget.Toast.makeText(context, "Couldn't load Spotify playlist. Make sure it's public.", android.widget.Toast.LENGTH_LONG).show()
-                }
-            }
+        val spotify = isSpotifyImportLink(trimmed)
+        if (spotify && SpotifyPlaylistSource.id(trimmed) == null) {
+            importSheetApple = false
+            android.widget.Toast.makeText(context, "Paste a public Spotify playlist link", android.widget.Toast.LENGTH_SHORT).show()
             return
         }
-        val appleParsed = applePlaylistLink(trimmed)
-        if (appleParsed != null) {
+        val apple = if (spotify) null else applePlaylistLink(trimmed)
+        if (spotify || apple != null) {
             liveImportJob?.cancel()
-            val placeholder = customTitle.ifBlank { "Apple Music Playlist" }
+            val provider = if (spotify) "Spotify" else "Apple Music"
+            val placeholder = customTitle.ifBlank { "$provider Playlist" }
             liveImportKey = placeholder
-            liveImportSubtitle = "Apple Music · Loading tracks…"
+            liveImportSubtitle = "$provider · Loading tracks…"
             liveImportProgress = 0f
-            openImportedPlaylist(placeholder to "Apple Music", emptyList(), loading = true)
+            openImportedPlaylist(placeholder to provider, loading = true)
             liveImportJob = coroutineScope.launch {
-                val page = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    runCatching { appleChartsRepository.fetchChartPlaylist(appleParsed.first, appleParsed.second) }.getOrNull()
+                val loaded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    try {
+                        if (apple == null) SpotifyPlaylistSource.preview(trimmed)
+                        else appleChartsRepository.fetchChartPlaylist(apple.first, apple.second)?.let { page ->
+                            ImportList(
+                                title = page.title.ifBlank { "Apple Music Playlist" },
+                                tracks = page.tracks.map { ImportTrack(it.title, it.artist, it.durationSeconds) },
+                                skipped = 0, preview = true, artwork = page.artworkUrl
+                            )
+                        }
+                    } catch (cancel: kotlinx.coroutines.CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        null
+                    }
                 }
-                if (page != null && page.tracks.isNotEmpty()) {
-                    val list = ImportList(
-                        title = page.title.ifBlank { "Apple Music Playlist" },
-                        tracks = page.tracks.map { ImportTrack(it.title, it.artist, it.durationSeconds) },
-                        skipped = 0,
-                        preview = true,
-                        artwork = page.artworkUrl
-                    )
-                    startLiveImportList(list, isApple = true, customTitle = customTitle)
+                if (loaded != null && loaded.tracks.isNotEmpty()) {
+                    startLiveImportList(loaded, isApple = !spotify, customTitle = customTitle)
                 } else {
-                    liveImportKey = null
-                    liveImportSubtitle = null
-                    liveImportProgress = null
+                    clearImportStatus()
                     isDetailLoading = false
                     if (openPlaylist?.first == placeholder) openPlaylist = null
-                    android.widget.Toast.makeText(context, "Couldn't load Apple Music playlist. Make sure it's public.", android.widget.Toast.LENGTH_LONG).show()
+                    android.widget.Toast.makeText(context, "Couldn't load $provider playlist. Make sure it's public.", android.widget.Toast.LENGTH_LONG).show()
                 }
             }
             return
@@ -1123,50 +1061,36 @@ fun AppleMusicShell(
                     }
                     android.widget.Toast.makeText(context, "Added song to Library", android.widget.Toast.LENGTH_SHORT).show()
                 }
-                is PipedService.SmartYtmLink.Album -> {
+                is PipedService.SmartYtmLink.Album, is PipedService.SmartYtmLink.Playlist -> {
+                    val isAlbum = parsed is PipedService.SmartYtmLink.Album
+                    val browseId = if (parsed is PipedService.SmartYtmLink.Album) parsed.browseId
+                        else (parsed as PipedService.SmartYtmLink.Playlist).browseId
+                    val fallback = if (isAlbum) "YouTube Album" else "YouTube Playlist"
+                    val label = if (isAlbum) "YouTube Music Album" else "YouTube Music"
+                    val target = if (isAlbum) libraryAlbums else libraryPlaylists
                     liveImportJob?.cancel()
-                    val placeholder = customTitle.ifBlank { "YouTube Album" }
+                    val placeholder = customTitle.ifBlank { fallback }
                     liveImportKey = placeholder
                     liveImportSubtitle = "YouTube Music · Loading tracks…"
                     liveImportProgress = null
-                    openImportedPlaylist(placeholder to "YouTube Music Album", emptyList(), loading = true)
-                    val (pl, tracks) = pipedService.fetchPlaylistDetails(parsed.browseId, null)
-                    val finalTitle = customTitle.ifBlank { pl.title }.ifBlank { "YouTube Album" }
-                    AppleMusicLibraryStore.saveImportedBrowseId(context, finalTitle, pl.id.ifBlank { parsed.browseId })
+                    openImportedPlaylist(placeholder to label, emptyList(), loading = true)
+                    pendingCollectionImports++
+                    val (pl, tracks) = try {
+                        pipedService.fetchPlaylistDetails(browseId, null)
+                    } finally {
+                        pendingCollectionImports--
+                    }
+                    val finalTitle = customTitle.ifBlank { pl.title }.ifBlank { fallback }
+                    AppleMusicLibraryStore.saveImportedBrowseId(context, finalTitle, pl.id.ifBlank { browseId })
                     if (tracks.isNotEmpty()) {
                         AppleMusicLibraryStore.saveSongs(context, "custom_playlist_$finalTitle", tracks)
                     }
                     ArtworkSmartCache.put("playlist:$finalTitle", pl.artworkUrl.ifBlank { tracks.firstOrNull()?.artworkUrl })
                     AppleMusicLibraryStore.saveArtworkCache(context, ArtworkSmartCache.snapshot())
-                    val item = finalTitle to if (tracks.isNotEmpty()) "YouTube Music Album · ${tracks.size} tracks" else "YouTube Music Album"
-                    val idx = libraryAlbums.indexOfFirst { it.first.equals(finalTitle, ignoreCase = true) }
-                    if (idx >= 0) libraryAlbums[idx] = item else libraryAlbums.add(0, item)
-                    liveImportKey = null
-                    liveImportSubtitle = null
-                    liveImportProgress = null
-                    openImportedPlaylist(item, tracks, loading = false)
-                }
-                is PipedService.SmartYtmLink.Playlist -> {
-                    liveImportJob?.cancel()
-                    val placeholder = customTitle.ifBlank { "YouTube Playlist" }
-                    liveImportKey = placeholder
-                    liveImportSubtitle = "YouTube Music · Loading tracks…"
-                    liveImportProgress = null
-                    openImportedPlaylist(placeholder to "YouTube Music", emptyList(), loading = true)
-                    val (pl, tracks) = pipedService.fetchPlaylistDetails(parsed.browseId, null)
-                    val finalTitle = customTitle.ifBlank { pl.title }.ifBlank { "YouTube Playlist" }
-                    AppleMusicLibraryStore.saveImportedBrowseId(context, finalTitle, pl.id.ifBlank { parsed.browseId })
-                    if (tracks.isNotEmpty()) {
-                        AppleMusicLibraryStore.saveSongs(context, "custom_playlist_$finalTitle", tracks)
-                    }
-                    ArtworkSmartCache.put("playlist:$finalTitle", pl.artworkUrl.ifBlank { tracks.firstOrNull()?.artworkUrl })
-                    AppleMusicLibraryStore.saveArtworkCache(context, ArtworkSmartCache.snapshot())
-                    val item = finalTitle to if (tracks.isNotEmpty()) "YouTube Music · ${tracks.size} tracks" else "YouTube Music"
-                    val idx = libraryPlaylists.indexOfFirst { it.first.equals(finalTitle, ignoreCase = true) }
-                    if (idx >= 0) libraryPlaylists[idx] = item else libraryPlaylists.add(0, item)
-                    liveImportKey = null
-                    liveImportSubtitle = null
-                    liveImportProgress = null
+                    val item = finalTitle to if (tracks.isNotEmpty()) "$label · ${tracks.size} tracks" else label
+                    val idx = target.indexOfFirst { it.first.equals(finalTitle, ignoreCase = true) }
+                    if (idx >= 0) target[idx] = item else target.add(0, item)
+                    clearImportStatus()
                     openImportedPlaylist(item, tracks, loading = false)
                 }
                 is PipedService.SmartYtmLink.Artist -> {
@@ -1208,7 +1132,7 @@ fun AppleMusicShell(
         }
     }
 
-    LaunchedEffect(openPlaylist, openArtist, localOnlyMode, offlineData) {
+    LaunchedEffect(openPlaylist, openArtist, localOnlyMode, offlineData, if (openPlaylist != null) device else null) {
         val artist = openArtist
         val playlist = openPlaylist
         if (localOnlyMode) {
@@ -1247,7 +1171,7 @@ fun AppleMusicShell(
                             val saved = AppleMusicLibraryStore.loadSongs(context, "custom_playlist_$title")
                             val byId = offlineTracks.associateBy { it.id }
                             val byKey = offlineTracks.associateBy { "${it.title.trim().lowercase()}|${it.artist.trim().lowercase()}" }
-                            saved.mapNotNull { s ->
+                            device.references.display(saved).mapNotNull { s ->
                                 byId[s.id] ?: byKey["${s.title.trim().lowercase()}|${s.artist.trim().lowercase()}"]
                             }
                         }
@@ -1289,17 +1213,15 @@ fun AppleMusicShell(
             isDetailLoading = false
         } else if (playlist != null) {
             if (liveImportKey == playlist.first) return@LaunchedEffect
-            liveImportKey = null
-            liveImportSubtitle = null
-            liveImportProgress = null
+            clearImportStatus()
             artistPortraitUrl = null
             if (playlist.first == "Liked Songs") {
-                detailSongs = likedSongs.toList()
+                detailSongs = visibleLiked
                 isDetailLoading = false
             } else {
                 val savedCustomSongs = AppleMusicLibraryStore.loadSongs(context, "custom_playlist_${playlist.first}")
                 if (savedCustomSongs.isNotEmpty()) {
-                    detailSongs = savedCustomSongs
+                    detailSongs = device.references.display(savedCustomSongs)
                     isDetailLoading = false
                 } else {
                     isDetailLoading = true
@@ -1347,39 +1269,36 @@ fun AppleMusicShell(
     var searchAlbumResults by remember { mutableStateOf<List<OnlinePlaylist>>(emptyList()) }
     var isSearching by remember { mutableStateOf(false) }
 
-    LaunchedEffect(searchQuery, localOnlyMode, offlineData) {
-        if (localOnlyMode) {
-            if (searchQuery.isBlank()) {
-                searchResults = emptyList()
-                searchAlbumResults = emptyList()
-            } else {
-                val matched = offlineData.songsForQuery(searchQuery, offlineFolderMap)
-                searchResults = matched
-                searchAlbumResults = offlineData.albums
-                    .filter { alb ->
-                        alb.title.contains(searchQuery, ignoreCase = true) ||
-                            alb.artist.contains(searchQuery, ignoreCase = true) ||
-                            alb.songs.any { s -> matched.any { it.id == s.id } }
-                    }
-                    .map { alb ->
-                        OnlinePlaylist(
-                            id = "offline_album:${alb.title}",
-                            title = alb.title,
-                            subtitle = listOfNotNull(alb.artist.takeIf { it.isNotBlank() }, "${alb.songs.size} songs").joinToString(" · "),
-                            artworkUrl = alb.artworkUrl
-                        )
-                    }
-            }
-            isSearching = false
-            return@LaunchedEffect
-        }
-        if (searchQuery.isBlank()) {
+    val query = searchQuery.trim()
+    LaunchedEffect(query, localOnlyMode, offlineData, if (localOnlyMode) offlineFolderMap else null) {
+        if (query.isBlank()) {
             searchResults = emptyList()
             searchAlbumResults = emptyList()
             isSearching = false
             return@LaunchedEffect
         }
-        val cached = com.aman.auramusic.online.cache.AuraFeedSnapshotCache.loadSearchMemo(context, searchQuery)
+        if (localOnlyMode) {
+            val (matched, albums) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                val songs = offlineData.songsForQuery(query, offlineFolderMap)
+                val ids = songs.mapTo(HashSet()) { it.id }
+                songs to offlineData.albums.filter { album ->
+                    album.title.contains(query, ignoreCase = true) || album.artist.contains(query, ignoreCase = true) ||
+                        album.songs.any { it.id in ids }
+                }.map { album ->
+                    OnlinePlaylist(
+                        id = "offline_album:${album.title}",
+                        title = album.title,
+                        subtitle = listOfNotNull(album.artist.takeIf { it.isNotBlank() }, "${album.songs.size} songs").joinToString(" \u00b7 "),
+                        artworkUrl = album.artworkUrl
+                    )
+                }
+            }
+            searchResults = matched
+            searchAlbumResults = albums
+            isSearching = false
+            return@LaunchedEffect
+        }
+        val cached = com.aman.auramusic.online.cache.AuraFeedSnapshotCache.loadSearchMemo(context, query)
         if (cached.isNotEmpty()) {
             searchResults = cached
             isSearching = false
@@ -1390,22 +1309,23 @@ fun AppleMusicShell(
         val (fresh, albums) = kotlinx.coroutines.coroutineScope {
             val songsJob = async {
                 runCatching {
-                    repository.search(searchQuery, AudioSource.ALL)
+                    repository.search(query, AudioSource.ALL)
                         .distinctBy { "${it.title.trim().lowercase()}|${it.artist.trim().lowercase()}" }
                         .take(50)
                 }.getOrNull()
             }
             val albumsJob = async {
-                runCatching { pipedService.searchAlbums(searchQuery) }.getOrNull()
+                runCatching { pipedService.searchAlbums(query) }.getOrNull()
             }
             songsJob.await() to albumsJob.await()
         }
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
         if (fresh != null) {
             if (fresh.isNotEmpty() || cached.isEmpty()) {
                 searchResults = fresh
             }
             if (fresh.isNotEmpty()) {
-                com.aman.auramusic.online.cache.AuraFeedSnapshotCache.saveSearchMemo(context, searchQuery, fresh)
+                com.aman.auramusic.online.cache.AuraFeedSnapshotCache.saveSearchMemo(context, query, fresh)
             }
         }
         if (albums != null) {
@@ -1467,6 +1387,9 @@ fun AppleMusicShell(
 
     val currentSong = playbackState.currentSong
     val currentSongId = currentSong?.id
+    LaunchedEffect(isPlayerExpanded, currentSongId) {
+        if (!isPlayerExpanded || currentSongId == null) visualMode = null
+    }
 
     // Surface playback errors once per distinct failure message instead of failing silently.
     var lastShownPlaybackError by remember { mutableStateOf<String?>(null) }
@@ -1481,6 +1404,12 @@ fun AppleMusicShell(
     }
 
     // Party Mode Host & Guest playback sync (uses PartyPlaybackSyncPolicy without recomposing Shell every 150 ms)
+    LaunchedEffect(partyState.connected, playbackManager) {
+        if (partyState.connected) {
+            loopSong = null
+            playbackManager.clearSectionRepeat()
+        }
+    }
     LaunchedEffect(partyState.connected, partyState.session?.role) {
         if (!partyState.connected || partyState.session?.role != PartyRole.HOST) return@LaunchedEffect
         var lastKey: Triple<String, Boolean, Long>? = null
@@ -1574,56 +1503,188 @@ fun AppleMusicShell(
             "seek" -> cmd.positionMs?.let { playbackManager.seekTo(it) }
         }
     }
-    LaunchedEffect(currentSongId) {
-        val song = currentSong ?: return@LaunchedEffect
-        runCatching { context.startService(Intent(context, PlaybackService::class.java)) }
-        // Wait briefly for PlaybackService creation instead of polling every 150 ms in Compose.
-        var svc = PlaybackService.currentInstance
-        var attempts = 0
-        while (svc == null && attempts < 20) {
-            delay(50)
-            svc = PlaybackService.currentInstance
-            attempts++
-        }
-        if (svc != null && svc.currentOnlineSong?.id != song.id) {
-            svc.startOnlinePlayback(
-                song = song,
-                isPlaying = playbackTicks.value.isPlaying,
-                onPlayPause = { playbackManager.togglePlayPause() },
-                onNext = handleNext,
-                onPrevious = handlePrevious,
-                onSeekTo = { pos -> playbackManager.seekTo(pos) }
-            )
-        }
-    }
-    LaunchedEffect(playbackManager, localOnlyMode) {
-        if (playbackManager.playbackState.value.currentSong == null && options.getBoolean("persistent",true) && !localOnlyMode) {
-            val store = com.aman.auramusic.online.util.LastPlayedStore
-            if (store.getLastSourceType(context) == store.SOURCE_ONLINE) {
-                val restored = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    store.getLastOnlineSong(context) to store.getLastOnlineQueue(context)
-                }
-                restored.first?.let { last ->
-                    if (playbackManager.playbackState.value.currentSong == null && last.source != AudioSource.LOCAL &&
-                        restored.second.any { it.id == last.id }) {
-                        playbackManager.prepareSong(last,store.getLastPosition(context),restored.second)
-                    }
-                }
+    val scanRunning by musicViewModel.isLoading.collectAsStateWithLifecycle()
+    val libraryLoading = scanRunning || projection == null
+    LaunchedEffect(playbackManager, localOnlyMode, offlineTracks, libraryLoading, completedDownloads) {
+        if (libraryLoading) return@LaunchedEffect
+        if (playbackManager.playbackState.value.currentSong != null || !options.getBoolean("persistent", true)) return@LaunchedEffect
+        val store = com.aman.auramusic.online.util.LastPlayedStore
+        val restored = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            if (store.getLastSourceType(context) != store.SOURCE_ONLINE) return@withContext null
+            val last = store.getLastOnlineSong(context) ?: return@withContext null
+            val saved = store.getLastOnlineQueue(context)
+            val aliases by lazy { indexedDownloadIds(rawDeviceSongs, completedDownloads) }
+            val downloads by lazy { offlineTracks.filter { it.extractorTier == "Offline Download" }.associateBy { it.id } }
+            fun restore(track: OnlineSong): OnlineSong? {
+                if (track.source != AudioSource.LOCAL || track.extractorTier != "Offline Download") return device.references.resolve(track)
+                return downloads[track.id] ?: aliases[track.id]?.let(device.references::indexedDownload)
             }
+            val queue = saved.mapNotNull(::restore)
+            val selected = saved.firstOrNull { it.id == last.id && it.source == last.source } ?: return@withContext null
+            val song = restore(selected) ?: return@withContext null
+            Triple(song, store.getLastPosition(context), queue)
+        } ?: return@LaunchedEffect
+        if (playbackManager.playbackState.value.currentSong == null && !playbackManager.isTransitioning) {
+            playbackManager.prepareSong(restored.first, restored.second, restored.third)
         }
     }
     val displaySong = if (localOnlyMode) {
         currentSong?.takeIf { it.source == AudioSource.LOCAL || it.extractorTier == "Offline Download" }
-    } else currentSong ?: recentlyPlayedSongs.firstOrNull()
+    } else currentSong ?: recentSnapshot.firstOrNull()
+    val externalSong by musicViewModel.externalSongToPlay.collectAsStateWithLifecycle()
+    LaunchedEffect(externalSong) {
+        val ext = externalSong ?: return@LaunchedEffect
+        val mapped = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            projectDeviceLibrary(listOf(ext), emptySet()) { applyLibraryEdits(context.applicationContext, it) }.tracks.firstOrNull()
+        }
+        musicViewModel.clearExternalSong()
+        if (mapped != null) {
+            playbackManager.playSong(mapped, listOf(mapped))
+            isPlayerExpanded = true
+        }
+    }
+    val launchActionState = pendingLaunchAction?.collectAsStateWithLifecycle()?.value
+    LaunchedEffect(launchActionState) {
+        val action = launchActionState ?: return@LaunchedEffect
+        when (action) {
+            com.aman.auramusic.playback.SystemLaunchAction.OPEN_PLAYER -> {
+                openSettings = false
+                openPartyMode = false
+                isPlayerExpanded = true
+            }
+            com.aman.auramusic.playback.SystemLaunchAction.OPEN_SEARCH -> {
+                openSettings = false
+                openPartyMode = false
+                openLibraryCategory = null
+                selectedTab = AppleMusicTab.SEARCH
+            }
+            com.aman.auramusic.playback.SystemLaunchAction.OPEN_LIBRARY -> {
+                openSettings = false
+                openPartyMode = false
+                openLibraryCategory = null
+                selectedTab = AppleMusicTab.LIBRARY
+            }
+            com.aman.auramusic.playback.SystemLaunchAction.OPEN_LIKED -> {
+                openSettings = false
+                openPartyMode = false
+                openLibraryCategory = null
+                selectedTab = AppleMusicTab.LIBRARY
+                openPlaylist = "Liked Songs" to "${visibleLiked.size} Songs"
+            }
+            com.aman.auramusic.playback.SystemLaunchAction.RESUME_LAST -> {
+                if (currentSong != null) {
+                    if (!playbackState.isPlaying) playbackManager.togglePlayPause()
+                } else if (displaySong != null) {
+                    playbackManager.playSong(displaySong, if (options.getBoolean("persistent", true)) recentSnapshot else listOf(displaySong))
+                }
+                isPlayerExpanded = true
+            }
+        }
+        onLaunchActionConsumed()
+    }
+    LaunchedEffect(currentSong?.id) {
+        val lastPlayed = com.aman.auramusic.online.util.LastPlayedStore
+        val hasLast = currentSong != null || lastPlayed.getLastOnlineSong(context) != null || lastPlayed.getLastOfflineSongId(context) != -1L
+        com.aman.auramusic.widget.AuraShortcuts.updateDynamicShortcuts(context, hasLast)
+    }
+    androidx.compose.runtime.DisposableEffect(currentSong?.id, device.references) {
+        val previous = com.aman.auramusic.playback.PlaybackActionRegistry.onFavorite
+        com.aman.auramusic.playback.PlaybackActionRegistry.onFavorite = {
+            coroutineScope.launch(kotlinx.coroutines.Dispatchers.Main.immediate) {
+                val active = playbackManager.playbackState.value.currentSong
+                if (active != null) {
+                    val existingIdx = device.references.indexOf(likedSongs, active)
+                    if (existingIdx >= 0) likedSongs.removeAt(existingIdx)
+                    else {
+                        likedSongs.add(0, active)
+                        downloadLiked(active)
+                    }
+                }
+            }
+        }
+        onDispose {
+            com.aman.auramusic.playback.PlaybackActionRegistry.onFavorite = previous
+        }
+    }
+    fun handleBackupRestored(
+        sections: Set<com.aman.auramusic.backup.BackupSection>,
+        paletteStore: com.aman.auramusic.ui.theme.engine.PaletteStore?
+    ) {
+        if (com.aman.auramusic.backup.BackupSection.LIBRARY in sections) {
+            coroutineScope.launch {
+                val loaded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    Triple(
+                        Triple(
+                            AppleMusicLibraryStore.loadSongs(context, "liked_songs"),
+                            AppleMusicLibraryStore.loadSongs(context, "library_songs"),
+                            AppleMusicLibraryStore.loadLocalOnlyMode(context)
+                        ),
+                        AppleMusicLibraryStore.loadPairs(context, "library_albums"),
+                        AppleMusicLibraryStore.loadPairs(context, "library_artists")
+                    )
+                }
+                likedSongs.clear(); likedSongs.addAll(loaded.first.first)
+                librarySongs.clear(); librarySongs.addAll(loaded.first.second)
+                libraryAlbums.clear(); libraryAlbums.addAll(loaded.second)
+                libraryArtists.clear(); libraryArtists.addAll(loaded.third)
+                localOnlyMode = loaded.first.third
+                playbackManager.setLocalOnly(localOnlyMode)
+                if (canReadAudio()) musicViewModel.loadSongs(forceRefresh = true)
+            }
+        }
+        if (com.aman.auramusic.backup.BackupSection.PLAYLISTS in sections) {
+            coroutineScope.launch {
+                val pairs = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    AppleMusicLibraryStore.loadPairs(context, "library_playlists")
+                }
+                libraryPlaylists.clear(); libraryPlaylists.addAll(pairs)
+            }
+        }
+        if (com.aman.auramusic.backup.BackupSection.HISTORY_AND_COUNTS in sections) {
+            playbackManager.listening.reload()
+        }
+        if (com.aman.auramusic.backup.BackupSection.APPEARANCE in sections) {
+            studio.reload()
+            paletteStore?.reload()
+            dynamicColorsEnabled = AppleMusicLibraryStore.loadDynamicColors(context)
+            lyricBlurEnabled = AppleMusicLibraryStore.loadLyricBlur(context)
+            lyricSize = AppleMusicLibraryStore.loadLyricSize(context)
+            animatedArtwork = AppleMusicLibraryStore.animatedArtwork(context)
+            squareArtwork = AppleMusicLibraryStore.squareArtwork(context)
+            appSkin = ThemeRepository.loadPreset(context).legacySkin
+            themeMode = ThemeRepository.loadThemeMode(context)
+            navBarStyle = ThemeRepository.loadNavBarStyle(context)
+            navStudioSettings = ThemeRepository.loadNavStudioSettings(context)
+            val loadedGlass = ThemeRepository.loadGlassLookLevel(context)
+            AuraGlassLook.sync(loadedGlass)
+            glassLookLevel = loadedGlass
+            glassRefractionEnabled = ThemeRepository.loadGlassRefraction(context)
+            glassConfig = ThemeRepository.loadAuraGlassConfig(context)
+        }
+        if (com.aman.auramusic.backup.BackupSection.AUDIO in sections) {
+            playbackManager.changeBitrate(AppleMusicLibraryStore.loadAudioQualityBitrate(context))
+            com.aman.auramusic.playback.SleepTimerController.ensureLoaded(context)
+        }
+        if (com.aman.auramusic.backup.BackupSection.LYRICS_SYNC in sections) {
+            currentSong?.let { active -> playbackManager.reloadLyricsOffset(active) }
+        }
+        if (com.aman.auramusic.backup.BackupSection.LOCAL_TAGS in sections) {
+            editRevision++
+            if (canReadAudio()) musicViewModel.loadSongs(forceRefresh = true)
+        }
+    }
     val handleTogglePlayPause: () -> Unit = {
         if (currentSong != null) {
             playbackManager.togglePlayPause()
         } else if (displaySong != null) {
-            playbackManager.playSong(displaySong, if (options.getBoolean("persistent",true)) recentlyPlayedSongs.toList() else listOf(displaySong))
+            playbackManager.playSong(displaySong, if (options.getBoolean("persistent",true)) recentSnapshot else listOf(displaySong))
         }
     }
     val track = if (displaySong != null) {
-        val (qBadge, qDetail) = when (displaySong.source) {
+        val matchedFormat = playbackState.matchedLocalFormat?.takeIf { currentSong != null }
+        val (qBadge, qDetail) = if (matchedFormat != null) {
+            "Local" to "Smart Match • $matchedFormat • Device Storage"
+        } else when (displaySong.source) {
             AudioSource.LOCAL -> {
                 val badge = when {
                     displaySong.format.contains("FLAC", true) || displaySong.format.contains("ALAC", true) -> "Lossless"
@@ -1640,13 +1701,12 @@ fun AppleMusicShell(
             artist = displaySong.artist,
             album = displaySong.album,
             artworkUrl = displaySong.artworkUrl,
-            progress = if (currentSong != null) playbackState.progress else 0f,
-            currentFormatted = if (currentSong != null) playbackState.currentPositionFormatted else "0:00",
             durationFormatted = if (currentSong != null) playbackState.durationFormatted else "0:00",
             isPlaying = currentSong != null && playbackState.isPlaying,
             isBuffering = currentSong != null && playbackState.isBuffering,
             qualityBadge = qBadge,
-            qualityDetail = qDetail
+            qualityDetail = qDetail,
+            availabilitySong = displaySong
         )
     } else {
         AppleMusicTrackUi(
@@ -1721,7 +1781,6 @@ fun AppleMusicShell(
             }
         }
         val activeThemeShapes = ThemeProvider.shapes
-        val appleDock = false
         val spotifyDock = activeThemeTokens.preset == ThemePreset.SPOTIFY && activeNavStyle == AuraNavStyle.YtMusic
         val themedDock = spotifyDock
         val hideThemedDock = themedDock && WindowInsets.ime.getBottom(LocalDensity.current) > 0
@@ -1729,7 +1788,7 @@ fun AppleMusicShell(
         val configuration = androidx.compose.ui.platform.LocalConfiguration.current
         val wideDock = themedDock && configuration.screenWidthDp >= 680 &&
             configuration.screenWidthDp > configuration.screenHeightDp
-        var dockHeight by remember(appleDock, spotifyDock, wideDock) { mutableStateOf(0) }
+        var dockHeight by remember(spotifyDock, wideDock) { mutableStateOf(0) }
         val reservedHeight = with(LocalDensity.current) {
             if (wideDock && !hideDock) dockHeight.toDp().coerceAtLeast(68.dp) else 0.dp
         }
@@ -1766,6 +1825,66 @@ fun AppleMusicShell(
         androidx.compose.runtime.SideEffect {
             AppleMusicTokens.applyTheme(activeThemeTokens, activeThemeShapes, navBarStyle)
         }
+    @Composable
+    fun LocalLibraryDestination(activeLibraryCategory: String?, bottomOverlayPadding: PaddingValues) {
+        androidx.compose.runtime.key(activeLibraryCategory) {
+            val scanning = libraryLoading
+            val pinned = activeLibraryCategory == "Pinned Folder"
+            val isDeviceOnlyCategory = pinned || activeLibraryCategory in listOf("Local", "Local Songs")
+            val pin = studio.pinnedFolder?.takeUnless { !folderSelection.isVisible(it) }
+            val source = when {
+                pinned -> remember(deviceOnlineSongs, offlineFolderMap, pin) {
+                    pinnedTracks(deviceOnlineSongs, offlineFolderMap, pin)
+                }
+                isDeviceOnlyCategory -> deviceOnlineSongs
+                activeLibraryCategory == "FLAC" -> offlineTracks.filter { it.format.equals("flac",true) }
+                activeLibraryCategory == "History" -> if (localOnlyMode) offlineData.recentlyPlayed else recentSnapshot
+                activeLibraryCategory == "Recently Liked" -> if (localOnlyMode) offlineData.liked else visibleLiked
+                activeLibraryCategory == "Top Artists" || activeLibraryCategory == "Most Played" -> {
+                    val artists = activeLibraryCategory == "Top Artists"
+                    val candidates = when {
+                        localOnlyMode -> offlineData.allTracks
+                        artists -> recentSnapshot + visibleLiked + visibleLibrary + offlineTracks
+                        else -> recentSnapshot + visibleLibrary + visibleLiked + offlineTracks
+                    }
+                    rankLibraryTracks(candidates, artists) { playCounts.getInt(it, 0) }
+                }
+                else -> deviceOnlineSongs
+            }
+            LocalCollection(AppleMusicTab.LIBRARY, source,currentSong?.id,bottomOverlayPadding,
+            folderMap = if (isDeviceOnlyCategory || activeLibraryCategory == "FLAC") offlineFolderMap else emptyMap(),
+            heading = if (pinned && source.isNotEmpty()) pin?.substringAfterLast('/') else if (isDeviceOnlyCategory) "Local Songs" else activeLibraryCategory,
+            back = { openLibraryCategory = null },
+            access = if (isDeviceOnlyCategory) deviceAccess(audioGranted, scanning, scannedSongs.isNotEmpty(), pinned) else null,
+            reviewFolders = { reviewFolders = true; openSettings = true },
+            onRemovePin = if (pinned) ({ studio.pinFolder(null); openLibraryCategory = null }) else null,
+            onPlayNext = { song ->
+                val qTrack = com.aman.auramusic.playback.PlaybackQueueCoordinator.createTrack(song)
+                val res = com.aman.auramusic.playback.PlaybackQueueCoordinator.playNext(qTrack)
+                val msg = when (res) {
+                    is com.aman.auramusic.playback.QueueActionResult.Added -> res.message
+                    is com.aman.auramusic.playback.QueueActionResult.AlreadyQueued -> res.message
+                }
+                android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+            },
+            onAddToQueue = { song ->
+                val qTrack = com.aman.auramusic.playback.PlaybackQueueCoordinator.createTrack(song)
+                val res = com.aman.auramusic.playback.PlaybackQueueCoordinator.addToQueue(qTrack)
+                val msg = when (res) {
+                    is com.aman.auramusic.playback.QueueActionResult.Added -> res.message
+                    is com.aman.auramusic.playback.QueueActionResult.AlreadyQueued -> res.message
+                }
+                android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+            },
+            settings = { openSettings = true },
+            reload = {
+                if (androidx.core.content.ContextCompat.checkSelfPermission(context, audioPermission) ==
+                    android.content.pm.PackageManager.PERMISSION_GRANTED) musicViewModel.loadSongs(forceRefresh = true)
+                else audioPermissionLauncher.launch(audioPermission)
+            }, play = { song, queue -> requestPlayback(song, queue) })
+        }
+    }
+
     CompositionLocalProvider(
         com.aman.auramusic.ui.themes.spotify.LocalSpotifyId provides currentSong?.id,
         com.aman.auramusic.ui.themes.spotify.LocalSpotifyPlaying provides playbackState.isPlaying,
@@ -1783,14 +1902,7 @@ fun AppleMusicShell(
         modifier = modifier
             .fillMaxSize()
             .recordAuraMusicMenuAnchor()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        activeThemeTokens.background,
-                        activeThemeTokens.background
-                    )
-                )
-            )
+            .background(activeThemeTokens.background)
     ) {
         val navBarInsetBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val bottomOverlayPadding = PaddingValues(
@@ -1805,6 +1917,17 @@ fun AppleMusicShell(
         val activePlaylist = openPlaylist
         val activeSection = openSection
         val activeLibraryCategory = openLibraryCategory
+        var editingTrack by remember(activeLibraryCategory, audioGranted, folderSelection, scannedSongs) {
+            mutableStateOf<com.aman.auramusic.data.model.Song?>(null)
+        }
+        editingTrack?.let { target ->
+            if (audioGranted && activeLibraryCategory == LIBRARY_EXPLORER && device.references.deviceSong(target) != null) {
+                LocalTagEditor(target, onDismiss = { editingTrack = null }, onSaved = {
+                    editingTrack = null
+                    editRevision++
+                })
+            }
+        }
 
         LaunchedEffect(canCollapseDock, openSettings, openPartyMode, openArtist, openPlaylist, openLibraryCategory, openSection) {
             dockScrollState.expand()
@@ -1868,7 +1991,10 @@ fun AppleMusicShell(
                     }
                 }
             )
-            openSettings -> AuraMusicSettingsScreen(
+            openSettings -> {
+                val paletteStore = com.aman.auramusic.ui.theme.engine.LocalPaletteStore.current
+                AuraMusicSettingsScreen(
+                startInFolders = reviewFolders,
                 contentPadding = bottomOverlayPadding,
                 onBack = { openSettings = false },
                 audioFolders = folders,
@@ -1996,6 +2122,8 @@ fun AppleMusicShell(
                 onDisconnectYouTube = { authManager.disconnectYouTube() },
                 onDownloadFolder = { openSettings = false; selectedTab = AppleMusicTab.LIBRARY; openLibraryCategory = "Downloaded" },
                 onClearAllDownloads = { downloadCoordinator.clearAllDownloads() },
+                localSongs = rawDeviceSongs,
+                onBackupRestored = { sections -> handleBackupRestored(sections, paletteStore) },
                 onAppleImport = { importSheetApple = true },
                 onSpotifyImport = { importSheetApple = false },
                 onImportSpotifyPlaylist = { playlist ->
@@ -2026,12 +2154,13 @@ fun AppleMusicShell(
                     }
                 },
                 onOpenPartyMode = {
+                    partyStarted = true
                     openPartyMode = true
                 },
                 partyState = partyState,
-                recentlyPlayedSongs = recentlyPlayedSongs.toList(),
-                likedCount = likedSongs.size,
-                libraryCount = librarySongs.size,
+                recentlyPlayedSongs = recentSnapshot,
+                likedCount = visibleLiked.size,
+                libraryCount = visibleLibrary.size,
                 downloadedCount = allDownloads.count { it.statusEnum() == com.aman.auramusic.download.DownloadStatus.COMPLETED },
                 downloadedBytes = remember(allDownloads) {
                     allDownloads
@@ -2042,72 +2171,59 @@ fun AppleMusicShell(
                     requestPlayback(song, queue)
                 },
                 onRemoveHistoryItem = { item ->
-                    recentlyPlayedSongs.removeAll { it.id == item.id }
-                    recentTimestamps.remove(item.id)
+                    val old = device.references.indexOf(recentlyPlayedSongs, item)
+                    recentlyPlayedSongs.getOrNull(old)?.let { playbackManager.listening.remove(it.id) }
                 },
-                onClearHistory = {
-                    recentlyPlayedSongs.clear()
-                    recentTimestamps.clear()
-                },
-                historyTimestamps = recentTimestamps.toMap(),
+                onClearHistory = { playbackManager.listening.remove(null) },
+                historyTimestamps = listeningHistory.timestamps,
+                listenDetails = listeningHistory.details,
                 currentTrackId = currentSong?.id
+            )
+            }
+            activeLibraryCategory == LIBRARY_EXPLORER -> LibraryExplorer(
+                songs = rawDeviceSongs, padding = bottomOverlayPadding, loading = libraryLoading,
+                onBack = { openLibraryCategory = null },
+                onScan = {
+                    if (canReadAudio()) musicViewModel.loadSongs(forceRefresh = true)
+                    else audioPermissionLauncher.launch(audioPermission)
+                },
+                onPlay = { selected, collection ->
+                    device.references.deviceSong(selected)?.let { track ->
+                        if (canReadAudio()) requestPlayback(track, collection.mapNotNull(device.references::deviceSong))
+                        else audioPermissionLauncher.launch(audioPermission)
+                    }
+                },
+                onEdit = { if (canReadAudio()) editingTrack = it else audioPermissionLauncher.launch(audioPermission) },
+                playerExpanded = isPlayerExpanded
+            )
+            activeLibraryCategory == PLAYLIST_TOOLS -> PlaylistToolsPage(
+                libraryPlaylists.toList(), libraryAlbums.toList(), rawDeviceSongs, offlineTracks, offlineFolderMap, allDownloads, playCounts,
+                pendingCollectionImports > 0 || (liveImportJob?.isActive == true && liveImportProgress != null),
+                isPlayerExpanded, bottomOverlayPadding,
+                back = { openLibraryCategory = null }, saved = { updated ->
+                    libraryPlaylists.clear()
+                    libraryPlaylists.addAll(updated)
+                    clearImportStatus()
+                }
+            )
+            activeLibraryCategory == SMART_PLAYLISTS || activeLibraryCategory == FORGOTTEN_FAVORITES -> SmartPlaylistPage(
+                bottomOverlayPadding, offlineTracks, rawDeviceSongs, allDownloads, visibleLibrary,
+                visibleLiked, recentSnapshot,
+                playCounts, localOnlyMode, isPlayerExpanded,
+                forgotten = activeLibraryCategory == FORGOTTEN_FAVORITES, timestamps = listeningHistory.timestamps,
+                back = { openLibraryCategory = null }, play = ::requestPlayback
             )
             activeLibraryCategory == "Cached Audio" -> {
                 AudioCacheBrowserPage(
                     padding = bottomOverlayPadding,
-                    knownTracks = remember(recentlyPlayedSongs.size, likedSongs.size, librarySongs.size, offlineTracks.size) {
-                        (recentlyPlayedSongs + likedSongs + librarySongs + offlineTracks).distinctBy { it.id }
+                    knownTracks = remember(recentSnapshot, visibleLiked, visibleLibrary, offlineTracks) {
+                        (recentSnapshot.asSequence() + visibleLiked + visibleLibrary + offlineTracks).distinctBy { it.id }.toList()
                     },
                     onPlayTrack = { song -> requestPlayback(song, listOf(song)) },
                     onBack = { openLibraryCategory = null }
                 )
             }
-            activeLibraryCategory in listOf("Local","Local Songs","FLAC","History","Most Played","Recently Liked","Top Artists") -> androidx.compose.runtime.key(activeLibraryCategory) {
-                val localPage = false
-                val isDeviceOnlyCategory = activeLibraryCategory in listOf("Local", "Local Songs")
-                val source = when {
-                    isDeviceOnlyCategory -> deviceOnlineSongs
-                    activeLibraryCategory == "FLAC" -> offlineTracks.filter { it.format.equals("flac",true) }
-                    activeLibraryCategory == "History" -> if (localOnlyMode) offlineData.recentlyPlayed else recentlyPlayedSongs.toList()
-                    activeLibraryCategory == "Recently Liked" -> if (localOnlyMode) offlineData.liked else likedSongs.toList()
-                    activeLibraryCategory == "Top Artists" -> (if (localOnlyMode) offlineData.allTracks else (recentlyPlayedSongs + likedSongs + librarySongs + offlineTracks))
-                        .distinctBy { it.id }
-                        .sortedByDescending { playCounts.getInt(it.id, 0) }
-                        .distinctBy { it.artist.trim().lowercase() }
-                    activeLibraryCategory == "Most Played" -> (if (localOnlyMode) offlineData.allTracks else (recentlyPlayedSongs + librarySongs + likedSongs + offlineTracks))
-                        .distinctBy { it.id }.filter { playCounts.getInt(it.id,0)>0 }.sortedByDescending { playCounts.getInt(it.id,0) }
-                    else -> deviceOnlineSongs
-                }
-                LocalCollection(AppleMusicTab.LIBRARY, source,currentSong?.id,bottomOverlayPadding,
-                folderMap = if (activeLibraryCategory in listOf("Local","Local Songs","FLAC")) offlineFolderMap else emptyMap(),
-                heading = if (localPage) null else if (isDeviceOnlyCategory) "Local Songs" else activeLibraryCategory,
-                back = if (localPage) null else ({ openLibraryCategory = null }),
-                downloads = if (localPage && selectedTab == AppleMusicTab.LIBRARY) ({ openLibraryCategory = "Downloaded" }) else null,
-                onPlayNext = { song ->
-                    val qTrack = com.aman.auramusic.playback.PlaybackQueueCoordinator.createTrack(song)
-                    val res = com.aman.auramusic.playback.PlaybackQueueCoordinator.playNext(qTrack)
-                    val msg = when (res) {
-                        is com.aman.auramusic.playback.QueueActionResult.Added -> res.message
-                        is com.aman.auramusic.playback.QueueActionResult.AlreadyQueued -> res.message
-                    }
-                    android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
-                },
-                onAddToQueue = { song ->
-                    val qTrack = com.aman.auramusic.playback.PlaybackQueueCoordinator.createTrack(song)
-                    val res = com.aman.auramusic.playback.PlaybackQueueCoordinator.addToQueue(qTrack)
-                    val msg = when (res) {
-                        is com.aman.auramusic.playback.QueueActionResult.Added -> res.message
-                        is com.aman.auramusic.playback.QueueActionResult.AlreadyQueued -> res.message
-                    }
-                    android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
-                },
-                settings = { openSettings = true },
-                reload = {
-                    if (androidx.core.content.ContextCompat.checkSelfPermission(context, audioPermission) ==
-                        android.content.pm.PackageManager.PERMISSION_GRANTED) musicViewModel.loadSongs(forceRefresh = true)
-                    else audioPermissionLauncher.launch(audioPermission)
-                }, play = { song, queue -> requestPlayback(song, queue) })
-            }
+            activeLibraryCategory in listOf("Pinned Folder","Local","Local Songs","FLAC","History","Most Played","Recently Liked","Top Artists") -> LocalLibraryDestination(activeLibraryCategory, bottomOverlayPadding)
             activeArtist != null -> {
                 val isArtistSaved = libraryArtists.any { it.first.equals(activeArtist, ignoreCase = true) }
                 ArtistDetailPage(
@@ -2157,8 +2273,8 @@ fun AppleMusicShell(
                 val targetList = if (isAlbum) libraryAlbums else libraryPlaylists
                 val isSaved = targetList.any { it.first.equals(activePlaylist.first, ignoreCase = true) }
                 val folderSongs = when (activePlaylist.first) {
-                    "Liked Songs" -> if (localOnlyMode) offlineData.liked else likedSongs.toList()
-                    "Songs" -> if (localOnlyMode) offlineData.allTracks else librarySongs.toList()
+                    "Liked Songs" -> if (localOnlyMode) offlineData.liked else visibleLiked
+                    "Songs" -> if (localOnlyMode) offlineData.allTracks else visibleLibrary
                     "Downloaded" -> allDownloads
                         .filter { it.statusEnum() == com.aman.auramusic.download.DownloadStatus.COMPLETED }
                         .map { d ->
@@ -2184,9 +2300,7 @@ fun AppleMusicShell(
                     onBack = {
                         if (liveImportKey == activePlaylist.first && !isSaved) {
                             liveImportJob?.cancel()
-                            liveImportKey = null
-                            liveImportSubtitle = null
-                            liveImportProgress = null
+                            clearImportStatus()
                         }
                         openPlaylist = null
                     },
@@ -2203,7 +2317,7 @@ fun AppleMusicShell(
                             if (idx >= 0) {
                                 targetList.removeAt(idx)
                             } else {
-                                val matched = folderSongs.filterNot(::isImportPendingSong)
+                                val matched = songsForPlaylistSave(folderSongs, liveImportKey == activePlaylist.first)
                                 if (matched.isNotEmpty()) {
                                     AppleMusicLibraryStore.saveSongs(context, "custom_playlist_${activePlaylist.first}", matched)
                                 }
@@ -2241,8 +2355,8 @@ fun AppleMusicShell(
                 libraryPlaylists = libraryPlaylists,
                 libraryArtists = libraryArtists,
                 deviceOnlineSongs = deviceOnlineSongs,
-                librarySongs = librarySongs,
-                likedSongs = likedSongs,
+                librarySongs = visibleLibrary,
+                likedSongs = visibleLiked,
                 allDownloads = allDownloads,
                 safDownloadUri = safDownloadUri,
                 downloadCoordinator = downloadCoordinator,
@@ -2445,9 +2559,7 @@ fun AppleMusicShell(
                             }
                         }
                     },
-                    liveSongs = sectionSongs.ifEmpty {
-                        if (activeSection == "Recently Played") recentlyPlayedSongs.toList() else emptyList()
-                    },
+                    liveSongs = if (activeSection == "Recently Played") recentSnapshot else sectionSongs,
                     liveArtists = randomArtists,
                     onOnlineSongClick = { song, queue ->
                         requestPlayback(song, queue)
@@ -2494,7 +2606,7 @@ fun AppleMusicShell(
                     openPlaylist = title to subtitle
                 },
                 liveSongs = liveTrendingSongs,
-                recentlyPlayedSongs = recentlyPlayedSongs,
+                recentlyPlayedSongs = recentSnapshot,
                 liveArtists = randomArtists,
                 homeFeed = effectiveHomeFeed,
                 currentTrackId = playbackState.currentSong?.id,
@@ -2567,7 +2679,7 @@ fun AppleMusicShell(
                 listState = newListState
             ) else com.aman.auramusic.ui.themes.ThemedExploreScreen(
                 appleHomeFeed = effectiveHomeFeed,
-                appleHomeHistory = recentlyPlayedSongs,
+                appleHomeHistory = recentSnapshot,
                 contentPadding = bottomOverlayPadding,
                 onSongClick = { title, artist ->
                     playYouTubeQuery(title, artist)
@@ -2615,6 +2727,23 @@ fun AppleMusicShell(
                 listState = newListState
             )
             selectedTab == AppleMusicTab.LIBRARY -> com.aman.auramusic.ui.themes.ThemedLibraryScreen(
+                deviceSongs = deviceOnlineSongs,
+                deviceFolders = offlineFolderMap,
+                playDevice = { song, queue -> requestPlayback(song, queue) },
+                folderShortcut = {
+                    Column {
+                        studio.pinnedFolder?.takeUnless { !folderSelection.isVisible(it) || !audioGranted }?.let { path ->
+                            PinnedFolderShortcut(path, path in folders, { openLibraryCategory = "Pinned Folder" }, { studio.pinFolder(null) })
+                        }
+                        SmartPlaylistShortcut(LIBRARY_EXPLORER) {
+                            openLibraryCategory = LIBRARY_EXPLORER
+                            if (!canReadAudio()) audioPermissionLauncher.launch(audioPermission)
+                        }
+                        SmartPlaylistShortcut(SMART_PLAYLISTS) { openLibraryCategory = SMART_PLAYLISTS }
+                        SmartPlaylistShortcut(FORGOTTEN_FAVORITES) { openLibraryCategory = FORGOTTEN_FAVORITES }
+                        SmartPlaylistShortcut(PLAYLIST_TOOLS) { openLibraryCategory = PLAYLIST_TOOLS }
+                    }
+                },
                 contentPadding = bottomOverlayPadding,
                 onPlaylistClick = { title, subtitle ->
                     if (activeThemeTokens.preset == ThemePreset.APPLE_MUSIC && subtitle == "Mood & Genre") {
@@ -2637,9 +2766,9 @@ fun AppleMusicShell(
                 onCategoryClick = { category ->
                     openLibraryCategory = category
                 },
-                likedSongs = if (localOnlyMode) offlineData.liked else likedSongs,
+                likedSongs = if (localOnlyMode) offlineData.liked else visibleLiked,
                 onOpenLikedSongs = {
-                    val count = if (localOnlyMode) offlineData.liked.size else likedSongs.size
+                    val count = if (localOnlyMode) offlineData.liked.size else visibleLiked.size
                     openPlaylist = "Liked Songs" to "$count Songs"
                 },
                 recentlyAddedItems = if (localOnlyMode) {
@@ -2782,122 +2911,67 @@ fun AppleMusicShell(
                 dockScrollState.expand()
             }
         }
-        if (spotifyDock && !hideDock) {
-            com.aman.auramusic.ui.themes.spotify.SpotifyDock(track, selectedTab,
-                open = { playerMode = PlayerSheetMode.PLAYER; isPlayerExpanded = true },
-                toggle = handleTogglePlayPause, next = handleNext, previous = handlePrevious,
-                select = navSelectHandler, modifier = Modifier.align(Alignment.BottomCenter)
-                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
-                    .fillMaxWidth().onSizeChanged { dockHeight = it.height })
-        } else if (appleDock && !hideDock) {
+        if (!hideDock) PlaybackDockTiming(track, playbackTicks) { dockTrack, position ->
+            val dockCompaction by dockScrollState.animatedCompaction()
+            val expand = {
+                playerMode = PlayerSheetMode.PLAYER
+                isPlayerExpanded = true
+            }
             val dock = Modifier.align(Alignment.BottomCenter)
-                .displayCutoutPadding().widthIn(max = if (wideDock) 1100.dp else 670.dp)
-                .fillMaxWidth().onSizeChanged { dockHeight = it.height }
-            val mini: @Composable () -> Unit = {
-                AppleMusicMiniPlayer(track = track, onExpand = {
-                    playerMode = PlayerSheetMode.PLAYER
-                    isPlayerExpanded = true
-                }, onTogglePlayPause = handleTogglePlayPause, onNext = handleNext, onPrevious = handlePrevious)
-            }
-            val tabs: @Composable () -> Unit = {
-                com.aman.auramusic.ui.themes.applemusic.AppleMusicBottomTabs(
-                    selectedTab, onSelect = navSelectHandler
-                )
-            }
-            val lyricStrip: @Composable () -> Unit = {
-                LiveLyricStrip(
-                    lyrics = playbackState.currentLyrics,
-                    positionMs = playbackTicks.value.currentPositionMs,
-                    onClick = {
-                        playerMode = PlayerSheetMode.LYRICS
-                        isPlayerExpanded = true
-                    }
-                )
-            }
-            if (wideDock) {
-                Row(dock.navigationBarsPadding(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f).padding(bottom = 6.dp)) {
-                        lyricStrip()
-                        mini()
-                    }
-                    Box(Modifier.weight(1.15f)) { tabs() }
-                }
+            if (spotifyDock) {
+                com.aman.auramusic.ui.themes.spotify.SpotifyDock(dockTrack, selectedTab,
+                    open = expand, toggle = handleTogglePlayPause, next = handleNext, previous = handlePrevious,
+                    select = navSelectHandler, modifier = dock
+                        .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+                        .fillMaxWidth().onSizeChanged { dockHeight = it.height })
             } else {
-                Column(dock, horizontalAlignment = Alignment.CenterHorizontally) {
-                    lyricStrip()
-                    mini()
-                    Spacer(Modifier.height(6.dp))
-                    tabs()
-                }
-            }
-        } else if (!hideDock && usesFloatingNav) {
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .widthIn(max = 670.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                LiveLyricStrip(
-                    lyrics = playbackState.currentLyrics,
-                    positionMs = playbackTicks.value.currentPositionMs,
-                    onClick = {
-                        playerMode = PlayerSheetMode.LYRICS
-                        isPlayerExpanded = true
-                    },
-                    isDockCollapsed = canCollapseDock && dockCompaction >= 0.6f
-                )
-                LiquidCapsuleDockMorphContainer(
-                    settings = navStudioSettings,
-                    track = track,
-                    selectedTab = selectedTab,
-                    compactionFraction = if (canCollapseDock) dockCompaction else 0f,
-                    onExpandDock = { dockScrollState.expand() },
-                    onSelectTab = navSelectHandler,
-                    onExpandPlayer = {
-                        playerMode = PlayerSheetMode.PLAYER
-                        isPlayerExpanded = true
-                    },
-                    onTogglePlayPause = handleTogglePlayPause,
-                    onNext = handleNext,
-                    onPrevious = handlePrevious,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        } else if (!hideDock) {
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-            ) {
-                LiveLyricStrip(
-                    lyrics = playbackState.currentLyrics,
-                    positionMs = playbackTicks.value.currentPositionMs,
-                    onClick = {
-                        playerMode = PlayerSheetMode.LYRICS
-                        isPlayerExpanded = true
+                Column(
+                    modifier = if (usesFloatingNav) dock.widthIn(max = 670.dp) else dock.fillMaxWidth(),
+                    horizontalAlignment = if (usesFloatingNav) Alignment.CenterHorizontally else Alignment.Start
+                ) {
+                    LiveLyricStrip(
+                        lyrics = playbackState.currentLyrics,
+                        positionMs = position,
+                        onClick = {
+                            playerMode = PlayerSheetMode.LYRICS
+                            isPlayerExpanded = true
+                        },
+                        isDockCollapsed = usesFloatingNav && canCollapseDock && dockCompaction >= 0.6f,
+                        offsetMs = lyricsOffsetMs
+                    )
+                    if (usesFloatingNav) {
+                        LiquidCapsuleDockMorphContainer(
+                            settings = navStudioSettings,
+                            track = dockTrack,
+                            selectedTab = selectedTab,
+                            compactionFraction = if (canCollapseDock) dockCompaction else 0f,
+                            onExpandDock = { dockScrollState.expand() },
+                            onSelectTab = navSelectHandler,
+                            onExpandPlayer = expand,
+                            onTogglePlayPause = handleTogglePlayPause,
+                            onNext = handleNext,
+                            onPrevious = handlePrevious,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    } else {
+                        AppleMusicMiniPlayer(
+                            track = dockTrack,
+                            onExpand = expand,
+                            onTogglePlayPause = handleTogglePlayPause,
+                            onNext = handleNext,
+                            onPrevious = handlePrevious
+                        )
+                        if (activeThemeTokens.preset == ThemePreset.SPOTIFY) Spacer(Modifier.height(4.dp))
+                        AuraMusicStyledNavigationBar(
+                            settings = navStudioSettings,
+                            selectedTab = selectedTab,
+                            isMinimized = false,
+                            onSelectTab = navSelectHandler,
+                            onExpandFromMinimized = { dockScrollState.expand() },
+                            isConnectedToMiniPlayer = false
+                        )
                     }
-                )
-                AppleMusicMiniPlayer(
-                    track = track,
-                    onExpand = {
-                        playerMode = PlayerSheetMode.PLAYER
-                        isPlayerExpanded = true
-                    },
-                    onTogglePlayPause = handleTogglePlayPause,
-                    onNext = handleNext,
-                    onPrevious = handlePrevious
-                )
-                if (activeThemeTokens.preset == ThemePreset.SPOTIFY) {
-                    Spacer(modifier = Modifier.height(4.dp))
                 }
-                AuraMusicStyledNavigationBar(
-                    settings = navStudioSettings,
-                    selectedTab = selectedTab,
-                    isMinimized = false,
-                    onSelectTab = navSelectHandler,
-                    onExpandFromMinimized = { dockScrollState.expand() },
-                    isConnectedToMiniPlayer = false
-                )
             }
         }
 
@@ -2938,9 +3012,29 @@ fun AppleMusicShell(
                 animationSpec = tween(250)
             ) + fadeOut(tween(180))
         ) {
-            val isCurrentFavorite = currentSong != null && likedSongs.any { it.id == currentSong.id }
+            val visual = visualMode
+            if (visual != null && currentSong != null && isPlayerExpanded) {
+                VisualPlayer(
+                    mode = visual,
+                    song = currentSong,
+                    lyrics = playbackState.currentLyrics,
+                    ticks = playbackTicks,
+                    playing = playbackState.isPlaying,
+                    toggle = handleTogglePlayPause,
+                    previous = handlePrevious,
+                    next = handleNext,
+                    offsetMs = lyricsOffsetMs,
+                    onOffsetChange = { playbackManager.setLyricsOffsetMs(currentSong, it) }
+                ) { visualMode = it }
+                return@AnimatedVisibility
+            }
+            val isCurrentFavorite = currentSong != null && visibleLiked.any { it.id == currentSong.id }
+            val sheet = if (isPlayerExpanded && playerMode == PlayerSheetMode.LYRICS &&
+                activeThemeTokens.preset == ThemePreset.APPLE_MUSIC) playbackState else playbackTicks.value
             AppleMusicPlayerSheet(
-                track = track,
+                track = if (currentSong == null) track else track.copy(
+                    progress = sheet.progress, currentFormatted = sheet.currentPositionFormatted
+                ),
                 mode = playerMode,
                 onModeChange = { playerMode = it },
                 onDismiss = { isPlayerExpanded = false },
@@ -2952,7 +3046,7 @@ fun AppleMusicShell(
                 onToggleFavorite = {
                     val active = currentSong
                     if (active != null) {
-                        val existingIdx = likedSongs.indexOfFirst { it.id == active.id }
+                        val existingIdx = device.references.indexOf(likedSongs, active)
                         if (existingIdx >= 0) {
                             likedSongs.removeAt(existingIdx)
                         } else {
@@ -2973,12 +3067,13 @@ fun AppleMusicShell(
                         lyrics.plainLyrics?.lines()?.filter { it.isNotBlank() }.orEmpty()
                     }
                 }.orEmpty() },
-                activeLyricsIndex = playbackState.activeLyricsLineIndex,
+                activeLyricsIndex = sheet.activeLyricsLineIndex,
                 lyricTimestampsMs = remember(playbackState.currentLyrics) { playbackState.currentLyrics?.lines?.map { it.startMs }.orEmpty() },
                 isLoadingLyrics = playbackState.isLoadingLyrics,
                 onSeekToLyricMs = { ms -> playbackManager.seekTo(ms) },
                 lyricBlurEnabled = lyricBlurEnabled,
                 lyricSize = lyricSize,
+                lyricOffsetMs = lyricsOffsetMs,
                 clearQueue = playbackManager::clearQueueExceptCurrent,
                 squareArtwork = squareArtwork,
                 animatedArt = animatedArtwork && !localOnlyMode,
@@ -2993,7 +3088,7 @@ fun AppleMusicShell(
                     )
                 } },
                 lyrics = playbackState.currentLyrics,
-                positionMs = playbackState.currentPositionMs,
+                positionMs = sheet.currentPositionMs,
                 applePlayhead = playhead,
                 durationMs = playbackState.durationMs,
                 onMoveQueueItem = playbackManager::moveQueueItem,
@@ -3020,13 +3115,16 @@ fun AppleMusicShell(
                     onToggleFavorite = {
                         val active = currentSong
                         if (active != null) {
-                            val existingIdx = likedSongs.indexOfFirst { it.id == active.id }
+                            val existingIdx = device.references.indexOf(likedSongs, active)
                             if (existingIdx >= 0) likedSongs.removeAt(existingIdx)
                             else { likedSongs.add(0, active); downloadLiked(active) }
                         }
                     },
                     onAddToPlaylist = { song -> playlistPickerSong = song },
                     onOpenSleepTimer = { showSleepTimerMenu = true },
+                    loopLabel = loopLabel,
+                    onLoop = if (!partyState.connected) ({ loopSong = currentSong }) else null,
+                    onVisual = { visualMode = it },
                     onGoToArtist = { artistName ->
                         isPlayerExpanded = false
                         if (localOnlyMode) selectedTab = AppleMusicTab.LIBRARY else navigateToArtist(artistName)
@@ -3047,574 +3145,60 @@ fun AppleMusicShell(
 
         // Global 3-dot Track Options Sheet (works everywhere in the app)
         optionsTrack?.let { (optTitle, optArtist) ->
-            fun matchesOption(song: OnlineSong): Boolean =
-                song.title.equals(optTitle, ignoreCase = true) &&
-                    song.artist.equals(optArtist, ignoreCase = true)
-
-            val resolvedOnline = currentSong?.takeIf(::matchesOption)
-                ?: liveTrendingSongs.firstOrNull(::matchesOption)
-                ?: detailSongs.firstOrNull(::matchesOption)
-                ?: sectionSongs.firstOrNull(::matchesOption)
-                ?: searchResults.firstOrNull(::matchesOption)
-                ?: recentlyPlayedSongs.firstOrNull(::matchesOption)
-                ?: likedSongs.firstOrNull(::matchesOption)
-                ?: librarySongs.firstOrNull(::matchesOption)
-                ?: deviceOnlineSongs.firstOrNull(::matchesOption)
-                ?: liveTrendingSongs.firstOrNull { it.title.equals(optTitle, ignoreCase = true) }
-                ?: detailSongs.firstOrNull { it.title.equals(optTitle, ignoreCase = true) }
-                ?: searchResults.firstOrNull { it.title.equals(optTitle, ignoreCase = true) }
-
-            val matchedOnline = resolvedOnline ?: OnlineSong(
-                id = "yt_${optTitle}_${optArtist}".hashCode().toString(),
-                title = optTitle,
-                artist = optArtist,
-                artworkUrl = ArtworkSmartCache.get("$optTitle|$optArtist")
-                    ?: ArtworkSmartCache.get(optTitle)
-                    ?: ""
+            GlobalTrackOptionsOverlay(
+                optTitle = optTitle,
+                optArtist = optArtist,
+                coroutineScope = coroutineScope,
+                currentSong = currentSong,
+                liveTrendingSongs = liveTrendingSongs,
+                detailSongs = detailSongs,
+                sectionSongs = sectionSongs,
+                searchResults = searchResults,
+                recentSnapshot = recentSnapshot,
+                visibleLiked = visibleLiked,
+                visibleLibrary = visibleLibrary,
+                deviceOnlineSongs = deviceOnlineSongs,
+                searchFallback = { query -> repository.search(query, AudioSource.YOUTUBE) },
+                device = device,
+                librarySongs = librarySongs,
+                likedSongs = likedSongs,
+                allDownloads = allDownloads,
+                downloadCoordinator = downloadCoordinator,
+                activeBrowseForMenu = browseStack.lastOrNull(),
+                isPlayerExpanded = isPlayerExpanded,
+                openPlaylist = openPlaylist,
+                openArtist = openArtist,
+                optionsCollectionSongs = optionsCollectionSongs,
+                artistPortraitUrl = artistPortraitUrl,
+                artistAudience = artistAudience,
+                libraryAlbums = libraryAlbums,
+                libraryPlaylists = libraryPlaylists,
+                libraryArtists = libraryArtists,
+                partyConnected = partyState.connected,
+                loopLabel = loopLabel,
+                squareArtwork = squareArtwork,
+                playerBackdropState = playerBackdropState,
+                glassBackdropState = glassBackdropState,
+                downloadLiked = { downloadLiked(it) },
+                requestPlayback = { song, queue -> requestPlayback(song, queue) },
+                navigateToArtist = { navigateToArtist(it) },
+                onLoop = { loopSong = it },
+                onVisualMode = { visualMode = it },
+                onPlaylistPicker = { playlistPickerSong = it },
+                onShowSleepTimer = { showSleepTimerMenu = true },
+                onCollapsePlayer = { isPlayerExpanded = false },
+                setSquareArtwork = setSquareArtwork,
+                onDismiss = {
+                    optionsTrack = null
+                    optionsCollectionSongs = emptyList()
+                }
             )
-            val optionSourceDetail = when (matchedOnline.source) {
-                AudioSource.LOCAL -> "${matchedOnline.format.ifBlank { "Local" }} • Device Storage"
-                AudioSource.JIOSAAVN -> "JioSaavn • ${matchedOnline.bitrate.ifBlank { "320 kbps" }}"
-                else -> "YouTube Music • ${matchedOnline.format.ifBlank { "Stream" }}"
-            }
-            val enqueueTrack: (Boolean) -> Unit = { playNext ->
-                fun apply(song: OnlineSong) {
-                    val qTrack = com.aman.auramusic.playback.PlaybackQueueCoordinator.createTrack(song)
-                    val result = if (playNext) {
-                        com.aman.auramusic.playback.PlaybackQueueCoordinator.playNext(qTrack)
-                    } else {
-                        com.aman.auramusic.playback.PlaybackQueueCoordinator.addToQueue(qTrack)
-                    }
-                    val message = when (result) {
-                        is com.aman.auramusic.playback.QueueActionResult.Added -> result.message
-                        is com.aman.auramusic.playback.QueueActionResult.AlreadyQueued -> result.message
-                    }
-                    android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
-                }
-                if (resolvedOnline != null) {
-                    apply(resolvedOnline)
-                } else {
-                    coroutineScope.launch {
-                        val first = runCatching {
-                            repository.search("$optTitle $optArtist".trim(), AudioSource.YOUTUBE)
-                        }.getOrDefault(emptyList()).firstOrNull()
-                        if (first != null) {
-                            apply(first)
-                        } else {
-                            android.widget.Toast.makeText(context, "Could not find track to queue", android.widget.Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                }
-            }
-            val isInSongs = librarySongs.any { it.title == optTitle && it.artist == optArtist }
-            val isLiked = likedSongs.any { it.title == optTitle && it.artist == optArtist }
-            val dlEntity = downloadsBySongId[matchedOnline.id]
-            val dlStatus = dlEntity?.statusEnum() ?: com.aman.auramusic.download.DownloadStatus.NONE
-            val isDownloaded = dlStatus == com.aman.auramusic.download.DownloadStatus.COMPLETED
-            val activeBrowseForMenu = browseStack.lastOrNull()
-            val isBrowseCollectionHeader = !isPlayerExpanded &&
-                activeBrowseForMenu != null &&
-                (activeBrowseForMenu.album != null || activeBrowseForMenu.collection != null) &&
-                optTitle.equals(activeBrowseForMenu.title, ignoreCase = true)
-            val isOpenPlaylistHeader = !isPlayerExpanded &&
-                openPlaylist != null &&
-                optTitle.equals(openPlaylist!!.first, ignoreCase = true)
-            val isArtistMenu = !isPlayerExpanded &&
-                openArtist != null &&
-                optTitle.equals(openArtist, ignoreCase = true) &&
-                optArtist.equals("Artist", ignoreCase = true)
-            val isCollectionMenu = (isOpenPlaylistHeader && detailSongs.isNotEmpty()) ||
-                (isBrowseCollectionHeader && optionsCollectionSongs.isNotEmpty())
-            val collectionMenuSongs = when {
-                isBrowseCollectionHeader -> optionsCollectionSongs
-                isOpenPlaylistHeader -> detailSongs
-                else -> emptyList()
-            }
-            val dismissOptions = {
-                optionsTrack = null
-                optionsCollectionSongs = emptyList()
-            }
-            val dlLabel = when {
-                isCollectionMenu -> "Download All (${collectionMenuSongs.size} tracks)"
-                dlStatus == com.aman.auramusic.download.DownloadStatus.NONE -> "Download"
-                dlStatus == com.aman.auramusic.download.DownloadStatus.QUEUED -> "Queued • Cancel"
-                dlStatus == com.aman.auramusic.download.DownloadStatus.DOWNLOADING -> "Downloading ${dlEntity?.progressPercent ?: 0}% • Cancel"
-                dlStatus == com.aman.auramusic.download.DownloadStatus.PAUSED -> "Paused • Resume"
-                dlStatus == com.aman.auramusic.download.DownloadStatus.COMPLETED -> "Downloaded • Delete"
-                dlStatus == com.aman.auramusic.download.DownloadStatus.FAILED -> "Failed • Retry"
-                else -> "File Missing • Retry"
-            }
-            val toggleDownloadAction: () -> Unit = {
-                if (isCollectionMenu) {
-                    val batch = collectionMenuSongs.toList()
-                    android.widget.Toast.makeText(
-                        context,
-                        "Queueing ${batch.size} tracks in background…",
-                        android.widget.Toast.LENGTH_SHORT
-                    ).show()
-                    val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
-                    downloadCoordinator.enqueueAll(batch) { queued, skipped ->
-                        val msg = buildString {
-                            if (queued > 0) append("Queued $queued track${if (queued == 1) "" else "s"}")
-                            if (skipped > 0) {
-                                if (isNotEmpty()) append(" · ")
-                                append("$skipped unavailable")
-                            }
-                        }.ifBlank { "All tracks already downloaded" }
-                        mainHandler.post {
-                            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
-                        }
-                    }
-                } else when (dlStatus) {
-                    com.aman.auramusic.download.DownloadStatus.COMPLETED,
-                    com.aman.auramusic.download.DownloadStatus.QUEUED,
-                    com.aman.auramusic.download.DownloadStatus.DOWNLOADING -> {
-                        downloadCoordinator.cancelAndDelete(matchedOnline.id)
-                        android.widget.Toast.makeText(context, "Removed download", android.widget.Toast.LENGTH_SHORT).show()
-                    }
-                    com.aman.auramusic.download.DownloadStatus.PAUSED -> {
-                        downloadCoordinator.resumeDownload(matchedOnline.id)
-                    }
-                    com.aman.auramusic.download.DownloadStatus.FAILED,
-                    com.aman.auramusic.download.DownloadStatus.FILE_MISSING -> {
-                        downloadCoordinator.retryDownload(matchedOnline.id)
-                    }
-                    com.aman.auramusic.download.DownloadStatus.NONE -> {
-                        coroutineScope.launch {
-                            val res = downloadCoordinator.requestDownload(matchedOnline)
-                            val msg = res.getOrElse { it.localizedMessage ?: "Download unavailable" }
-                            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
-                        }
-                    }
-                }
-            }
-            val toggleInSongsAction: () -> Unit = {
-                val idx = librarySongs.indexOfFirst { it.title == optTitle && it.artist == optArtist }
-                if (idx >= 0) librarySongs.removeAt(idx) else librarySongs.add(0, matchedOnline)
-            }
-            val toggleLikedAction: () -> Unit = {
-                val idx = likedSongs.indexOfFirst { it.title == optTitle && it.artist == optArtist }
-                if (idx >= 0) likedSongs.removeAt(idx) else { likedSongs.add(0, matchedOnline); downloadLiked(matchedOnline) }
-            }
-            val shareText: (String) -> Unit = { shareBody ->
-                val send = android.content.Intent(android.content.Intent.ACTION_SEND)
-                    .setType("text/plain")
-                    .putExtra(android.content.Intent.EXTRA_TEXT, shareBody)
-                context.startActivity(android.content.Intent.createChooser(send, "Share $optTitle"))
-            }
+        }
 
-            val sleepTimerLabel = rememberSleepTimerLabel()
-
-            if (activeThemeTokens.preset == ThemePreset.APPLE_MUSIC) {
-                val headerArt = when {
-                    isArtistMenu -> artistPortraitUrl ?: ArtworkSmartCache.get("artist:$optTitle")
-                    isBrowseCollectionHeader -> activeBrowseForMenu?.collection?.artworkUrl?.ifBlank {
-                        activeBrowseForMenu.album?.artworkUrl.orEmpty()
-                    } ?: activeBrowseForMenu?.album?.artworkUrl?.ifBlank {
-                        collectionMenuSongs.firstOrNull()?.artworkUrl.orEmpty()
-                    }
-                    isOpenPlaylistHeader -> ArtworkSmartCache.get("playlist:$optTitle")
-                        ?: collectionMenuSongs.firstOrNull()?.artworkUrl
-                    else -> matchedOnline.artworkUrl.ifBlank {
-                        ArtworkSmartCache.get("$optTitle|$optArtist") ?: ArtworkSmartCache.get(optTitle)
-                    }
-                }
-                val isAlbumCollection = (isOpenPlaylistHeader || isBrowseCollectionHeader) && (
-                    optArtist.contains("Album", ignoreCase = true) ||
-                        optArtist.contains("Single", ignoreCase = true) ||
-                        (isBrowseCollectionHeader && activeBrowseForMenu?.album != null)
-                    )
-                val collectionList = if (isAlbumCollection) libraryAlbums else libraryPlaylists
-                val isCollectionSaved = (isOpenPlaylistHeader || isBrowseCollectionHeader) &&
-                    collectionList.any { it.first.equals(optTitle, ignoreCase = true) }
-                val toggleCollectionSave: () -> Unit = {
-                    val idx = collectionList.indexOfFirst { it.first.equals(optTitle, ignoreCase = true) }
-                    if (idx >= 0) {
-                        collectionList.removeAt(idx)
-                    } else {
-                        if (!headerArt.isNullOrBlank()) ArtworkSmartCache.put("playlist:$optTitle", headerArt)
-                        collectionList.add(0, optTitle to optArtist.ifBlank { if (isAlbumCollection) "Album" else "Playlist" })
-                    }
-                }
-                val isArtistLibSaved = isArtistMenu &&
-                    libraryArtists.any { it.first.equals(optTitle, ignoreCase = true) }
-                val toggleArtistLibSave: () -> Unit = {
-                    val idx = libraryArtists.indexOfFirst { it.first.equals(optTitle, ignoreCase = true) }
-                    if (idx >= 0) libraryArtists.removeAt(idx)
-                    else libraryArtists.add(0, optTitle to (artistPortraitUrl ?: ""))
-                }
-                val isLibFolderMenu = isOpenPlaylistHeader &&
-                    optTitle in setOf("Liked Songs", "Songs", "Downloaded")
-
-                val menuHeader = AuraMusicGlassMenuHeader(
-                    title = optTitle,
-                    subtitle = when {
-                        isArtistMenu -> artistAudience?.takeIf {
-                            it.isNotBlank() &&
-                                !it.equals("YouTube Music", true) &&
-                                !it.equals("YouTube Music Artist", true)
-                        } ?: "Artist"
-                        isCollectionMenu -> buildList {
-                            if (optArtist.isNotBlank()) add(optArtist)
-                            add("${collectionMenuSongs.size} tracks")
-                        }.joinToString(" · ")
-                        else -> optArtist
-                    },
-                    artworkUrl = headerArt,
-                    infoRows = if (isArtistMenu || isCollectionMenu) {
-                        emptyList()
-                    } else {
-                        buildList {
-                            add("Title" to optTitle)
-                            add("Artist" to optArtist)
-                            if (matchedOnline.album.isNotBlank()) add("Album" to matchedOnline.album)
-                            add("Source" to optionSourceDetail)
-                        }
-                    }
-                )
-
-                var expandPlayerFullMenu by remember(optTitle, optArtist, isPlayerExpanded) { mutableStateOf(false) }
-                val isCollectionTrackMenu = !isPlayerExpanded &&
-                    !isArtistMenu &&
-                    !isOpenPlaylistHeader &&
-                    !isBrowseCollectionHeader &&
-                    (openPlaylist != null || openArtist != null || (activeBrowseForMenu != null && (activeBrowseForMenu.album != null || activeBrowseForMenu.collection != null)))
-                val isSongQuickMenu = !isPlayerExpanded &&
-                    !isArtistMenu &&
-                    !isOpenPlaylistHeader &&
-                    !isBrowseCollectionHeader
-                val isPlayerQuickMenu = isPlayerExpanded && !expandPlayerFullMenu
-                val useAuraMusicQuick = isPlayerQuickMenu || isSongQuickMenu
-
-                val quickActions = when {
-                    isArtistMenu || isOpenPlaylistHeader || isBrowseCollectionHeader || useAuraMusicQuick -> emptyList()
-                    else -> listOf(
-                        AuraMusicGlassMenuItem(
-                            label = if (isLiked) "Liked" else "Like",
-                            icon = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                            selected = isLiked,
-                            onClick = toggleLikedAction
-                        ),
-                        AuraMusicGlassMenuItem(
-                            label = if (isInSongs) "In Songs" else "Save",
-                            icon = if (isInSongs) Icons.Rounded.LibraryAddCheck else Icons.Rounded.LibraryAdd,
-                            selected = isInSongs,
-                            onClick = toggleInSongsAction
-                        ),
-                        AuraMusicGlassMenuItem("Share", Icons.Rounded.Share) {
-                            shareText("$optTitle by $optArtist — https://music.youtube.com/search?q=${android.net.Uri.encode("$optTitle $optArtist")}")
-                        }
-                    )
-                }
-
-                val menuItems = when {
-                    isArtistMenu -> buildList {
-                        if (detailSongs.isNotEmpty()) {
-                            add(
-                                AuraMusicGlassMenuItem(
-                                    label = "Shuffle",
-                                    icon = Icons.Rounded.Shuffle,
-                                    onClick = {
-                                        val shuffled = detailSongs.shuffled()
-                                        requestPlayback(shuffled.first(), shuffled)
-                                    }
-                                )
-                            )
-                        }
-                        add(
-                            AuraMusicGlassMenuItem(
-                                label = if (isArtistLibSaved) "Remove from Library" else "Add to Library",
-                                icon = if (isArtistLibSaved) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-                                selected = isArtistLibSaved,
-                                dividerBefore = detailSongs.isNotEmpty(),
-                                onClick = toggleArtistLibSave
-                            )
-                        )
-                        add(
-                            AuraMusicGlassMenuItem(
-                                label = "Share",
-                                icon = Icons.Rounded.Share,
-                                dividerBefore = true,
-                                onClick = {
-                                    shareText("$optTitle on YouTube Music: https://music.youtube.com/search?q=${android.net.Uri.encode(optTitle)}")
-                                }
-                            )
-                        )
-                    }
-                    isOpenPlaylistHeader || isBrowseCollectionHeader -> buildList {
-                        if (collectionMenuSongs.isNotEmpty()) {
-                            add(
-                                AuraMusicGlassMenuItem(
-                                    label = "Shuffle",
-                                    icon = Icons.Rounded.Shuffle,
-                                    onClick = {
-                                        val shuffled = collectionMenuSongs.shuffled()
-                                        requestPlayback(shuffled.first(), shuffled)
-                                    }
-                                )
-                            )
-                            add(
-                                AuraMusicGlassMenuItem(
-                                    label = dlLabel,
-                                    icon = Icons.Rounded.Download,
-                                    dividerBefore = true,
-                                    onClick = toggleDownloadAction
-                                )
-                            )
-                            add(
-                                AuraMusicGlassMenuItem(
-                                    label = "Add All to Queue",
-                                    icon = Icons.AutoMirrored.Rounded.QueueMusic,
-                                    dividerBefore = true,
-                                    onClick = {
-                                        var added = 0
-                                        collectionMenuSongs.forEach { s ->
-                                            val r = com.aman.auramusic.playback.PlaybackQueueCoordinator.addToQueue(
-                                                com.aman.auramusic.playback.PlaybackQueueCoordinator.createTrack(s)
-                                            )
-                                            if (r is com.aman.auramusic.playback.QueueActionResult.Added) added++
-                                        }
-                                        android.widget.Toast.makeText(
-                                            context,
-                                            if (added > 0) "Added $added tracks to queue" else "Already in queue",
-                                            android.widget.Toast.LENGTH_SHORT
-                                        ).show()
-                                    }
-                                )
-                            )
-                        }
-                        if (!isLibFolderMenu) {
-                            add(
-                                AuraMusicGlassMenuItem(
-                                    label = if (isCollectionSaved) "Remove from Library" else "Add to Library",
-                                    icon = if (isCollectionSaved) Icons.Rounded.Check else Icons.Rounded.Add,
-                                    selected = isCollectionSaved,
-                                    dividerBefore = collectionMenuSongs.isNotEmpty(),
-                                    onClick = toggleCollectionSave
-                                )
-                            )
-                        }
-                        val artistTarget = if (isBrowseCollectionHeader) activeBrowseForMenu?.album?.artist.orEmpty() else ""
-                        if (artistTarget.isNotBlank()) {
-                            add(
-                                AuraMusicGlassMenuItem(
-                                    label = "Go to Artist",
-                                    icon = Icons.Rounded.Person,
-                                    dividerBefore = true,
-                                    onClick = { navigateToArtist(artistTarget) }
-                                )
-                            )
-                        }
-                        add(
-                            AuraMusicGlassMenuItem(
-                                label = "Share",
-                                icon = Icons.Rounded.Share,
-                                dividerBefore = true,
-                                onClick = {
-                                    shareText("$optTitle${if (optArtist.isNotBlank()) " • $optArtist" else ""} — https://music.youtube.com/search?q=${android.net.Uri.encode("$optTitle $optArtist".trim())}")
-                                }
-                            )
-                        )
-                    }
-                    isPlayerQuickMenu -> buildList {
-                        add(
-                            AuraMusicGlassMenuItem(
-                                label = "Add to Playlist",
-                                icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
-                                onClick = { playlistPickerSong = matchedOnline }
-                            )
-                        )
-                        add(
-                            AuraMusicGlassMenuItem(
-                                label = if (sleepTimerLabel != null) "Sleep Timer · $sleepTimerLabel" else "Sleep Timer",
-                                icon = Icons.Rounded.Timer,
-                                selected = sleepTimerLabel != null,
-                                onClick = { showSleepTimerMenu = true }
-                            )
-                        )
-                        if (optArtist.isNotBlank()) {
-                            add(
-                                AuraMusicGlassMenuItem(
-                                    label = "Go to Artist",
-                                    icon = Icons.Rounded.Person,
-                                    onClick = {
-                                        isPlayerExpanded = false
-                                        navigateToArtist(optArtist)
-                                    }
-                                )
-                            )
-                        }
-                        add(
-                            AuraMusicGlassMenuItem(
-                                label = "More options",
-                                icon = Icons.Rounded.MoreHoriz,
-                                dismissOnClick = false,
-                                onClick = { expandPlayerFullMenu = true }
-                            )
-                        )
-                    }
-                    isSongQuickMenu -> buildList {
-                        add(
-                            AuraMusicGlassMenuItem(
-                                label = if (isLiked) "Remove from Favorites" else "Add to Favorites",
-                                icon = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                selected = isLiked,
-                                onClick = toggleLikedAction
-                            )
-                        )
-                        if (!isCollectionTrackMenu) {
-                            add(
-                                AuraMusicGlassMenuItem(
-                                    label = if (isInSongs) "Remove from Songs" else "Add to Songs",
-                                    icon = if (isInSongs) Icons.Rounded.LibraryAddCheck else Icons.Rounded.LibraryAdd,
-                                    selected = isInSongs,
-                                    onClick = toggleInSongsAction
-                                )
-                            )
-                        }
-                        add(
-                            AuraMusicGlassMenuItem(
-                                label = "Play Next",
-                                icon = Icons.AutoMirrored.Rounded.PlaylistPlay,
-                                onClick = { enqueueTrack(true) }
-                            )
-                        )
-                        add(
-                            AuraMusicGlassMenuItem(
-                                label = "Add to Queue",
-                                icon = Icons.AutoMirrored.Rounded.QueueMusic,
-                                onClick = { enqueueTrack(false) }
-                            )
-                        )
-                        add(
-                            AuraMusicGlassMenuItem(
-                                label = "Add to Playlist",
-                                icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
-                                onClick = { playlistPickerSong = matchedOnline }
-                            )
-                        )
-                        add(
-                            AuraMusicGlassMenuItem(
-                                label = dlLabel,
-                                icon = when (dlStatus) {
-                                    com.aman.auramusic.download.DownloadStatus.COMPLETED -> Icons.Rounded.DeleteOutline
-                                    com.aman.auramusic.download.DownloadStatus.FAILED,
-                                    com.aman.auramusic.download.DownloadStatus.FILE_MISSING -> Icons.Rounded.Refresh
-                                    else -> Icons.Rounded.Download
-                                },
-                                destructive = dlStatus == com.aman.auramusic.download.DownloadStatus.COMPLETED,
-                                onClick = toggleDownloadAction
-                            )
-                        )
-                        if (openArtist == null && optArtist.isNotBlank()) {
-                            add(
-                                AuraMusicGlassMenuItem(
-                                    label = "Go to Artist",
-                                    icon = Icons.Rounded.Person,
-                                    onClick = { navigateToArtist(optArtist) }
-                                )
-                            )
-                        }
-                        add(
-                            AuraMusicGlassMenuItem(
-                                label = "Share",
-                                icon = Icons.Rounded.Share,
-                                onClick = {
-                                    shareText("$optTitle by $optArtist — https://music.youtube.com/search?q=${android.net.Uri.encode("$optTitle $optArtist")}")
-                                }
-                            )
-                        )
-                    }
-                    else -> buildList {
-                        if (!isPlayerExpanded) {
-                            add(AuraMusicGlassMenuItem("Play Next", Icons.AutoMirrored.Rounded.PlaylistPlay) { enqueueTrack(true) })
-                            add(AuraMusicGlassMenuItem("Add to Queue", Icons.AutoMirrored.Rounded.QueueMusic) { enqueueTrack(false) })
-                        }
-                        add(
-                            AuraMusicGlassMenuItem(
-                                label = dlLabel,
-                                icon = when (dlStatus) {
-                                    com.aman.auramusic.download.DownloadStatus.COMPLETED -> Icons.Rounded.DeleteOutline
-                                    com.aman.auramusic.download.DownloadStatus.FAILED,
-                                    com.aman.auramusic.download.DownloadStatus.FILE_MISSING -> Icons.Rounded.Refresh
-                                    else -> Icons.Rounded.Download
-                                },
-                                destructive = dlStatus == com.aman.auramusic.download.DownloadStatus.COMPLETED,
-                                dividerBefore = !isPlayerExpanded,
-                                onClick = toggleDownloadAction
-                            )
-                        )
-                        if (openArtist == null) {
-                            add(
-                                AuraMusicGlassMenuItem(
-                                    label = "Go to Artist",
-                                    icon = Icons.Rounded.Person,
-                                    dividerBefore = true,
-                                    onClick = {
-                                        isPlayerExpanded = false
-                                        navigateToArtist(optArtist)
-                                    }
-                                )
-                            )
-                        }
-                        if (isPlayerExpanded) {
-                            add(
-                                AuraMusicGlassMenuItem(
-                                    label = if (sleepTimerLabel != null) "Sleep Timer · $sleepTimerLabel" else "Sleep Timer",
-                                    icon = Icons.Rounded.Bedtime,
-                                    selected = sleepTimerLabel != null,
-                                    dividerBefore = true,
-                                    onClick = { showSleepTimerMenu = true }
-                                )
-                            )
-                        }
-                    }
-                }
-
-                AuraMusicGlassContextMenu(
-                    title = null,
-                    header = if (useAuraMusicQuick) null else menuHeader,
-                    quickActions = quickActions,
-                    items = menuItems,
-                    customContent = if (isPlayerExpanded && expandPlayerFullMenu) {
-                        { ArtworkSelector(squareArtwork, { setSquareArtwork(it); dismissOptions() }, forceDark = true) }
-                    } else null,
-                    forceDark = isPlayerExpanded,
-                    backdrop = if (isPlayerExpanded) playerBackdropState else glassBackdropState,
-                    rightAlignedIcons = false,
-                    showCloseButton = false,
-                    auraMusicQuickStyle = useAuraMusicQuick,
-                    onDismiss = dismissOptions
-                )
-            } else {
-                AppleMusicTrackOptionsSheet(
-                    menuBackdrop = if (isPlayerExpanded) playerBackdropState else glassBackdropState,
-                    title = optTitle,
-                    artist = optArtist,
-                    isInSongs = isInSongs,
-                    isLiked = isLiked,
-                    isDownloaded = isDownloaded,
-                    downloadLabel = dlLabel,
-                    showQueueActions = !isPlayerExpanded,
-                    artworkSelector = null,
-                    showAddToSongs = !(openArtist != null && optArtist == "Artist") && openPlaylist == null,
-                    showGoToArtist = (openArtist == null),
-                    sourceDetail = optionSourceDetail,
-                    sleepTimerLabel = if (isPlayerExpanded) sleepTimerLabel else null,
-                    onSleepTimerClick = if (isPlayerExpanded) ({ showSleepTimerMenu = true }) else null,
-                    onDismiss = dismissOptions,
-                    onPlayNext = { enqueueTrack(true) },
-                    onAddToQueue = { enqueueTrack(false) },
-                    onToggleInSongs = toggleInSongsAction,
-                    onToggleLiked = toggleLikedAction,
-                    onToggleDownload = toggleDownloadAction,
-                    onGoToArtist = {
-                        isPlayerExpanded = false
-                        navigateToArtist(optArtist)
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
+        loopSong?.let { target ->
+            if (isPlayerExpanded && !partyState.connected && currentSong?.id == target.id && currentSong.source == target.source) {
+                SectionRepeatDialog(target, playbackTicks, playbackManager, activeLoop) { loopSong = null }
+            } else LaunchedEffect(target) { loopSong = null }
         }
 
         if (showSleepTimerMenu) {
@@ -3662,6 +3246,635 @@ fun AppleMusicShell(
 }
 
 @Composable
+private fun GlobalTrackOptionsOverlay(
+    optTitle: String,
+    optArtist: String,
+    coroutineScope: kotlinx.coroutines.CoroutineScope,
+    currentSong: OnlineSong?,
+    liveTrendingSongs: List<OnlineSong>,
+    detailSongs: List<OnlineSong>,
+    sectionSongs: List<OnlineSong>,
+    searchResults: List<OnlineSong>,
+    recentSnapshot: List<OnlineSong>,
+    visibleLiked: List<OnlineSong>,
+    visibleLibrary: List<OnlineSong>,
+    deviceOnlineSongs: List<OnlineSong>,
+    searchFallback: suspend (String) -> List<OnlineSong>,
+    device: DeviceLibrary,
+    librarySongs: androidx.compose.runtime.snapshots.SnapshotStateList<OnlineSong>,
+    likedSongs: androidx.compose.runtime.snapshots.SnapshotStateList<OnlineSong>,
+    allDownloads: List<com.aman.auramusic.download.data.DownloadEntity>,
+    downloadCoordinator: com.aman.auramusic.download.DownloadCoordinator,
+    activeBrowseForMenu: AppleBrowse?,
+    isPlayerExpanded: Boolean,
+    openPlaylist: Pair<String, String>?,
+    openArtist: String?,
+    optionsCollectionSongs: List<OnlineSong>,
+    artistPortraitUrl: String?,
+    artistAudience: String?,
+    libraryAlbums: androidx.compose.runtime.snapshots.SnapshotStateList<Pair<String, String>>,
+    libraryPlaylists: androidx.compose.runtime.snapshots.SnapshotStateList<Pair<String, String>>,
+    libraryArtists: androidx.compose.runtime.snapshots.SnapshotStateList<Pair<String, String>>,
+    partyConnected: Boolean,
+    loopLabel: String,
+    squareArtwork: Boolean,
+    playerBackdropState: com.aman.auramusic.ui.theme.engine.GlassBackdropState,
+    glassBackdropState: com.aman.auramusic.ui.theme.engine.GlassBackdropState,
+    downloadLiked: (OnlineSong) -> Unit,
+    requestPlayback: (OnlineSong, List<OnlineSong>) -> Unit,
+    navigateToArtist: (String) -> Unit,
+    onLoop: (OnlineSong) -> Unit,
+    onVisualMode: (VisualMode) -> Unit,
+    onPlaylistPicker: (OnlineSong) -> Unit,
+    onShowSleepTimer: () -> Unit,
+    onCollapsePlayer: () -> Unit,
+    setSquareArtwork: (Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val activeThemeTokens = ThemeProvider.tokens
+        fun matchesOption(song: OnlineSong): Boolean =
+            song.title.equals(optTitle, ignoreCase = true) &&
+                song.artist.equals(optArtist, ignoreCase = true)
+
+        val resolvedOnline = currentSong?.takeIf(::matchesOption)
+            ?: liveTrendingSongs.firstOrNull(::matchesOption)
+            ?: detailSongs.firstOrNull(::matchesOption)
+            ?: sectionSongs.firstOrNull(::matchesOption)
+            ?: searchResults.firstOrNull(::matchesOption)
+            ?: recentSnapshot.firstOrNull(::matchesOption)
+            ?: visibleLiked.firstOrNull(::matchesOption)
+            ?: visibleLibrary.firstOrNull(::matchesOption)
+            ?: deviceOnlineSongs.firstOrNull(::matchesOption)
+            ?: liveTrendingSongs.firstOrNull { it.title.equals(optTitle, ignoreCase = true) }
+            ?: detailSongs.firstOrNull { it.title.equals(optTitle, ignoreCase = true) }
+            ?: searchResults.firstOrNull { it.title.equals(optTitle, ignoreCase = true) }
+
+        val matchedOnline = resolvedOnline ?: OnlineSong(
+            id = "yt_${optTitle}_${optArtist}".hashCode().toString(),
+            title = optTitle,
+            artist = optArtist,
+            artworkUrl = ArtworkSmartCache.get("$optTitle|$optArtist")
+                ?: ArtworkSmartCache.get(optTitle)
+                ?: ""
+        )
+        val optionSourceDetail = when (matchedOnline.source) {
+            AudioSource.LOCAL -> "${matchedOnline.format.ifBlank { "Local" }} • Device Storage"
+            AudioSource.JIOSAAVN -> "JioSaavn • ${matchedOnline.bitrate.ifBlank { "320 kbps" }}"
+            else -> "YouTube Music • ${matchedOnline.format.ifBlank { "Stream" }}"
+        }
+        val enqueueTrack: (Boolean) -> Unit = { playNext ->
+            fun apply(song: OnlineSong) {
+                val qTrack = com.aman.auramusic.playback.PlaybackQueueCoordinator.createTrack(song)
+                val result = if (playNext) {
+                    com.aman.auramusic.playback.PlaybackQueueCoordinator.playNext(qTrack)
+                } else {
+                    com.aman.auramusic.playback.PlaybackQueueCoordinator.addToQueue(qTrack)
+                }
+                val message = when (result) {
+                    is com.aman.auramusic.playback.QueueActionResult.Added -> result.message
+                    is com.aman.auramusic.playback.QueueActionResult.AlreadyQueued -> result.message
+                }
+                android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
+            }
+            if (resolvedOnline != null) {
+                apply(resolvedOnline)
+            } else {
+                coroutineScope.launch {
+                    val first = runCatching {
+                        searchFallback("$optTitle $optArtist".trim())
+                    }.getOrDefault(emptyList()).firstOrNull()
+                    if (first != null) {
+                        apply(first)
+                    } else {
+                        android.widget.Toast.makeText(context, "Could not find track to queue", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+        fun savedIndex(items: List<OnlineSong>) = if (matchedOnline.source == AudioSource.LOCAL) {
+            device.references.indexOf(items, matchedOnline)
+        } else items.indexOfFirst { it.source != AudioSource.LOCAL && it.title == optTitle && it.artist == optArtist }
+        val isInSongs = savedIndex(librarySongs) >= 0
+        val isLiked = savedIndex(likedSongs) >= 0
+        val dlEntity = allDownloads.firstOrNull { it.songId == matchedOnline.id }
+        val dlStatus = dlEntity?.statusEnum() ?: com.aman.auramusic.download.DownloadStatus.NONE
+        val isDownloaded = dlStatus == com.aman.auramusic.download.DownloadStatus.COMPLETED
+                val isBrowseCollectionHeader = !isPlayerExpanded &&
+            activeBrowseForMenu != null &&
+            (activeBrowseForMenu.album != null || activeBrowseForMenu.collection != null) &&
+            optTitle.equals(activeBrowseForMenu.title, ignoreCase = true)
+        val isOpenPlaylistHeader = !isPlayerExpanded &&
+            openPlaylist != null &&
+            optTitle.equals(openPlaylist?.first, ignoreCase = true)
+        val isArtistMenu = !isPlayerExpanded &&
+            openArtist != null &&
+            optTitle.equals(openArtist, ignoreCase = true) &&
+            optArtist.equals("Artist", ignoreCase = true)
+        val isCollectionMenu = (isOpenPlaylistHeader && detailSongs.isNotEmpty()) ||
+            (isBrowseCollectionHeader && optionsCollectionSongs.isNotEmpty())
+        val collectionMenuSongs = when {
+            isBrowseCollectionHeader -> optionsCollectionSongs
+            isOpenPlaylistHeader -> detailSongs
+            else -> emptyList()
+        }
+        val dismissOptions = {
+            onDismiss()
+        }
+        val dlLabel = when {
+            isCollectionMenu -> "Download All (${collectionMenuSongs.size} tracks)"
+            dlStatus == com.aman.auramusic.download.DownloadStatus.NONE -> "Download"
+            dlStatus == com.aman.auramusic.download.DownloadStatus.QUEUED -> "Queued • Cancel"
+            dlStatus == com.aman.auramusic.download.DownloadStatus.DOWNLOADING -> "Downloading ${dlEntity?.progressPercent ?: 0}% • Cancel"
+            dlStatus == com.aman.auramusic.download.DownloadStatus.PAUSED -> "Paused • Resume"
+            dlStatus == com.aman.auramusic.download.DownloadStatus.COMPLETED -> "Downloaded • Delete"
+            dlStatus == com.aman.auramusic.download.DownloadStatus.FAILED -> "Failed • Retry"
+            else -> "File Missing • Retry"
+        }
+        val toggleDownloadAction: () -> Unit = {
+            if (isCollectionMenu) {
+                val batch = collectionMenuSongs.toList()
+                android.widget.Toast.makeText(
+                    context,
+                    "Queueing ${batch.size} tracks in background…",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+                val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+                downloadCoordinator.enqueueAll(batch) { queued, skipped ->
+                    val msg = buildString {
+                        if (queued > 0) append("Queued $queued track${if (queued == 1) "" else "s"}")
+                        if (skipped > 0) {
+                            if (isNotEmpty()) append(" · ")
+                            append("$skipped unavailable")
+                        }
+                    }.ifBlank { "All tracks already downloaded" }
+                    mainHandler.post {
+                        android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
+                    }
+                }
+            } else when (dlStatus) {
+                com.aman.auramusic.download.DownloadStatus.COMPLETED,
+                com.aman.auramusic.download.DownloadStatus.QUEUED,
+                com.aman.auramusic.download.DownloadStatus.DOWNLOADING -> {
+                    downloadCoordinator.cancelAndDelete(matchedOnline.id)
+                    android.widget.Toast.makeText(context, "Removed download", android.widget.Toast.LENGTH_SHORT).show()
+                }
+                com.aman.auramusic.download.DownloadStatus.PAUSED -> {
+                    downloadCoordinator.resumeDownload(matchedOnline.id)
+                }
+                com.aman.auramusic.download.DownloadStatus.FAILED,
+                com.aman.auramusic.download.DownloadStatus.FILE_MISSING -> {
+                    downloadCoordinator.retryDownload(matchedOnline.id)
+                }
+                com.aman.auramusic.download.DownloadStatus.NONE -> {
+                    coroutineScope.launch {
+                        val res = downloadCoordinator.requestDownload(matchedOnline)
+                        val msg = res.getOrElse { it.localizedMessage ?: "Download unavailable" }
+                        android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }
+        val toggleInSongsAction: () -> Unit = {
+            val idx = savedIndex(librarySongs)
+            if (idx >= 0) librarySongs.removeAt(idx) else librarySongs.add(0, matchedOnline)
+        }
+        val toggleLikedAction: () -> Unit = {
+            val idx = savedIndex(likedSongs)
+            if (idx >= 0) likedSongs.removeAt(idx) else { likedSongs.add(0, matchedOnline); downloadLiked(matchedOnline) }
+        }
+        val shareText: (String) -> Unit = { shareBody ->
+            val send = android.content.Intent(android.content.Intent.ACTION_SEND)
+                .setType("text/plain")
+                .putExtra(android.content.Intent.EXTRA_TEXT, shareBody)
+            context.startActivity(android.content.Intent.createChooser(send, "Share $optTitle"))
+        }
+
+        val sleepTimerLabel = rememberSleepTimerLabel()
+
+        if (activeThemeTokens.preset == ThemePreset.APPLE_MUSIC) {
+            val headerArt = when {
+                isArtistMenu -> artistPortraitUrl ?: ArtworkSmartCache.get("artist:$optTitle")
+                isBrowseCollectionHeader -> activeBrowseForMenu?.collection?.artworkUrl?.ifBlank {
+                    activeBrowseForMenu.album?.artworkUrl.orEmpty()
+                } ?: activeBrowseForMenu?.album?.artworkUrl?.ifBlank {
+                    collectionMenuSongs.firstOrNull()?.artworkUrl.orEmpty()
+                }
+                isOpenPlaylistHeader -> ArtworkSmartCache.get("playlist:$optTitle")
+                    ?: collectionMenuSongs.firstOrNull()?.artworkUrl
+                else -> matchedOnline.artworkUrl.ifBlank {
+                    ArtworkSmartCache.get("$optTitle|$optArtist") ?: ArtworkSmartCache.get(optTitle)
+                }
+            }
+            val isAlbumCollection = (isOpenPlaylistHeader || isBrowseCollectionHeader) && (
+                optArtist.contains("Album", ignoreCase = true) ||
+                    optArtist.contains("Single", ignoreCase = true) ||
+                    (isBrowseCollectionHeader && activeBrowseForMenu?.album != null)
+                )
+            val collectionList = if (isAlbumCollection) libraryAlbums else libraryPlaylists
+            val isCollectionSaved = (isOpenPlaylistHeader || isBrowseCollectionHeader) &&
+                collectionList.any { it.first.equals(optTitle, ignoreCase = true) }
+            val toggleCollectionSave: () -> Unit = {
+                val idx = collectionList.indexOfFirst { it.first.equals(optTitle, ignoreCase = true) }
+                if (idx >= 0) {
+                    collectionList.removeAt(idx)
+                } else {
+                    if (!headerArt.isNullOrBlank()) ArtworkSmartCache.put("playlist:$optTitle", headerArt)
+                    collectionList.add(0, optTitle to optArtist.ifBlank { if (isAlbumCollection) "Album" else "Playlist" })
+                }
+            }
+            val isArtistLibSaved = isArtistMenu &&
+                libraryArtists.any { it.first.equals(optTitle, ignoreCase = true) }
+            val toggleArtistLibSave: () -> Unit = {
+                val idx = libraryArtists.indexOfFirst { it.first.equals(optTitle, ignoreCase = true) }
+                if (idx >= 0) libraryArtists.removeAt(idx)
+                else libraryArtists.add(0, optTitle to (artistPortraitUrl ?: ""))
+            }
+            val isLibFolderMenu = isOpenPlaylistHeader &&
+                optTitle in setOf("Liked Songs", "Songs", "Downloaded")
+
+            val menuHeader = AuraMusicGlassMenuHeader(
+                title = optTitle,
+                subtitle = when {
+                    isArtistMenu -> artistAudience?.takeIf {
+                        it.isNotBlank() &&
+                            !it.equals("YouTube Music", true) &&
+                            !it.equals("YouTube Music Artist", true)
+                    } ?: "Artist"
+                    isCollectionMenu -> buildList {
+                        if (optArtist.isNotBlank()) add(optArtist)
+                        add("${collectionMenuSongs.size} tracks")
+                    }.joinToString(" · ")
+                    else -> optArtist
+                },
+                artworkUrl = headerArt,
+                infoRows = if (isArtistMenu || isCollectionMenu) {
+                    emptyList()
+                } else {
+                    buildList {
+                        add("Title" to optTitle)
+                        add("Artist" to optArtist)
+                        if (matchedOnline.album.isNotBlank()) add("Album" to matchedOnline.album)
+                        add("Source" to optionSourceDetail)
+                    }
+                }
+            )
+
+            var expandPlayerFullMenu by remember(optTitle, optArtist, isPlayerExpanded) { mutableStateOf(false) }
+            val isCollectionTrackMenu = !isPlayerExpanded &&
+                !isArtistMenu &&
+                !isOpenPlaylistHeader &&
+                !isBrowseCollectionHeader &&
+                (openPlaylist != null || openArtist != null || (activeBrowseForMenu != null && (activeBrowseForMenu.album != null || activeBrowseForMenu.collection != null)))
+            val isSongQuickMenu = !isPlayerExpanded &&
+                !isArtistMenu &&
+                !isOpenPlaylistHeader &&
+                !isBrowseCollectionHeader
+            val isPlayerQuickMenu = isPlayerExpanded && !expandPlayerFullMenu
+            val useAuraMusicQuick = isPlayerQuickMenu || isSongQuickMenu
+
+            val quickActions = when {
+                isArtistMenu || isOpenPlaylistHeader || isBrowseCollectionHeader || useAuraMusicQuick -> emptyList()
+                else -> listOf(
+                    AuraMusicGlassMenuItem(
+                        label = if (isLiked) "Liked" else "Like",
+                        icon = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                        selected = isLiked,
+                        onClick = toggleLikedAction
+                    ),
+                    AuraMusicGlassMenuItem(
+                        label = if (isInSongs) "In Songs" else "Save",
+                        icon = if (isInSongs) Icons.Rounded.LibraryAddCheck else Icons.Rounded.LibraryAdd,
+                        selected = isInSongs,
+                        onClick = toggleInSongsAction
+                    ),
+                    AuraMusicGlassMenuItem("Share", Icons.Rounded.Share) {
+                        shareText("$optTitle by $optArtist — https://music.youtube.com/search?q=${android.net.Uri.encode("$optTitle $optArtist")}")
+                    }
+                )
+            }
+
+            val menuItems = when {
+                isArtistMenu -> buildList {
+                    if (detailSongs.isNotEmpty()) {
+                        add(
+                            AuraMusicGlassMenuItem(
+                                label = "Shuffle",
+                                icon = Icons.Rounded.Shuffle,
+                                onClick = {
+                                    val shuffled = detailSongs.shuffled()
+                                    requestPlayback(shuffled.first(), shuffled)
+                                }
+                            )
+                        )
+                    }
+                    add(
+                        AuraMusicGlassMenuItem(
+                            label = if (isArtistLibSaved) "Remove from Library" else "Add to Library",
+                            icon = if (isArtistLibSaved) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                            selected = isArtistLibSaved,
+                            dividerBefore = detailSongs.isNotEmpty(),
+                            onClick = toggleArtistLibSave
+                        )
+                    )
+                    add(
+                        AuraMusicGlassMenuItem(
+                            label = "Share",
+                            icon = Icons.Rounded.Share,
+                            dividerBefore = true,
+                            onClick = {
+                                shareText("$optTitle on YouTube Music: https://music.youtube.com/search?q=${android.net.Uri.encode(optTitle)}")
+                            }
+                        )
+                    )
+                }
+                isOpenPlaylistHeader || isBrowseCollectionHeader -> buildList {
+                    if (collectionMenuSongs.isNotEmpty()) {
+                        add(
+                            AuraMusicGlassMenuItem(
+                                label = "Shuffle",
+                                icon = Icons.Rounded.Shuffle,
+                                onClick = {
+                                    val shuffled = collectionMenuSongs.shuffled()
+                                    requestPlayback(shuffled.first(), shuffled)
+                                }
+                            )
+                        )
+                        add(
+                            AuraMusicGlassMenuItem(
+                                label = dlLabel,
+                                icon = Icons.Rounded.Download,
+                                dividerBefore = true,
+                                onClick = toggleDownloadAction
+                            )
+                        )
+                        add(
+                            AuraMusicGlassMenuItem(
+                                label = "Add All to Queue",
+                                icon = Icons.AutoMirrored.Rounded.QueueMusic,
+                                dividerBefore = true,
+                                onClick = {
+                                    var added = 0
+                                    collectionMenuSongs.forEach { s ->
+                                        val r = com.aman.auramusic.playback.PlaybackQueueCoordinator.addToQueue(
+                                            com.aman.auramusic.playback.PlaybackQueueCoordinator.createTrack(s)
+                                        )
+                                        if (r is com.aman.auramusic.playback.QueueActionResult.Added) added++
+                                    }
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        if (added > 0) "Added $added tracks to queue" else "Already in queue",
+                                        android.widget.Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            )
+                        )
+                    }
+                    if (!isLibFolderMenu) {
+                        add(
+                            AuraMusicGlassMenuItem(
+                                label = if (isCollectionSaved) "Remove from Library" else "Add to Library",
+                                icon = if (isCollectionSaved) Icons.Rounded.Check else Icons.Rounded.Add,
+                                selected = isCollectionSaved,
+                                dividerBefore = collectionMenuSongs.isNotEmpty(),
+                                onClick = toggleCollectionSave
+                            )
+                        )
+                    }
+                    val artistTarget = if (isBrowseCollectionHeader) activeBrowseForMenu?.album?.artist.orEmpty() else ""
+                    if (artistTarget.isNotBlank()) {
+                        add(
+                            AuraMusicGlassMenuItem(
+                                label = "Go to Artist",
+                                icon = Icons.Rounded.Person,
+                                dividerBefore = true,
+                                onClick = { navigateToArtist(artistTarget) }
+                            )
+                        )
+                    }
+                    add(
+                        AuraMusicGlassMenuItem(
+                            label = "Share",
+                            icon = Icons.Rounded.Share,
+                            dividerBefore = true,
+                            onClick = {
+                                shareText("$optTitle${if (optArtist.isNotBlank()) " • $optArtist" else ""} — https://music.youtube.com/search?q=${android.net.Uri.encode("$optTitle $optArtist".trim())}")
+                            }
+                        )
+                    )
+                }
+                isPlayerQuickMenu -> buildList {
+                    if (currentSong != null) {
+                        if (!partyConnected) add(AuraMusicGlassMenuItem(loopLabel, Icons.Rounded.Repeat) { currentSong?.let(onLoop) })
+                        add(AuraMusicGlassMenuItem("Ambient Mode", Icons.Rounded.AutoAwesome) { onVisualMode(VisualMode.AMBIENT) })
+                        add(AuraMusicGlassMenuItem("Karaoke Mode", Icons.Rounded.Mic) { onVisualMode(VisualMode.KARAOKE) })
+                        add(AuraMusicGlassMenuItem("Lyrics Studio", Icons.Rounded.FormatQuote) { onVisualMode(VisualMode.CARDS) })
+                    }
+                    add(
+                        AuraMusicGlassMenuItem(
+                            label = "Add to Playlist",
+                            icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                            onClick = { onPlaylistPicker(matchedOnline) }
+                        )
+                    )
+                    add(
+                        AuraMusicGlassMenuItem(
+                            label = if (sleepTimerLabel != null) "Sleep Timer · $sleepTimerLabel" else "Sleep Timer",
+                            icon = Icons.Rounded.Timer,
+                            selected = sleepTimerLabel != null,
+                            onClick = { onShowSleepTimer() }
+                        )
+                    )
+                    if (optArtist.isNotBlank()) {
+                        add(
+                            AuraMusicGlassMenuItem(
+                                label = "Go to Artist",
+                                icon = Icons.Rounded.Person,
+                                onClick = {
+                                    onCollapsePlayer()
+                                    navigateToArtist(optArtist)
+                                }
+                            )
+                        )
+                    }
+                    add(
+                        AuraMusicGlassMenuItem(
+                            label = "More options",
+                            icon = Icons.Rounded.MoreHoriz,
+                            dismissOnClick = false,
+                            onClick = { expandPlayerFullMenu = true }
+                        )
+                    )
+                }
+                isSongQuickMenu -> buildList {
+                    add(
+                        AuraMusicGlassMenuItem(
+                            label = if (isLiked) "Remove from Favorites" else "Add to Favorites",
+                            icon = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                            selected = isLiked,
+                            onClick = toggleLikedAction
+                        )
+                    )
+                    if (!isCollectionTrackMenu) {
+                        add(
+                            AuraMusicGlassMenuItem(
+                                label = if (isInSongs) "Remove from Songs" else "Add to Songs",
+                                icon = if (isInSongs) Icons.Rounded.LibraryAddCheck else Icons.Rounded.LibraryAdd,
+                                selected = isInSongs,
+                                onClick = toggleInSongsAction
+                            )
+                        )
+                    }
+                    add(
+                        AuraMusicGlassMenuItem(
+                            label = "Play Next",
+                            icon = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                            onClick = { enqueueTrack(true) }
+                        )
+                    )
+                    add(
+                        AuraMusicGlassMenuItem(
+                            label = "Add to Queue",
+                            icon = Icons.AutoMirrored.Rounded.QueueMusic,
+                            onClick = { enqueueTrack(false) }
+                        )
+                    )
+                    add(
+                        AuraMusicGlassMenuItem(
+                            label = "Add to Playlist",
+                            icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                            onClick = { onPlaylistPicker(matchedOnline) }
+                        )
+                    )
+                    add(
+                        AuraMusicGlassMenuItem(
+                            label = dlLabel,
+                            icon = when (dlStatus) {
+                                com.aman.auramusic.download.DownloadStatus.COMPLETED -> Icons.Rounded.DeleteOutline
+                                com.aman.auramusic.download.DownloadStatus.FAILED,
+                                com.aman.auramusic.download.DownloadStatus.FILE_MISSING -> Icons.Rounded.Refresh
+                                else -> Icons.Rounded.Download
+                            },
+                            destructive = dlStatus == com.aman.auramusic.download.DownloadStatus.COMPLETED,
+                            onClick = toggleDownloadAction
+                        )
+                    )
+                    if (openArtist == null && optArtist.isNotBlank()) {
+                        add(
+                            AuraMusicGlassMenuItem(
+                                label = "Go to Artist",
+                                icon = Icons.Rounded.Person,
+                                onClick = { navigateToArtist(optArtist) }
+                            )
+                        )
+                    }
+                    add(
+                        AuraMusicGlassMenuItem(
+                            label = "Share",
+                            icon = Icons.Rounded.Share,
+                            onClick = {
+                                shareText("$optTitle by $optArtist — https://music.youtube.com/search?q=${android.net.Uri.encode("$optTitle $optArtist")}")
+                            }
+                        )
+                    )
+                }
+                else -> buildList {
+                    if (!isPlayerExpanded) {
+                        add(AuraMusicGlassMenuItem("Play Next", Icons.AutoMirrored.Rounded.PlaylistPlay) { enqueueTrack(true) })
+                        add(AuraMusicGlassMenuItem("Add to Queue", Icons.AutoMirrored.Rounded.QueueMusic) { enqueueTrack(false) })
+                    }
+                    add(
+                        AuraMusicGlassMenuItem(
+                            label = dlLabel,
+                            icon = when (dlStatus) {
+                                com.aman.auramusic.download.DownloadStatus.COMPLETED -> Icons.Rounded.DeleteOutline
+                                com.aman.auramusic.download.DownloadStatus.FAILED,
+                                com.aman.auramusic.download.DownloadStatus.FILE_MISSING -> Icons.Rounded.Refresh
+                                else -> Icons.Rounded.Download
+                            },
+                            destructive = dlStatus == com.aman.auramusic.download.DownloadStatus.COMPLETED,
+                            dividerBefore = !isPlayerExpanded,
+                            onClick = toggleDownloadAction
+                        )
+                    )
+                    if (openArtist == null) {
+                        add(
+                            AuraMusicGlassMenuItem(
+                                label = "Go to Artist",
+                                icon = Icons.Rounded.Person,
+                                dividerBefore = true,
+                                onClick = {
+                                    onCollapsePlayer()
+                                    navigateToArtist(optArtist)
+                                }
+                            )
+                        )
+                    }
+                    if (isPlayerExpanded) {
+                        add(
+                            AuraMusicGlassMenuItem(
+                                label = if (sleepTimerLabel != null) "Sleep Timer · $sleepTimerLabel" else "Sleep Timer",
+                                icon = Icons.Rounded.Bedtime,
+                                selected = sleepTimerLabel != null,
+                                dividerBefore = true,
+                                onClick = { onShowSleepTimer() }
+                            )
+                        )
+                    }
+                }
+            }
+
+            AuraMusicGlassContextMenu(
+                title = null,
+                header = if (useAuraMusicQuick) null else menuHeader,
+                quickActions = quickActions,
+                items = menuItems,
+                customContent = if (isPlayerExpanded && expandPlayerFullMenu) {
+                    { ArtworkSelector(squareArtwork, { setSquareArtwork(it); dismissOptions() }, forceDark = true) }
+                } else null,
+                forceDark = isPlayerExpanded,
+                backdrop = if (isPlayerExpanded) playerBackdropState else glassBackdropState,
+                rightAlignedIcons = false,
+                showCloseButton = false,
+                auraMusicQuickStyle = useAuraMusicQuick,
+                onDismiss = dismissOptions
+            )
+        } else {
+            AppleMusicTrackOptionsSheet(
+                menuBackdrop = if (isPlayerExpanded) playerBackdropState else glassBackdropState,
+                title = optTitle,
+                artist = optArtist,
+                isInSongs = isInSongs,
+                isLiked = isLiked,
+                isDownloaded = isDownloaded,
+                downloadLabel = dlLabel,
+                showQueueActions = !isPlayerExpanded,
+                artworkSelector = null,
+                showAddToSongs = !(openArtist != null && optArtist == "Artist") && openPlaylist == null,
+                showGoToArtist = (openArtist == null),
+                sourceDetail = optionSourceDetail,
+                sleepTimerLabel = if (isPlayerExpanded) sleepTimerLabel else null,
+                onSleepTimerClick = if (isPlayerExpanded) ({ onShowSleepTimer() }) else null,
+                loopLabel = loopLabel,
+                onLoop = if (isPlayerExpanded && currentSong != null && !partyConnected) ({ currentSong?.let(onLoop) }) else null,
+                onAmbient = if (isPlayerExpanded && currentSong != null) ({ onVisualMode(VisualMode.AMBIENT) }) else null,
+                onLyricCards = if (isPlayerExpanded && currentSong != null) ({ onVisualMode(VisualMode.CARDS) }) else null,
+                onDismiss = dismissOptions,
+                onPlayNext = { enqueueTrack(true) },
+                onAddToQueue = { enqueueTrack(false) },
+                onToggleInSongs = toggleInSongsAction,
+                onToggleLiked = toggleLikedAction,
+                onToggleDownload = toggleDownloadAction,
+                onGoToArtist = {
+                    onCollapsePlayer()
+                    navigateToArtist(optArtist)
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+}
+
+@Composable
 private fun PlaylistPickerOverlay(
     targetSong: OnlineSong,
     libraryPlaylists: androidx.compose.runtime.snapshots.SnapshotStateList<Pair<String, String>>,
@@ -3684,8 +3897,8 @@ private fun PlaylistPickerOverlay(
                     label = plName,
                     icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
                     dividerBefore = idx == 0,
-                    onClick = {
-                        val existing = AppleMusicLibraryStore.loadSongs(context, "custom_playlist_$plName")
+                    onClick = addSong@{
+                        val existing = AppleMusicLibraryStore.loadPlaylistForEdit(context, plName) ?: return@addSong
                         if (existing.any { it.id == targetSong.id || (it.title.equals(targetSong.title, true) && it.artist.equals(targetSong.artist, true)) }) {
                             android.widget.Toast.makeText(context, "Already in $plName", android.widget.Toast.LENGTH_SHORT).show()
                         } else {
@@ -3734,9 +3947,9 @@ private fun NewPlaylistPromptDialog(
         confirmButton = {
             androidx.compose.material3.TextButton(
                 enabled = name.trim().isNotEmpty(),
-                onClick = {
+                onClick = createPlaylist@{
                     val finalName = name.trim()
-                    val existing = AppleMusicLibraryStore.loadSongs(context, "custom_playlist_$finalName")
+                    val existing = AppleMusicLibraryStore.loadPlaylistForEdit(context, finalName) ?: return@createPlaylist
                     val updated = listOf(targetSong) + existing.filterNot { it.id == targetSong.id }
                     AppleMusicLibraryStore.saveSongs(context, "custom_playlist_$finalName", updated)
                     if (targetSong.artworkUrl.isNotBlank()) {
@@ -3886,18 +4099,10 @@ private fun LibraryCategoryContent(
             onImportLink = onImportLink
         )
         "Artists" -> {
-            val allArtists = if (localOnlyMode) {
-                offlineData.artists.map { it.name to "${it.songs.size} songs" }
-            } else {
-                val extractedArtists = (deviceOnlineSongs + librarySongs + likedSongs)
-                    .flatMap { s ->
-                        s.artist.split(",", "&", "feat.", "Feat.", "ft.", "Ft.")
-                            .map { it.trim() }
-                    }
-                    .filter { it.isNotBlank() && !it.equals("Unknown Artist", ignoreCase = true) && !it.equals("Artist", ignoreCase = true) }
-                    .map { it to "Library Artist" }
-                (libraryArtists + extractedArtists)
-                    .distinctBy { it.first.lowercase() }
+            val savedArtists = libraryArtists.toList()
+            val allArtists = remember(localOnlyMode, offlineData, savedArtists, deviceOnlineSongs, librarySongs, likedSongs) {
+                if (localOnlyMode) offlineData.artists.map { it.name to "${it.songs.size} songs" }
+                else libraryArtistRows(savedArtists, deviceOnlineSongs, librarySongs, likedSongs)
             }
             LibraryCollectionPage(
                 title = "Artists",
@@ -3911,6 +4116,8 @@ private fun LibraryCategoryContent(
             )
         }
         "Downloaded" -> {
+            val dlContext = LocalContext.current
+            val downloadPriority by downloadCoordinator.priorityOrder.collectAsStateWithLifecycle()
             AuraDownloadsPage(
                 downloads = allDownloads,
                 safDirectoryUri = safDownloadUri,
@@ -3944,12 +4151,30 @@ private fun LibraryCategoryContent(
                 onPickSafDirectory = { uri ->
                     downloadCoordinator.setSafDownloadDirectory(uri)
                     onSafUriChanged(downloadCoordinator.getSafDownloadDirectory())
+                },
+                safDisplayName = remember(safDownloadUri) { downloadCoordinator.getSafDisplayName() },
+                safWritable = remember(safDownloadUri) { downloadCoordinator.isSafWritable() },
+                priorityOrder = downloadPriority,
+                onMoveToFront = { downloadCoordinator.moveToFront(it) },
+                onMoveUp = { downloadCoordinator.moveUp(it) },
+                onMoveDown = { downloadCoordinator.moveDown(it) },
+                onVerifyFiles = {
+                    val appContext = dlContext.applicationContext
+                    downloadCoordinator.verifyAndRepairDownloads { missingOrCorrupt, orphansRemoved, bytesFreed ->
+                        val summary = when {
+                            missingOrCorrupt == 0 && orphansRemoved == 0 -> "All downloads verified"
+                            else -> "Flagged $missingOrCorrupt file(s) · Cleaned $orphansRemoved partial(s) (${com.aman.auramusic.download.formatDownloadBytes(bytesFreed)})"
+                        }
+                        android.os.Handler(android.os.Looper.getMainLooper()).post {
+                            android.widget.Toast.makeText(appContext, summary, android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    }
                 }
             )
         }
         else -> {
             val catSongs = when (category) {
-                "Songs" -> if (localOnlyMode) offlineData.allTracks else librarySongs.toList()
+                "Songs" -> if (localOnlyMode) offlineData.allTracks else librarySongs
                 else -> emptyList()
             }
             PlaylistDetailPage(
@@ -3976,6 +4201,9 @@ private fun rememberPlayerMorphMenuItems(
     onToggleFavorite: () -> Unit,
     onAddToPlaylist: (OnlineSong) -> Unit,
     onOpenSleepTimer: () -> Unit,
+    loopLabel: String,
+    onLoop: (() -> Unit)?,
+    onVisual: (VisualMode) -> Unit,
     onGoToArtist: (String) -> Unit
 ): List<MorphingGlassMenuItem> {
     val context = LocalContext.current
@@ -4010,6 +4238,10 @@ private fun rememberPlayerMorphMenuItems(
             )
         )
         if (activeSong != null) {
+            if (onLoop != null) add(MorphingGlassMenuItem(label = loopLabel, icon = Icons.Rounded.Repeat, onClick = onLoop))
+            add(MorphingGlassMenuItem(label = "Ambient Mode", icon = Icons.Rounded.AutoAwesome, onClick = { onVisual(VisualMode.AMBIENT) }))
+            add(MorphingGlassMenuItem(label = "Karaoke Mode", icon = Icons.Rounded.Mic, onClick = { onVisual(VisualMode.KARAOKE) }))
+            add(MorphingGlassMenuItem(label = "Lyrics Studio", icon = Icons.Rounded.FormatQuote, onClick = { onVisual(VisualMode.CARDS) }))
             add(
                 MorphingGlassMenuItem(
                     label = "Add to Playlist",

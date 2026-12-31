@@ -1,5 +1,6 @@
 package com.aman.auramusic.online.network.repository
 
+import com.aman.auramusic.util.BoundedCache
 import android.util.LruCache
 import com.aman.auramusic.online.model.AudioSource
 import com.aman.auramusic.online.model.OnlinePlaylist
@@ -509,8 +510,8 @@ class YouTubeArtistRepositoryImpl @Inject constructor(
         private val artistCatalogueCache = LruCache<String, ArtistCatalogue>(100)
         private val artistSearchCache = LruCache<String, List<YouTubeArtist>>(50)
 
-        private val artistPortraitCache = java.util.concurrent.ConcurrentHashMap<String, String>()
-        private val artistAudienceCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+        private val artistPortraitCache = BoundedCache<String, String>(256)
+        private val artistAudienceCache = BoundedCache<String, String>(256)
 
         fun getCachedPortrait(artistName: String): String? {
             val clean = artistName.trim().lowercase()

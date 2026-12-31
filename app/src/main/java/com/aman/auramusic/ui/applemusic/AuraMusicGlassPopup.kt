@@ -174,6 +174,12 @@ internal fun AuraMusicGlassPopup(
                         Text(track.title, color = muted, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                     HorizontalDivider(color = hairline)
+                    track.availabilitySong?.let { song ->
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Availability", color = muted, fontSize = 14.5.sp)
+                            Text(rememberTrackAvailability(song), color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
+                        }
+                    }
                     val specs = track.qualityDetail.split('•').map { it.trim() }.filter { it.isNotEmpty() }
                     specs.forEachIndexed { index, value ->
                         Row(
@@ -615,10 +621,13 @@ internal fun AuraMusicGlassContextMenu(
                 }
 
                 displayedItems.forEachIndexed { index, item ->
-                    if (!auraMusicQuickStyle && item.dividerBefore && index > 0) {
+                    if (item.dividerBefore && index > 0) {
                         HorizontalDivider(
                             color = hairline,
-                            modifier = Modifier.padding(vertical = 4.dp)
+                            modifier = Modifier.padding(
+                                horizontal = if (auraMusicQuickStyle) 22.dp else 16.dp,
+                                vertical = 4.dp
+                            )
                         )
                     }
                     val tint = when {
@@ -629,7 +638,7 @@ internal fun AuraMusicGlassContextMenu(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = if (auraMusicQuickStyle) 42.dp else 44.dp)
+                            .heightIn(min = 48.dp)
                             .clickable {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 if (item.dismissOnClick) onDismiss()

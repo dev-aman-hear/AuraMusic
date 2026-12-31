@@ -34,6 +34,40 @@ class DownloadFileManager(private val context: Context) {
         return File(partDir, "${sanitizeId(songId)}.audio.part")
     }
 
+    fun listPartFiles(): List<File> {
+        val partDir = File(context.cacheDir, "download_parts")
+        if (!partDir.exists()) return emptyList()
+        return partDir.listFiles()
+            ?.filter { it.isFile && it.name.endsWith(".audio.part") }
+            ?.sortedBy { it.name }
+            .orEmpty()
+    }
+
+    fun getPartDirUsage(): Pair<Int, Long> {
+        val files = listPartFiles()
+        val totalBytes = files.sumOf { runCatching { it.length() }.getOrDefault(0L) }
+        return files.size to totalBytes
+    }
+
+    fun cleanupOrphanedPartFiles(keepSongIds: Set<String>): Pair<Int, Long> {
+        val files = listPartFiles()
+        if (files.isEmpty()) return 0 to 0L
+        val activeSanitizedIds = keepSongIds.map { sanitizeId(it) }.toSet()
+        val byName = files.associateBy { it.name }
+        val classification = classifyPartFiles(files.map { it.name }, activeSanitizedIds)
+        var deletedCount = 0
+        var bytesFreed = 0L
+        for (name in classification.orphaned) {
+            val file = byName[name] ?: continue
+            val size = runCatching { file.length() }.getOrDefault(0L)
+            if (runCatching { file.delete() }.getOrDefault(false)) {
+                deletedCount++
+                bytesFreed += size
+            }
+        }
+        return deletedCount to bytesFreed
+    }
+
     fun deletePartFile(songId: String) {
         runCatching { getPartFile(songId).delete() }
     }
@@ -57,6 +91,37 @@ class DownloadFileManager(private val context: Context) {
         return runCatching { Uri.parse(raw) }.getOrNull()
     }
 
+    fun getSafDisplayName(): String? {
+        val safUri = getSafDirectoryUri() ?: return null
+        val treeName = try {
+            DocumentFile.fromTreeUri(context, safUri)?.name?.takeIf { it.isNotBlank() }
+        } catch (_: SecurityException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+        if (treeName != null) return treeName
+        return try {
+            safUri.lastPathSegment?.takeIf { it.isNotBlank() }
+        } catch (_: SecurityException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+    }
+
+    fun isSafWritable(): Boolean {
+        val safUri = getSafDirectoryUri() ?: return false
+        return try {
+            val tree = DocumentFile.fromTreeUri(context, safUri)
+            tree != null && tree.exists() && tree.canWrite()
+        } catch (_: SecurityException) {
+            false
+        } catch (_: IllegalArgumentException) {
+            false
+        }
+    }
+
     fun buildSafeFilename(artist: String, title: String, songId: String, extension: String): String {
         val cleanArtist = sanitizeSegment(artist.ifBlank { "Unknown Artist" }, 40)
         val cleanTitle = sanitizeSegment(title.ifBlank { "Unknown Track" }, 60)
@@ -69,7 +134,12 @@ class DownloadFileManager(private val context: Context) {
      * Verifies a downloaded .part file is non-empty, matches expected length (if known),
      * has a valid audio signature (not HTML/JSON/text), and can be parsed by MediaMetadataRetriever.
      */
-    fun verifyDownloadedFile(partFile: File, expectedContentLength: Long, fallbackMimeType: String): Result<VerifiedMediaInfo> {
+    fun verifyDownloadedFile(
+        partFile: File,
+        expectedContentLength: Long,
+        fallbackMimeType: String,
+        exactLength: Boolean = false
+    ): Result<VerifiedMediaInfo> {
         if (!partFile.exists() || !partFile.isFile) {
             return Result.failure(IllegalStateException("Downloaded temp file does not exist."))
         }
@@ -77,8 +147,13 @@ class DownloadFileManager(private val context: Context) {
         if (size <= 0L) {
             return Result.failure(IllegalStateException("Downloaded file is empty (0 bytes)."))
         }
-        if (expectedContentLength > 0L && size < expectedContentLength) {
-            return Result.failure(IllegalStateException("Incomplete download ($size / $expectedContentLength bytes)."))
+        if (expectedContentLength > 0L) {
+            if (exactLength && size != expectedContentLength) {
+                return Result.failure(IllegalStateException("Downloaded size mismatch ($size / $expectedContentLength bytes)."))
+            }
+            if (!exactLength && size < expectedContentLength) {
+                return Result.failure(IllegalStateException("Incomplete download ($size / $expectedContentLength bytes)."))
+            }
         }
         if (!hasValidAudioSignature(partFile)) {
             return Result.failure(IllegalStateException("Downloaded content is not a valid audio file (e.g. HTML/JSON error page)."))
@@ -120,10 +195,16 @@ class DownloadFileManager(private val context: Context) {
         val fileName = buildSafeFilename(artist, title, songId, extension)
         val safUri = getSafDirectoryUri()
         if (safUri != null) {
-            val tree = DocumentFile.fromTreeUri(context, safUri)
+            val tree = try {
+                DocumentFile.fromTreeUri(context, safUri)
+            } catch (_: SecurityException) {
+                null
+            } catch (_: IllegalArgumentException) {
+                null
+            }
             if (tree != null && tree.canWrite()) {
-                tree.findFile(fileName)?.delete()
-                val doc = tree.createFile(mimeType.ifBlank { "audio/mp4" }, fileName)
+                val existingDoc = runCatching { tree.findFile(fileName) }.getOrNull()
+                val doc = runCatching { tree.createFile(mimeType.ifBlank { "audio/mp4" }, fileName) }.getOrNull()
                 if (doc != null) {
                     val copied = runCatching {
                         context.contentResolver.openOutputStream(doc.uri)?.use { out ->
@@ -131,20 +212,34 @@ class DownloadFileManager(private val context: Context) {
                         } ?: error("Cannot open SAF output stream")
                     }
                     if (copied.isSuccess) {
+                        if (existingDoc != null && existingDoc.uri != doc.uri) {
+                            runCatching { existingDoc.delete() }
+                            runCatching { doc.renameTo(fileName) }
+                        }
                         partFile.delete()
                         return Result.success(doc.uri.toString())
+                    } else {
+                        runCatching { doc.delete() }
                     }
                 }
             }
         }
 
         val destDir = getDefaultDownloadDir()
-        var destFile = File(destDir, fileName)
+        val destFile = File(destDir, fileName)
         if (destFile.exists()) destFile.delete()
         val moved = partFile.renameTo(destFile)
         if (!moved) {
-            partFile.inputStream().use { input ->
-                destFile.outputStream().use { output -> input.copyTo(output) }
+            val copied = runCatching {
+                partFile.inputStream().use { input ->
+                    destFile.outputStream().use { output -> input.copyTo(output) }
+                }
+            }
+            if (copied.isFailure) {
+                runCatching { destFile.delete() }
+                return Result.failure(
+                    copied.exceptionOrNull() ?: IllegalStateException("Failed to copy downloaded file to destination.")
+                )
             }
             partFile.delete()
         }
@@ -156,11 +251,39 @@ class DownloadFileManager(private val context: Context) {
         if (path.isBlank()) return false
         return if (path.startsWith("content://")) {
             val uri = runCatching { Uri.parse(path) }.getOrNull() ?: return false
-            val doc = DocumentFile.fromSingleUri(context, uri)
-            doc != null && doc.exists() && doc.canRead()
+            try {
+                val doc = DocumentFile.fromSingleUri(context, uri)
+                doc != null && doc.exists() && doc.canRead()
+            } catch (_: SecurityException) {
+                false
+            } catch (_: IllegalArgumentException) {
+                false
+            }
         } else {
             val file = File(path)
             file.exists() && file.isFile && file.canRead() && file.length() > 0L
+        }
+    }
+
+    fun isLocalFileReadableAndValid(entity: DownloadEntity): Boolean {
+        val path = entity.localPathOrUri
+        if (path.isBlank()) return false
+        return if (path.startsWith("content://")) {
+            val uri = runCatching { Uri.parse(path) }.getOrNull() ?: return false
+            try {
+                context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
+                    if (afd.length == 0L) return false
+                    val header = ByteArray(16)
+                    val read = afd.createInputStream().use { it.read(header) }
+                    hasValidAudioSignature(header, read)
+                } ?: false
+            } catch (_: Exception) {
+                false
+            }
+        } else {
+            val file = File(path)
+            file.exists() && file.isFile && file.canRead() && file.length() > 0L &&
+                hasValidAudioSignature(file)
         }
     }
 
@@ -179,7 +302,13 @@ class DownloadFileManager(private val context: Context) {
         if (path.isBlank()) return true
         return if (path.startsWith("content://")) {
             val uri = runCatching { Uri.parse(path) }.getOrNull() ?: return false
-            DocumentFile.fromSingleUri(context, uri)?.delete() ?: false
+            try {
+                DocumentFile.fromSingleUri(context, uri)?.delete() ?: false
+            } catch (_: SecurityException) {
+                false
+            } catch (_: IllegalArgumentException) {
+                false
+            }
         } else {
             val file = File(path)
             if (!file.exists()) true else file.delete()
@@ -202,15 +331,20 @@ class DownloadFileManager(private val context: Context) {
             val read = runCatching {
                 FileInputStream(file).use { it.read(header) }
             }.getOrDefault(0)
-            if (read < 4) return false
+            return hasValidAudioSignature(header, read)
+        }
 
-            val textPrefix = String(header, 0, minOf(read, 16), Charsets.US_ASCII).trimStart()
+        fun hasValidAudioSignature(header: ByteArray, read: Int): Boolean {
+            if (read < 4 || header.size < 4) return false
+            val count = minOf(read, header.size, 16)
+
+            val textPrefix = String(header, 0, count, Charsets.US_ASCII).trimStart()
             if (textPrefix.startsWith("<") || textPrefix.startsWith("{") || textPrefix.startsWith("[")) {
                 return false
             }
 
             // MP4 / M4A: ....ftyp
-            if (read >= 8 && header[4] == 'f'.code.toByte() && header[5] == 't'.code.toByte() &&
+            if (count >= 8 && header[4] == 'f'.code.toByte() && header[5] == 't'.code.toByte() &&
                 header[6] == 'y'.code.toByte() && header[7] == 'p'.code.toByte()
             ) return true
 

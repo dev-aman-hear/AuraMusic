@@ -1,5 +1,6 @@
 package com.aman.auramusic.ui.components
 
+import android.animation.ValueAnimator
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -32,7 +33,7 @@ object AuraShimmerDefaults {
 
 @Composable
 fun rememberAuraShimmerProgress(active: Boolean = true): State<Float>? {
-    if (!active) return null
+    if (!active || !ValueAnimator.areAnimatorsEnabled()) return null
     val transition = rememberInfiniteTransition(label = "aura-shimmer")
     return transition.animateFloat(
         initialValue = 0f,
@@ -69,7 +70,10 @@ fun Modifier.auraShimmerSweep(
 fun Modifier.auraShimmer(
     active: Boolean = true,
     accent: Color? = null
-): Modifier = auraShimmerSweep(rememberAuraShimmerProgress(active), accent)
+): Modifier {
+    val effectiveAccent = accent ?: AuraTheme.tokens.primaryText
+    return auraShimmerSweep(rememberAuraShimmerProgress(active), effectiveAccent)
+}
 
 @Composable
 fun AuraSkeletonBlock(
@@ -80,13 +84,14 @@ fun AuraSkeletonBlock(
     accent: Color? = null,
     progress: State<Float>? = rememberAuraShimmerProgress()
 ) {
-    val base = remember(accent) { accent?.copy(alpha = 0.07f) ?: AuraShimmerDefaults.Base }
+    val effectiveAccent = accent ?: AuraTheme.tokens.primaryText
+    val base = remember(effectiveAccent) { effectiveAccent.copy(alpha = 0.08f) }
     Box(
         modifier = modifier
             .width(width)
             .height(height)
             .clip(shape)
             .background(base)
-            .auraShimmerSweep(progress, accent)
+            .auraShimmerSweep(progress, effectiveAccent)
     )
 }

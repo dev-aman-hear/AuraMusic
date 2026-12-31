@@ -1,4 +1,25 @@
 <resources>
     <string name="app_name">Aura Music</string>
     <string name="playback_channel_name">Music Playback</string>
+    <string name="widget_label">Now Playing</string>
+    <string name="widget_description">Control Aura Music playback from your home screen.</string>
+    <string name="widget_idle_title">Not Playing</string>
+    <string name="widget_idle_subtitle">Tap to open Aura Music</string>
+    <string name="widget_status_playing">Now Playing</string>
+    <string name="widget_status_paused">Paused</string>
+    <string name="widget_status_ready">Ready</string>
+    <string name="widget_artwork_desc">Album artwork</string>
+    <string name="widget_action_previous">Previous track</string>
+    <string name="widget_action_play">Play</string>
+    <string name="widget_action_pause">Pause</string>
+    <string name="widget_action_next">Next track</string>
+    <string name="widget_resuming">Resuming playback…</string>
+    <string name="shortcut_search_short">Search</string>
+    <string name="shortcut_search_long">Search Music</string>
+    <string name="shortcut_library_short">Library</string>
+    <string name="shortcut_library_long">Open Library</string>
+    <string name="shortcut_liked_short">Liked</string>
+    <string name="shortcut_liked_long">Liked Songs</string>
+    <string name="shortcut_resume_short">Resume</string>
+    <string name="shortcut_resume_long">Resume Playback</string>
 </resources>
