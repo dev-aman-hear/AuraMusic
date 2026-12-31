@@ -1,6 +1,8 @@
 package com.aman.auramusic.online.player
 
+import android.app.ActivityManager
 import android.content.Context
+import android.os.StatFs
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
@@ -14,6 +16,7 @@ import androidx.media3.datasource.cache.SimpleCache
 import com.aman.auramusic.online.model.OnlineSong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
@@ -25,23 +28,92 @@ import java.io.File
  */
 @OptIn(UnstableApi::class)
 object CacheManager {
-    private const val DEFAULT_MAX_CACHE_SIZE_BYTES = 512L * 1024L * 1024L // 512 MB
+    private val CACHE_LIMIT_OPTIONS_MB = listOf(64, 128, 256, 384)
+    private const val MIN_CACHE_SIZE_BYTES = 64L * 1024L * 1024L
+    private const val MAX_CACHE_SIZE_BYTES = 384L * 1024L * 1024L
+    private const val LOW_RAM_CAP_BYTES = 160L * 1024L * 1024L
+    private const val DEFAULT_PRELOAD_USER_AGENT = "AuraMusic/1.1 (Android)"
     private var simpleCache: SimpleCache? = null
+    private var startupMaxBytes: Long = MAX_CACHE_SIZE_BYTES
+    private val fallbackPreloadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private fun computeDiskSafeMaxBytes(context: Context, cacheDir: File): Long {
+        val usableBytes = runCatching {
+            val target = if (cacheDir.exists()) cacheDir else context.cacheDir
+            StatFs(target.absolutePath).availableBytes
+        }.getOrDefault(MAX_CACHE_SIZE_BYTES * 8L)
+        val rawCap = (usableBytes / 8L).coerceIn(MIN_CACHE_SIZE_BYTES, MAX_CACHE_SIZE_BYTES)
+        val isLowRam = runCatching {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            am?.isLowRamDevice == true
+        }.getOrDefault(false)
+        return if (isLowRam) rawCap.coerceAtMost(LOW_RAM_CAP_BYTES) else rawCap
+    }
+
+    private fun computeAdaptiveMaxCacheBytes(context: Context, cacheDir: File): Long {
+        val rawCap = computeDiskSafeMaxBytes(context, cacheDir)
+        val limit = context.getSharedPreferences("aura_download_storage", Context.MODE_PRIVATE).getInt("cacheMb", 0)
+        return if (limit in CACHE_LIMIT_OPTIONS_MB) minOf(rawCap, limit * 1024L * 1024L) else rawCap
+    }
+
+    @Synchronized
+    fun activeLimitBytes(context: Context): Long {
+        val cacheDir = File(context.cacheDir, "online_audio_cache")
+        val target = computeAdaptiveMaxCacheBytes(context, cacheDir)
+        return if (simpleCache != null) minOf(startupMaxBytes, target) else target
+    }
+
+    @Synchronized
+    fun applyCacheLimit(context: Context): Long {
+        val cacheDir = File(context.cacheDir, "online_audio_cache")
+        val target = computeAdaptiveMaxCacheBytes(context, cacheDir)
+        val cache = simpleCache ?: return 0L
+        return trimCacheToBytes(cache, minOf(startupMaxBytes, target))
+    }
+
+    private fun trimCacheToBytes(cache: SimpleCache, maxBytes: Long): Long {
+        var used = runCatching { cache.cacheSpace }.getOrDefault(0L)
+        if (used <= maxBytes) return 0L
+        val entries = getCachedEntriesFrom(cache).sortedBy { it.lastModifiedMs }
+        var freed = 0L
+        for (entry in entries) {
+            if (used <= maxBytes) break
+            val before = used
+            runCatching { cache.removeResource(entry.key) }
+            val after = runCatching { cache.cacheSpace }.getOrDefault(before)
+            val removed = (before - after).coerceAtLeast(0L)
+            freed += removed
+            used = after
+        }
+        return freed
+    }
 
     @Synchronized
     fun getCache(context: Context): SimpleCache {
         if (simpleCache == null) {
             val cacheDir = File(context.cacheDir, "online_audio_cache")
-            val evictor = LeastRecentlyUsedCacheEvictor(DEFAULT_MAX_CACHE_SIZE_BYTES)
+            startupMaxBytes = computeDiskSafeMaxBytes(context, cacheDir)
+            val userCap = computeAdaptiveMaxCacheBytes(context, cacheDir)
+            val evictor = LeastRecentlyUsedCacheEvictor(startupMaxBytes)
             val databaseProvider = StandaloneDatabaseProvider(context)
-            simpleCache = SimpleCache(cacheDir, evictor, databaseProvider)
+            simpleCache = try {
+                SimpleCache(cacheDir, evictor, databaseProvider)
+            } catch (e: Exception) {
+                Log.w("CacheManager", "Recovering corrupted audio cache", e)
+                runCatching { cacheDir.deleteRecursively() }
+                cacheDir.mkdirs()
+                SimpleCache(cacheDir, evictor, databaseProvider)
+            }
+            if (userCap < startupMaxBytes) {
+                trimCacheToBytes(simpleCache!!, userCap)
+            }
         }
         return simpleCache!!
     }
 
     fun buildCacheDataSourceFactory(
         context: Context,
-        httpDataSourceFactory: DefaultHttpDataSource.Factory
+        httpDataSourceFactory: DataSource.Factory
     ): DataSource.Factory {
         return try {
             val cache = getCache(context)
@@ -78,6 +150,31 @@ object CacheManager {
         }
     }
 
+    data class CachedAudioEntry(
+        val key: String,
+        val sizeBytes: Long,
+        val lastModifiedMs: Long
+    )
+
+    private fun getCachedEntriesFrom(cache: SimpleCache): List<CachedAudioEntry> =
+        cache.keys.map { key ->
+            val spans = runCatching { cache.getCachedSpans(key) }.getOrDefault(emptySet())
+            val size = spans.sumOf { it.length.coerceAtLeast(0L) }
+            val updated = spans.maxOfOrNull { it.lastTouchTimestamp } ?: 0L
+            CachedAudioEntry(key = key, sizeBytes = size, lastModifiedMs = updated)
+        }.sortedByDescending { it.lastModifiedMs }
+
+    fun getCachedEntries(context: Context): List<CachedAudioEntry> = try {
+        getCachedEntriesFrom(getCache(context))
+    } catch (_: Exception) {
+        emptyList()
+    }
+
+    @Synchronized
+    fun removeCacheKey(context: Context, key: String) {
+        runCatching { getCache(context).removeResource(key) }
+    }
+
     @Synchronized
     fun clearCache(context: Context) {
         try {
@@ -100,11 +197,16 @@ object CacheManager {
      * so sequential track advancement starts with zero buffering latency.
      * Returns the active Coroutine Job for lifecycle cancellation when queue shifts.
      */
-    fun preloadUpcomingTrack(context: Context, song: OnlineSong): kotlinx.coroutines.Job? {
+    fun preloadUpcomingTrack(
+        context: Context,
+        song: OnlineSong,
+        scope: CoroutineScope = fallbackPreloadScope,
+        userAgent: String = DEFAULT_PRELOAD_USER_AGENT
+    ): kotlinx.coroutines.Job? {
         val streamUrl = song.streamUrl
         if (streamUrl.isBlank() || !streamUrl.startsWith("http")) return null
 
-        return CoroutineScope(Dispatchers.IO).launch {
+        return scope.launch(Dispatchers.IO) {
             var cacheDataSource: CacheDataSource? = null
             try {
                 val cache = getCache(context)
@@ -113,7 +215,10 @@ object CacheManager {
                     .setUri(uri)
                     .setLength(1024L * 1024L) // 1MB initial pre-buffer
                     .build()
-                val upstream = DefaultHttpDataSource.Factory().createDataSource()
+                val upstream = DefaultHttpDataSource.Factory()
+                    .setUserAgent(userAgent)
+                    .setAllowCrossProtocolRedirects(true)
+                    .createDataSource()
                 cacheDataSource = CacheDataSource(cache, upstream)
                 val buffer = ByteArray(32 * 1024)
                 cacheDataSource.open(dataSpec)
@@ -130,6 +235,7 @@ object CacheManager {
                 }
             } finally {
                 runCatching { cacheDataSource?.close() }
+                applyCacheLimit(context)
             }
         }
     }

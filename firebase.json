@@ -1,0 +1,10 @@
+{
+  "auth": {
+    "providers": {
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "Aura Music",
+        "supportEmail": "dev.aman.hear@gmail.com"
+      }
+    }
+  }
+}

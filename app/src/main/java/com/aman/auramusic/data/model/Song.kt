@@ -12,5 +12,13 @@ data class Song(
     val artworkUri: String?,
     val mimeType: String,
     val isOnline: Boolean = false,
-    val onlineId: String? = null
+    val onlineId: String? = null,
+    val genre: String = "",
+    val year: Int = 0,
+    val composer: String = "",
+    val albumArtist: String = "",
+    val discNumber: Int = 0,
+    val trackNumber: Int = 0,
+    val sizeBytes: Long = 0L,
+    val modifiedSeconds: Long = 0L
 )

@@ -151,7 +151,7 @@ class LrclibService(
         artist.split(",", "&", "feat.", "ft.", ";")[0].trim()
 
     private companion object {
-        const val USER_AGENT =
-            "AuraMusic/1.0.2 (https://github.com/dev-aman-hear/AuraMusic)"
+        val USER_AGENT =
+            "AuraMusic/${com.aman.auramusic.BuildConfig.VERSION_NAME} (https://github.com/dev-aman-hear/AuraMusic)"
     }
 }

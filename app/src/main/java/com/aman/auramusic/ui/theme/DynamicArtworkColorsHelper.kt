@@ -410,11 +410,9 @@ object DynamicArtworkColorsHelper {
                     BitmapFactory.decodeStream(stream, null, boundsOptions)
                 }
 
-                val sampleSize = calculateInSampleSize(
-                    boundsOptions.outWidth,
-                    boundsOptions.outHeight,
-                    TARGET_BITMAP_SIZE,
-                    TARGET_BITMAP_SIZE
+                if (boundsOptions.outWidth <= 0 || boundsOptions.outHeight <= 0) return@runCatching null
+                val sampleSize = com.aman.auramusic.util.artworkSampleSize(
+                    boundsOptions.outWidth, boundsOptions.outHeight, TARGET_BITMAP_SIZE * 2
                 )
 
                 val decodeOptions = BitmapFactory.Options().apply {
@@ -442,18 +440,6 @@ object DynamicArtworkColorsHelper {
         }
 
         return null
-    }
-
-    private fun calculateInSampleSize(width: Int, height: Int, reqWidth: Int, reqHeight: Int): Int {
-        var inSampleSize = 1
-        if (height > reqHeight || width > reqWidth) {
-            val halfHeight = height / 2
-            val halfWidth = width / 2
-            while ((halfHeight / inSampleSize) >= reqHeight && (halfWidth / inSampleSize) >= reqWidth) {
-                inSampleSize *= 2
-            }
-        }
-        return inSampleSize.coerceAtLeast(1)
     }
 
     /**

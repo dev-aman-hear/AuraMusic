@@ -103,6 +103,8 @@ class MusicViewModel @Inject constructor(
         AppSettings()
     )
 
+    private var scanJob: kotlinx.coroutines.Job? = null
+
     init {
         loadSongs()
     }
@@ -123,18 +125,22 @@ class MusicViewModel @Inject constructor(
     }
 
     fun loadSongs(forceRefresh: Boolean = false) {
-        if (!forceRefresh && _songs.value.isNotEmpty()) return
-
-        viewModelScope.launch(Dispatchers.IO) {
+        if (!forceRefresh && (_songs.value.isNotEmpty() || scanJob?.isActive == true)) return
+        scanJob?.cancel()
+        scanJob = viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             _isLoading.value = true
             try {
-                _songs.value = repository.getAllSongs()
-            } catch (_: Exception) {
-                // Handle error
+                val result = kotlinx.coroutines.withContext(Dispatchers.IO) { repository.scanSongs() }
+                if (result != null && scanJob == coroutineContext[kotlinx.coroutines.Job]) _songs.value = result
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                android.util.Log.w("MusicViewModel", "Unable to scan music library", failure)
             } finally {
-                _isLoading.value = false
+                if (scanJob == coroutineContext[kotlinx.coroutines.Job]) _isLoading.value = false
             }
         }
+        scanJob?.start()
     }
 
     fun updateUsername(name: String) {
@@ -478,9 +484,10 @@ class MusicViewModel @Inject constructor(
                 return@launch
             }
             try {
-                val songsInPlaylist = _songs.value.filter { it.id in playlist.songIds }
+                val songIds = playlist.songIds.toHashSet()
                 val songArray = JSONArray()
-                songsInPlaylist.forEach { song ->
+                _songs.value.forEach { song ->
+                    if (song.id !in songIds) return@forEach
                     songArray.put(
                         JSONObject().apply {
                             put("id", song.id)
@@ -513,28 +520,33 @@ class MusicViewModel @Inject constructor(
                 return@launch
             }
             try {
-                if (_songs.value.isEmpty()) {
-                    _songs.value = repository.getAllSongs()
-                }
-
                 val content = inputStream.bufferedReader().use { it.readText() }
                 if (content.isBlank()) {
                     _operationEvent.tryEmit(OperationMessage.Error("Import file is empty"))
                     return@launch
                 }
                 val json = JSONObject(content)
-
-                if (json.has("playlists")) {
-                    val playlistsArray = json.getJSONArray("playlists")
-                    if (playlistsArray.length() == 0) {
-                        _operationEvent.tryEmit(OperationMessage.Error("No playlists found in file"))
-                        return@launch
+                val playlistsArray = if (json.has("playlists")) json.getJSONArray("playlists") else null
+                if (playlistsArray?.length() == 0) {
+                    _operationEvent.tryEmit(OperationMessage.Error("No playlists found in file"))
+                    return@launch
+                }
+                if (_songs.value.isEmpty()) {
+                    kotlinx.coroutines.withContext(Dispatchers.Main.immediate) {
+                        loadSongs()
+                        do {
+                            val pending = scanJob
+                            pending?.join()
+                        } while (pending !== scanJob)
                     }
+                }
+                val index = PlaylistImportIndex(_songs.value)
+                if (playlistsArray != null) {
                     for (i in 0 until playlistsArray.length()) {
-                        processPlaylistObject(playlistsArray.getJSONObject(i))
+                        processPlaylistObject(playlistsArray.getJSONObject(i), index)
                     }
                 } else {
-                    processPlaylistObject(json)
+                    processPlaylistObject(json, index)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -546,13 +558,12 @@ class MusicViewModel @Inject constructor(
         }
     }
 
-    private suspend fun processPlaylistObject(json: JSONObject) {
+    private suspend fun processPlaylistObject(json: JSONObject, index: PlaylistImportIndex) {
         val name = json.optString("name", json.optString("playlistName", "Imported Playlist"))
         val songArray = json.optJSONArray("songs") ?: json.optJSONArray("tracks") ?: JSONArray()
         
         val validSongIds = mutableListOf<Long>()
         val unmatchedSongs = mutableListOf<String>()
-        val currentSongs = _songs.value
 
         for (i in 0 until songArray.length()) {
             val songJson = songArray.opt(i)
@@ -563,28 +574,15 @@ class MusicViewModel @Inject constructor(
 
                 if (title.isBlank()) continue
 
-                val match = currentSongs.find {
-                    it.title.trim().equals(title, ignoreCase = true) &&
-                    it.artist.trim().equals(artist, ignoreCase = true)
-                } ?: currentSongs.find {
-                    // Try matching by title exactly, but artist partially (e.g. "Artist A & Artist B" matching "Artist A")
-                    val itArtist = it.artist.trim().lowercase()
-                    val targetArtist = artist.lowercase()
-                    it.title.trim().equals(title, ignoreCase = true) &&
-                    (targetArtist.isBlank() || itArtist.contains(targetArtist) || targetArtist.contains(itArtist))
-                } ?: if (originalId != -1L) currentSongs.find { it.id == originalId } else null
-
+                val match = index.match(title, artist, originalId)
                 if (match != null) {
-                    validSongIds.add(match.id)
+                    validSongIds.add(match)
                 } else {
                     unmatchedSongs.add("$title - $artist")
                 }
             } else if (songJson is Number) {
                 val songId = songJson.toLong()
-                val match = currentSongs.find { it.id == songId }
-                if (match != null) {
-                    validSongIds.add(match.id)
-                }
+                index.existingId(songId)?.let { validSongIds.add(it) }
             }
         }
         

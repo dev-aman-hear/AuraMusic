@@ -47,7 +47,8 @@ class JioSaavnService(
     }
 
     suspend fun getTrendingSongs(): List<OnlineSong> = withContext(Dispatchers.IO) {
-        searchSongs("Trending Hits 2026", limit = 25)
+        val year = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+        searchSongs("Trending Hits $year", limit = 25)
     }
 
     suspend fun searchPlaylists(query: String, limit: Int = 15): List<com.aman.auramusic.online.model.OnlinePlaylist> = withContext(Dispatchers.IO) {

@@ -23,11 +23,12 @@ data class PlaybackState(
     val activeLyricsLineIndex: Int = -1,
     val isLyricsMode: Boolean = false,
     val isLoadingLyrics: Boolean = false,
-    val selectedEngine: StreamingEngine = StreamingEngine.RIPLAY,
+    val selectedEngine: StreamingEngine = StreamingEngine.BITCHORD,
     val activePlayerType: String = "ExoPlayer",
     val measuredBitrate: Int? = null,
     val measuredSampleRate: Int? = null,
-    val measuredMimeType: String? = null
+    val measuredMimeType: String? = null,
+    val matchedLocalFormat: String? = null
 ) {
     val progress: Float
         get() = if (durationMs > 0) (currentPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f

@@ -41,4 +41,11 @@ enum class StreamingEngine(
 
     val repoTag: String
         get() = repoAuthor
+
+    fun canonical(): StreamingEngine = if (this == DA_TUNES) BITCHORD else this
+
+    companion object {
+        fun fromStorage(raw: String?): StreamingEngine =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) }?.canonical() ?: BITCHORD
+    }
 }

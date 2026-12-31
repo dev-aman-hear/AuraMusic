@@ -6,6 +6,9 @@ on:
   push:
     branches: [feature/online-party-mode]
 
+permissions:
+  contents: read
+
 jobs:
   party-server:
     runs-on: ubuntu-latest
