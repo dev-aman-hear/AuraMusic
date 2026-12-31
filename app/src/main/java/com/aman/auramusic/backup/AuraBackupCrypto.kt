@@ -34,7 +34,9 @@ object AuraBackupCrypto {
     }
 
     fun isEncrypted(raw: String): Boolean {
-        if (raw.isBlank() || raw.toByteArray(Charsets.UTF_8).size > MAX_ENCRYPTED_BYTES) return false
+        if (raw.isBlank() || raw.length.toLong() > MAX_ENCRYPTED_BYTES) return false
+        if (!raw.contains("\"$FORMAT_ENCRYPTED\"")) return false
+        if (raw.toByteArray(Charsets.UTF_8).size > MAX_ENCRYPTED_BYTES) return false
         return try {
             JSONObject(raw).optString("format", "") == FORMAT_ENCRYPTED
         } catch (_: JSONException) {
@@ -91,7 +93,7 @@ object AuraBackupCrypto {
     }
 
     fun decrypt(raw: String, passphrase: CharArray): DecryptResult {
-        if (raw.toByteArray(Charsets.UTF_8).size > MAX_ENCRYPTED_BYTES) {
+        if (raw.length.toLong() > MAX_ENCRYPTED_BYTES || raw.toByteArray(Charsets.UTF_8).size > MAX_ENCRYPTED_BYTES) {
             return DecryptResult.Failure(BackupError.SizeLimitExceeded(MAX_ENCRYPTED_BYTES))
         }
         if (passphrase.isEmpty()) {

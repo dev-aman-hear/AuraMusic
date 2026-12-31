@@ -39,6 +39,8 @@ internal object LocalLyricsLoader {
     private val cacheLock = Any()
     private val customLock = Any()
 
+    fun <T> withCustomLyricsLock(block: () -> T): T = synchronized(customLock) { block() }
+
     fun saveToDiskCache(context: Context?, cacheKey: String, lyrics: SongLyrics) {
         if (context == null || lyrics.isEmpty) return
         synchronized(cacheLock) {

@@ -90,6 +90,48 @@ private data class StatusBanner(
     val details: List<String> = emptyList()
 )
 
+internal class PendingBackupSave(
+    val sections: Set<BackupSection>,
+    val encrypted: Boolean,
+    val passphrase: CharArray?
+) {
+    fun clear() {
+        passphrase?.fill('\u0000')
+    }
+}
+
+internal sealed class PendingSaveResolution {
+    data object Cancelled : PendingSaveResolution()
+    data class Proceed(val sections: Set<BackupSection>, val passphrase: CharArray?) : PendingSaveResolution()
+    data class Abort(val message: String) : PendingSaveResolution()
+}
+
+internal fun resolvePendingBackupSave(
+    pending: PendingBackupSave?,
+    uriPresent: Boolean
+): PendingSaveResolution {
+    if (!uriPresent) {
+        pending?.clear()
+        return PendingSaveResolution.Cancelled
+    }
+    if (pending == null) {
+        return PendingSaveResolution.Abort(
+            "Backup save request was reset when the screen reloaded. Tap Save Backup File again."
+        )
+    }
+    if (pending.sections.isEmpty()) {
+        pending.clear()
+        return PendingSaveResolution.Abort("Select at least one backup section.")
+    }
+    if (pending.encrypted != (pending.passphrase != null)) {
+        pending.clear()
+        return PendingSaveResolution.Abort(
+            "Backup encryption settings were reset. Tap Save Backup File again."
+        )
+    }
+    return PendingSaveResolution.Proceed(pending.sections, pending.passphrase)
+}
+
 private data class PendingRestorePreview(
     val envelope: AuraBackupEnvelope,
     val summary: BackupSummary
@@ -116,7 +158,7 @@ internal fun BackupRestoreSettingsPage(
     var encryptEnabled by remember { mutableStateOf(false) }
     var backupPassphrase by remember { mutableStateOf("") }
     var confirmPassphrase by remember { mutableStateOf("") }
-    var pendingSavePassphrase by remember { mutableStateOf<CharArray?>(null) }
+    var pendingSave by remember { mutableStateOf<PendingBackupSave?>(null) }
 
     var busy by remember { mutableStateOf(false) }
     var statusBanner by remember { mutableStateOf<StatusBanner?>(null) }
@@ -135,8 +177,8 @@ internal fun BackupRestoreSettingsPage(
 
     DisposableEffect(Unit) {
         onDispose {
-            pendingSavePassphrase?.fill('\u0000')
-            pendingSavePassphrase = null
+            pendingSave?.clear()
+            pendingSave = null
             backupPassphrase = ""
             confirmPassphrase = ""
             unlockPassphrase = ""
@@ -146,18 +188,25 @@ internal fun BackupRestoreSettingsPage(
     val saveBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/octet-stream")
     ) { uri: Uri? ->
-        val pass = pendingSavePassphrase
-        pendingSavePassphrase = null
-        if (uri == null) {
-            pass?.fill('\u0000')
+        val snapshot = pendingSave
+        pendingSave = null
+        val resolution = resolvePendingBackupSave(snapshot, uri != null)
+        if (resolution is PendingSaveResolution.Cancelled) {
             return@rememberLauncherForActivityResult
         }
-        val sections = selectedBackupSections
+        if (resolution is PendingSaveResolution.Abort) {
+            statusBanner = StatusBanner(message = resolution.message, isError = true)
+            return@rememberLauncherForActivityResult
+        }
+        val proceed = resolution as PendingSaveResolution.Proceed
+        val targetUri = uri ?: return@rememberLauncherForActivityResult
+        val sections = proceed.sections
+        val pass = proceed.passphrase
         busy = true
         statusBanner = null
         scope.launch {
             try {
-                val result = manager.createBackupToUri(uri, sections, pass)
+                val result = manager.createBackupToUri(targetUri, sections, pass)
                 result.onSuccess { summary ->
                     lastBackup = manager.loadLastBackupMeta()
                     val total = summary.sectionCounts.values.sum()
@@ -529,8 +578,16 @@ internal fun BackupRestoreSettingsPage(
                         onClick = {
                             val stamp = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
                             val extension = if (encryptEnabled) "aurabackup" else "json"
-                            pendingSavePassphrase?.fill('\u0000')
-                            pendingSavePassphrase = if (encryptEnabled) backupPassphrase.toCharArray() else null
+                            pendingSave?.clear()
+                            val pass = if (encryptEnabled) backupPassphrase.toCharArray() else null
+                            val snapshot = PendingBackupSave(
+                                sections = selectedBackupSections.toSet(),
+                                encrypted = encryptEnabled,
+                                passphrase = pass
+                            )
+                            backupPassphrase = ""
+                            confirmPassphrase = ""
+                            pendingSave = snapshot
                             saveBackupLauncher.launch("aura-music-backup-$stamp.$extension")
                         },
                         enabled = !busy && selectedBackupSections.isNotEmpty() && passphraseValid,
@@ -888,8 +945,18 @@ internal fun BackupRestoreSettingsPage(
                                 val result = manager.restoreEnvelope(preview.envelope, chosenSections, chosenMode)
                                 restorePreview = null
                                 onRestored(result.restoredSections)
+                                val allRestored = result.restoredSections.size == chosenSections.size
+                                val noneRestored = result.restoredSections.isEmpty()
                                 statusBanner = StatusBanner(
-                                    message = "Restored ${result.itemsRestored} items across ${result.restoredSections.size} sections.",
+                                    message = when {
+                                        noneRestored && result.warnings.isNotEmpty() ->
+                                            "Restore failed. No sections were updated."
+                                        !allRestored ->
+                                            "Partially restored ${result.itemsRestored} items across ${result.restoredSections.size} of ${chosenSections.size} sections."
+                                        else ->
+                                            "Restored ${result.itemsRestored} items across ${result.restoredSections.size} sections."
+                                    },
+                                    isError = !allRestored || (noneRestored && result.warnings.isNotEmpty()),
                                     details = result.warnings
                                 )
                             } finally {

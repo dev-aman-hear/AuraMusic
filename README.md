@@ -24,11 +24,20 @@
 
 Aura Music plays your local library and supported online tracks in one Android app. Choose an Aura Music, Apple Music, Spotify or YouTube Music layout, customize the player and navigation bar, and follow synchronized lyrics while you listen. The layouts change how the app looks; they do not provide access to a streaming subscription.
 
-## What's new in 1.3.0 (in development)
+<p>
+  <strong>Downloads:</strong> <a href="https://github.com/dev-aman-hear/AuraMusic/releases/latest">Latest published GitHub Release</a> (<code>v1.2.0</code> — version <code>1.3.0 (23)</code> is on branch <code>aura-revamped-optimised</code> and has not been published as a GitHub Release yet). See <a href="#choose-an-apk">Choose an APK</a> for ARM64 vs Universal and safe in-place upgrade instructions.
+</p>
 
-- **Playback:** Aura retries interrupted direct streams, remembers a window of up to 100 queue entries and pauses when headphones disconnect.
-- **Library:** Device tracks and offline collections are indexed in the background. Smart Match can prefer matching local files before streaming.
+## What's new in 1.3.0 (on branch, release pending)
+
+- **Playback & system integration:** Aura retries interrupted direct streams, remembers a window of up to 100 queue entries, pauses when headphones disconnect, and handles external audio files opened via `VIEW` intents. Includes a resizable `4×1` / `4×2` home-screen playback widget, dynamic launcher shortcuts, updated MediaSession and notification/lock-screen controls, customizable Bluetooth media buttons, cold-start playback improvements, and a persistent sleep timer. Gradual fade-out applies to local VLC playback only; online tracks pause directly.
+- **Library, downloads & cache:** Device tracks and offline collections are indexed in the background, with improved download and cache management controls in Settings. Smart Match can prefer matching local files before streaming.
 - **Audio:** A–B repeat, per-device equalizer settings, AutoEQ and ReplayGain are available in the player and audio settings.
+- **Lyrics:** Expanded Lyrics 2.0 sync offset persistence, imported custom lyrics, and timed duet support alongside local `.lrc` and online LRCLIB lookups.
+- **Themes & accessibility:** Refined base palette contrast (WCAG AA) across presets and dark/light modes, Material color roles, dialogs/menus, semantic status colors, reduced-motion handling, touch targets, and empty states. Note: full Spotify-skin light mode is partial, and the audio output sheet stays dark so white controls remain legible.
+- **Backup & Restore:** Open **Settings → Backup & Restore** to export selected sections as plain `.json` or optional AES-GCM encrypted `.aurabackup` archives (PBKDF2), or import/export `.m3u8` playlists matched against local device audio. Passphrases are never persisted and are cleared when launching the file picker—if the screen reloads mid-save, the save aborts instead of writing an unencrypted file. Choose **Merge** to keep existing items and add missing ones, or **Replace** to overwrite selected sections (preflight validation runs before modifying settings, and file writes sync atomically before stale cleanup). Backups do **not** include music/audio files, and local tag overrides are device-specific (bound to MediaStore IDs and exact file metadata).
+- **Release hardening:** Updated `party-server` `ws` dependency to `8.23.4` in the repository lockfile (redeploy the hosted Render server separately to apply), tightened release signing checks, and hardened backup/restore locking and validation.
+- **Not yet included:** Android Auto browse tree and automotive metadata are not implemented.
 
 **Library Explorer:** Open Library → Library Explorer to browse folders, albums, genres, years and composers or review possible duplicates. Edit changes track details and artwork inside Aura only. Reset restores the original view. Scans reuse unchanged MediaStore rows where supported. When a file moves, Aura can reconnect a saved reference if its size, duration, original tags and format uniquely match a visible track. Hidden and ambiguous matches are skipped. File-specific edits do not transfer to replacement files. Smart Playlists support genre filters.
 
@@ -97,15 +106,16 @@ Party Mode lets a host share playback state with guests. It supports YouTube Mus
 See [PARTY_MODE.md](PARTY_MODE.md) for the protocol, backend contract, configuration, and acceptance-test checklist.
 
 ### Interface and personalization
-- Jetpack Compose-based interface.
-- Monochrome light/dark styling with optional accent-border behavior where implemented.
-- Album-art display and artwork-aware player presentation.
+- Jetpack Compose and Material 3 interface with Aura Music, Apple Music, Spotify, and YouTube Music layout presets.
+- Dark and light modes with refined base palette contrast, semantic status colors, reduced-motion handling, and improved touch targets and empty states (Spotify-skin light mode is partial; the output sheet remains dark).
+- Album-art display, artwork-aware player presentation, resizable home-screen widget, dynamic shortcuts, and customizable navigation studio and glass surfaces.
 - Library, search, playback, queue, and settings flows.
 
-### Library and persistence
-- Local preferences, playback-related state, and user collections are stored on-device where implemented.
+### Library, backup, and persistence
+- Local preferences, playlists, listening history, lyrics offsets, imported lyrics, and optional local tag overrides are stored on-device.
+- Selective on-device **Backup & Restore** (`Settings → Backup & Restore`) supports plain `.json` and optional AES-GCM encrypted `.aurabackup` archives with Merge/Replace modes, plus `.m3u8` playlist import/export. Backups do **not** copy music/audio files, and local tag overrides remain bound to the original device's MediaStore metadata.
 - Online services and lyric providers may receive search metadata needed to resolve a track or find lyrics.
-- This README does not claim that every piece of state is backed up or synchronized between devices.
+- Aura Music does not automatically sync user libraries or settings across devices.
 
 ## Build and install
 
@@ -142,12 +152,14 @@ The release command requires local signing configuration. Keep `signing.properti
 
 Use the ARM64 release on compatible phones. The universal APK includes other architectures, but the custom PCM bridge is currently built only for `arm64-v8a`.
 
-To update an ARM64 phone with USB debugging enabled:
+To update an ARM64 phone in place without losing local data (do **not** uninstall first; must use the same signing certificate):
 
 ```bash
 adb devices -l
 adb install -r app/build/outputs/apk/aura/release/app-aura-arm64-v8a-release.apk
 ```
+
+Consider creating a backup in **Settings → Backup & Restore** before upgrading.
 
 ## Testing the lock-screen lyric path
 

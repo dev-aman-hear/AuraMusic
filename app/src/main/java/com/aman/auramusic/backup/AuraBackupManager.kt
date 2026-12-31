@@ -18,17 +18,20 @@ import com.aman.auramusic.data.repository.appDataStore
 import com.aman.auramusic.online.model.AudioSource
 import com.aman.auramusic.online.model.OnlineSong
 import com.aman.auramusic.online.player.AUDIO_PRO_KEY
+import com.aman.auramusic.online.player.LocalLyricsLoader
 import com.aman.auramusic.online.player.LyricsOffsets
 import com.aman.auramusic.online.player.decodeAudioPro
 import com.aman.auramusic.ui.applemusic.AppleMusicLibraryStore
 import com.aman.auramusic.ui.applemusic.ListenDetail
 import com.aman.auramusic.ui.applemusic.ListenOutcome
+import com.aman.auramusic.ui.applemusic.ListeningHistory
 import com.aman.auramusic.ui.applemusic.decodeListens
 import com.aman.auramusic.ui.applemusic.decodeSmartPlaylists
 import com.aman.auramusic.ui.applemusic.encodeLibrarySong
 import com.aman.auramusic.ui.applemusic.encodeListens
 import com.aman.auramusic.ui.applemusic.playlistPartKey
 import com.aman.auramusic.ui.applemusic.readPlaylistParts
+import com.aman.auramusic.ui.applemusic.withLocalTagEditLock
 import com.aman.auramusic.ui.theme.engine.NavigationStudioSettings
 import com.aman.auramusic.ui.theme.engine.PaletteLibrary
 import com.aman.auramusic.ui.theme.engine.ThemePreset
@@ -41,6 +44,11 @@ import org.json.JSONException
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.Base64
 
 data class LastBackupMeta(
@@ -101,6 +109,9 @@ class AuraBackupManager(context: Context) {
             out.use { stream ->
                 stream.write(bytes)
                 stream.flush()
+                if (stream is FileOutputStream) {
+                    runCatching { stream.fd.sync() }
+                }
             }
             val summary = AuraBackupValidator.summarize(envelope, encrypted)
             val totalItems = summary.sectionCounts.values.sum()
@@ -144,70 +155,66 @@ class AuraBackupManager(context: Context) {
         val warnings = mutableListOf<String>()
         var itemsRestored = 0
 
+        suspend fun runSection(section: BackupSection, block: suspend () -> Int?) {
+            try {
+                val restoredCount = block()
+                if (restoredCount != null) {
+                    itemsRestored += restoredCount
+                    restored.add(section)
+                }
+            } catch (e: IOException) {
+                warnings.add("${section.label}: ${e.message ?: "failed to save changes."}")
+            }
+        }
+
         if (BackupSection.LIBRARY in targetSections) {
             envelope.library?.let { data ->
-                itemsRestored += restoreLibrary(data, mode)
-                restored.add(BackupSection.LIBRARY)
+                runSection(BackupSection.LIBRARY) { restoreLibrary(data, mode) }
             }
         }
         if (BackupSection.PLAYLISTS in targetSections) {
             envelope.playlists?.let { data ->
-                itemsRestored += restorePlaylists(data, mode)
-                restored.add(BackupSection.PLAYLISTS)
+                runSection(BackupSection.PLAYLISTS) { restorePlaylists(data, mode) }
             }
         }
         if (BackupSection.SMART_PLAYLISTS in targetSections) {
             envelope.smartPlaylistsJson?.let { raw ->
-                val result = restoreSmartPlaylists(raw, mode, warnings)
-                if (result != null) {
-                    itemsRestored += result
-                    restored.add(BackupSection.SMART_PLAYLISTS)
-                }
+                runSection(BackupSection.SMART_PLAYLISTS) { restoreSmartPlaylists(raw, mode, warnings) }
             }
         }
         if (BackupSection.HISTORY_AND_COUNTS in targetSections) {
             envelope.history?.let { data ->
-                itemsRestored += restoreHistory(data, mode)
-                restored.add(BackupSection.HISTORY_AND_COUNTS)
+                runSection(BackupSection.HISTORY_AND_COUNTS) { restoreHistory(data, mode) }
             }
         }
         if (BackupSection.APPEARANCE in targetSections) {
             envelope.appearance?.let { data ->
-                itemsRestored += restoreAppearance(data, mode, warnings)
-                restored.add(BackupSection.APPEARANCE)
+                runSection(BackupSection.APPEARANCE) { restoreAppearance(data, mode, warnings) }
             }
         }
         if (BackupSection.AUDIO in targetSections) {
             envelope.audio?.let { data ->
-                itemsRestored += restoreAudio(data, mode, warnings)
-                restored.add(BackupSection.AUDIO)
+                runSection(BackupSection.AUDIO) { restoreAudio(data, mode, warnings) }
             }
         }
         if (BackupSection.LYRICS_SYNC in targetSections) {
             envelope.lyricsSyncJson?.let { raw ->
-                val result = restoreLyricsSync(raw, mode, warnings)
-                if (result != null) {
-                    itemsRestored += result
-                    restored.add(BackupSection.LYRICS_SYNC)
-                }
+                runSection(BackupSection.LYRICS_SYNC) { restoreLyricsSync(raw, mode, warnings) }
             }
         }
         if (BackupSection.IMPORTED_LYRICS in targetSections) {
             envelope.importedLyrics?.let { items ->
-                itemsRestored += restoreImportedLyrics(items, mode, warnings)
-                restored.add(BackupSection.IMPORTED_LYRICS)
+                runSection(BackupSection.IMPORTED_LYRICS) { restoreImportedLyrics(items, mode, warnings) }
             }
         }
         if (BackupSection.LOCAL_TAGS in targetSections) {
             envelope.localTags?.let { items ->
-                itemsRestored += restoreLocalTags(items, mode, warnings)
-                restored.add(BackupSection.LOCAL_TAGS)
+                runSection(BackupSection.LOCAL_TAGS) { restoreLocalTags(items, mode, warnings) }
             }
         }
         if (BackupSection.APP_SETTINGS in targetSections) {
             envelope.appSettings?.let { data ->
-                itemsRestored += restoreAppSettings(data, mode)
-                restored.add(BackupSection.APP_SETTINGS)
+                runSection(BackupSection.APP_SETTINGS) { restoreAppSettings(data, mode, warnings) }
             }
         }
 
@@ -530,7 +537,7 @@ class AuraBackupManager(context: Context) {
             editor.putStringSet(KEY_ALLOWED_LOCAL_FOLDERS, mergedFolders)
             count += mergedFolders.size
         }
-        editor.commit()
+        commitOrThrow(editor, "library")
         return count
     }
 
@@ -615,7 +622,7 @@ class AuraBackupManager(context: Context) {
         if (importedObj.length() > 0) {
             editor.putString(KEY_IMPORTED_IDS, importedObj.toString())
         }
-        editor.commit()
+        commitOrThrow(editor, "playlists")
         return mergedPlaylists.size
     }
 
@@ -638,72 +645,97 @@ class AuraBackupManager(context: Context) {
             warnings.add("Merged smart playlists failed validation and were skipped.")
             return null
         }
-        prefs.edit().putString(KEY_SMART_RULES, mergedJson).commit()
+        commitOrThrow(prefs.edit().putString(KEY_SMART_RULES, mergedJson), "smart playlists")
         return validatedMerged.size
     }
 
-    private fun restoreHistory(data: BackupHistoryData, mode: RestoreMode): Int {
-        val prefs = app.getSharedPreferences(PREFS_LIBRARY, Context.MODE_PRIVATE)
-        val countsPrefs = app.getSharedPreferences(PREFS_PLAY_COUNTS, Context.MODE_PRIVATE)
+    private suspend fun restoreHistory(data: BackupHistoryData, mode: RestoreMode): Int =
+        ListeningHistory.withWriter {
+            val prefs = app.getSharedPreferences(PREFS_LIBRARY, Context.MODE_PRIVATE)
+            val countsPrefs = app.getSharedPreferences(PREFS_PLAY_COUNTS, Context.MODE_PRIVATE)
 
-        val existingSongs = if (mode == RestoreMode.MERGE) {
-            AppleMusicLibraryStore.loadSongs(app, KEY_RECENT_SONGS).map { it.toBackupSong() }
-        } else emptyList()
-        val existingTimestamps = if (mode == RestoreMode.MERGE) {
-            AppleMusicLibraryStore.loadRecentTimestamps(app)
-        } else emptyMap()
-        val existingDetails = if (mode == RestoreMode.MERGE) {
-            val raw = prefs.getString(KEY_RECENT_LISTENS, null) ?: "{}"
-            decodeListens(raw, existingSongs.mapTo(hashSetOf()) { it.id })
-        } else emptyMap()
-        val existingCounts = if (mode == RestoreMode.MERGE) {
-            buildMap {
-                countsPrefs.all.forEach { (id, v) -> if (v is Int && v >= 0) put(id, v) }
+            val existingSongs = if (mode == RestoreMode.MERGE) {
+                AppleMusicLibraryStore.loadSongs(app, KEY_RECENT_SONGS).map { it.toBackupSong() }
+            } else emptyList()
+            val existingTimestamps = if (mode == RestoreMode.MERGE) {
+                AppleMusicLibraryStore.loadRecentTimestamps(app)
+            } else emptyMap()
+            val existingDetails = if (mode == RestoreMode.MERGE) {
+                val raw = prefs.getString(KEY_RECENT_LISTENS, null) ?: "{}"
+                decodeListens(raw, existingSongs.mapTo(hashSetOf()) { it.id })
+            } else emptyMap()
+            val existingCounts = if (mode == RestoreMode.MERGE) {
+                buildMap {
+                    countsPrefs.all.forEach { (id, v) -> if (v is Int && v >= 0) put(id, v) }
+                }
+            } else emptyMap()
+
+            val mergedSongs = AuraBackupValidator.mergeSongLists(existingSongs, data.recentSongs, mode)
+                .take(MAX_HISTORY_SONGS)
+            val keptIds = mergedSongs.mapTo(hashSetOf()) { it.id }
+            val mergedTimestamps = AuraBackupValidator.mergeTimestamps(existingTimestamps, data.timestamps, mode)
+                .filterKeys { it in keptIds }
+            val incomingDetails = buildMap<String, ListenDetail> {
+                data.listenDetails.forEach { (id, detail) ->
+                    if (id !in keptIds || detail.ms < 0L) return@forEach
+                    val outcome = ListenOutcome.entries.firstOrNull { it.name == detail.outcome } ?: return@forEach
+                    put(id, ListenDetail(detail.ms, outcome))
+                }
             }
-        } else emptyMap()
+            val mergedDetails = AuraBackupValidator.mergeStringMaps(existingDetails, incomingDetails, mode)
+                .filterKeys { it in keptIds }
+            val mergedCounts = AuraBackupValidator.mergePlayCounts(existingCounts, data.playCounts, mode)
 
-        val mergedSongs = AuraBackupValidator.mergeSongLists(existingSongs, data.recentSongs, mode)
-            .take(MAX_HISTORY_SONGS)
-        val keptIds = mergedSongs.mapTo(hashSetOf()) { it.id }
-        val mergedTimestamps = AuraBackupValidator.mergeTimestamps(existingTimestamps, data.timestamps, mode)
-            .filterKeys { it in keptIds }
-        val incomingDetails = buildMap<String, ListenDetail> {
-            data.listenDetails.forEach { (id, detail) ->
-                if (id !in keptIds || detail.ms < 0L) return@forEach
-                val outcome = ListenOutcome.entries.firstOrNull { it.name == detail.outcome } ?: return@forEach
-                put(id, ListenDetail(detail.ms, outcome))
+            val tsObj = JSONObject().apply {
+                mergedTimestamps.forEach { (id, ts) -> if (ts > 0L) put(id, ts) }
             }
+            var committedHistory = false
+            try {
+                commitOrThrow(
+                    prefs.edit()
+                        .putString(KEY_RECENT_SONGS, encodeBackupSongsJson(mergedSongs))
+                        .putString(KEY_RECENT_LISTENS, encodeListens(mergedDetails))
+                        .putString(KEY_RECENT_TIMESTAMPS, tsObj.toString()),
+                    "listening history"
+                )
+                committedHistory = true
+
+                val countsEditor = countsPrefs.edit()
+                if (mode == RestoreMode.REPLACE) countsEditor.clear()
+                mergedCounts.forEach { (id, count) -> countsEditor.putInt(id, count) }
+                commitOrThrow(countsEditor, "play counts")
+            } finally {
+                if (committedHistory) {
+                    ListeningHistory.markPersistedChanged()
+                }
+            }
+
+            mergedSongs.size + mergedCounts.size
         }
-        val mergedDetails = AuraBackupValidator.mergeStringMaps(existingDetails, incomingDetails, mode)
-            .filterKeys { it in keptIds }
-        val mergedCounts = AuraBackupValidator.mergePlayCounts(existingCounts, data.playCounts, mode)
-
-        val tsObj = JSONObject().apply {
-            mergedTimestamps.forEach { (id, ts) -> if (ts > 0L) put(id, ts) }
-        }
-        prefs.edit()
-            .putString(KEY_RECENT_SONGS, encodeBackupSongsJson(mergedSongs))
-            .putString(KEY_RECENT_LISTENS, encodeListens(mergedDetails))
-            .putString(KEY_RECENT_TIMESTAMPS, tsObj.toString())
-            .commit()
-
-        val countsEditor = countsPrefs.edit()
-        if (mode == RestoreMode.REPLACE) countsEditor.clear()
-        mergedCounts.forEach { (id, count) -> countsEditor.putInt(id, count) }
-        countsEditor.commit()
-
-        return mergedSongs.size + mergedCounts.size
-    }
 
     private fun restoreAppearance(
         data: BackupAppearanceData,
         mode: RestoreMode,
         warnings: MutableList<String>
     ): Int {
+        val allowedLibIncoming = data.libraryPrefs.filterKeys { it in APPEARANCE_LIBRARY_KEYS }
+        val invalidLib = AuraBackupValidator.findInvalidPrefKeys(PREFS_LIBRARY, allowedLibIncoming)
+        if (invalidLib.isNotEmpty()) {
+            throw IOException("Invalid appearance settings: ${invalidLib.joinToString()}.")
+        }
+        val invalidTheme = AuraBackupValidator.findInvalidPrefKeys(PREFS_THEME_ENGINE, data.themeEnginePrefs)
+        if (invalidTheme.isNotEmpty()) {
+            throw IOException("Invalid theme settings: ${invalidTheme.joinToString()}.")
+        }
+        val invalidStudio = AuraBackupValidator.findInvalidPrefKeys(PREFS_PLAYER_STUDIO, data.playerStudioPrefs)
+        if (invalidStudio.isNotEmpty()) {
+            throw IOException("Invalid Player Studio settings: ${invalidStudio.joinToString()}.")
+        }
+
+        val sanitizedThemeIncoming = sanitizeThemePrefs(data.themeEnginePrefs, warnings)
         var count = 0
         val libraryPrefs = app.getSharedPreferences(PREFS_LIBRARY, Context.MODE_PRIVATE)
         val libEditor = libraryPrefs.edit()
-        val allowedLibIncoming = data.libraryPrefs.filterKeys { it in APPEARANCE_LIBRARY_KEYS }
         if (mode == RestoreMode.REPLACE) {
             APPEARANCE_LIBRARY_KEYS.forEach { libEditor.remove(it) }
         }
@@ -713,9 +745,8 @@ class AuraBackupManager(context: Context) {
                 count++
             }
         }
-        libEditor.commit()
+        commitOrThrow(libEditor, "appearance preferences")
 
-        val sanitizedThemeIncoming = sanitizeThemePrefs(data.themeEnginePrefs, warnings)
         val themePrefs = app.getSharedPreferences(PREFS_THEME_ENGINE, Context.MODE_PRIVATE)
         val themeEditor = themePrefs.edit()
         if (mode == RestoreMode.REPLACE) {
@@ -729,7 +760,7 @@ class AuraBackupManager(context: Context) {
                 count++
             }
         }
-        themeEditor.commit()
+        commitOrThrow(themeEditor, "theme preferences")
 
         val restoredPreset = themePrefs.all[KEY_THEME_PRESET] as? String
         val restoredSkinKey = when {
@@ -737,12 +768,17 @@ class AuraBackupManager(context: Context) {
             else -> libraryPrefs.all[KEY_APP_SKIN] as? String
         }
         if (!restoredSkinKey.isNullOrBlank()) {
-            app.getSharedPreferences(PREFS_LEGACY_UI, Context.MODE_PRIVATE)
-                .edit()
-                .putString(KEY_APP_SKIN, restoredSkinKey)
-                .commit()
+            commitOrThrow(
+                app.getSharedPreferences(PREFS_LEGACY_UI, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(KEY_APP_SKIN, restoredSkinKey),
+                "legacy theme skin"
+            )
             if (!restoredPreset.isNullOrBlank()) {
-                libraryPrefs.edit().putString(KEY_APP_SKIN, restoredSkinKey).commit()
+                commitOrThrow(
+                    libraryPrefs.edit().putString(KEY_APP_SKIN, restoredSkinKey),
+                    "library theme skin"
+                )
             }
         }
 
@@ -760,7 +796,7 @@ class AuraBackupManager(context: Context) {
                 count++
             }
         }
-        studioEditor.commit()
+        commitOrThrow(studioEditor, "Player Studio preferences")
         return count
     }
 
@@ -799,11 +835,27 @@ class AuraBackupManager(context: Context) {
         mode: RestoreMode,
         warnings: MutableList<String>
     ): Int {
+        val invalidPlayback = AuraBackupValidator.findInvalidPrefKeys(PREFS_PLAYBACK_OPTIONS, data.playbackOptions)
+        if (invalidPlayback.isNotEmpty()) {
+            throw IOException("Invalid playback settings: ${invalidPlayback.joinToString()}.")
+        }
+        val allowedDownloadIncoming = data.downloadSettings.filterKeys { it in AuraBackupCodec.ALLOWED_DOWNLOAD_KEYS }
+        val invalidDownload = AuraBackupValidator.findInvalidPrefKeys(PREFS_DOWNLOAD_STORAGE, allowedDownloadIncoming)
+        if (invalidDownload.isNotEmpty()) {
+            throw IOException("Invalid download settings: ${invalidDownload.joinToString()}.")
+        }
+        data.playbackOptions[AUDIO_PRO_KEY]?.let { value ->
+            val raw = (value as? TypedPrefValue.StringValue)?.value
+            if (raw == null || decodeAudioPro(raw) == null) {
+                throw IOException("Audio Pro DSP settings were malformed and skipped.")
+            }
+        }
+
         var count = 0
         val libraryPrefs = app.getSharedPreferences(PREFS_LIBRARY, Context.MODE_PRIVATE)
         data.audioQualityBitrate?.let { bitrate ->
             if (mode == RestoreMode.REPLACE || !libraryPrefs.contains(KEY_AUDIO_QUALITY_BITRATE)) {
-                libraryPrefs.edit().putString(KEY_AUDIO_QUALITY_BITRATE, bitrate).commit()
+                commitOrThrow(libraryPrefs.edit().putString(KEY_AUDIO_QUALITY_BITRATE, bitrate), "audio quality")
                 count++
             }
         }
@@ -817,33 +869,25 @@ class AuraBackupManager(context: Context) {
         }
         data.playbackOptions.forEach { (key, value) ->
             if (AuraBackupCodec.isForbiddenKey(key)) return@forEach
-            if (key == AUDIO_PRO_KEY) {
-                val raw = (value as? TypedPrefValue.StringValue)?.value
-                if (raw == null || decodeAudioPro(raw) == null) {
-                    warnings.add("Audio Pro DSP settings were malformed and skipped.")
-                    return@forEach
-                }
-            }
             if (mode == RestoreMode.REPLACE || !playbackPrefs.contains(key)) {
                 writeTypedPref(playbackEditor, key, value)
                 count++
             }
         }
-        playbackEditor.commit()
+        commitOrThrow(playbackEditor, "playback options")
 
         val downloadPrefs = app.getSharedPreferences(PREFS_DOWNLOAD_STORAGE, Context.MODE_PRIVATE)
         val downloadEditor = downloadPrefs.edit()
         if (mode == RestoreMode.REPLACE) {
             AuraBackupCodec.ALLOWED_DOWNLOAD_KEYS.forEach { downloadEditor.remove(it) }
         }
-        data.downloadSettings.forEach { (key, value) ->
-            if (key !in AuraBackupCodec.ALLOWED_DOWNLOAD_KEYS) return@forEach
+        allowedDownloadIncoming.forEach { (key, value) ->
             if (mode == RestoreMode.REPLACE || !downloadPrefs.contains(key)) {
                 writeTypedPref(downloadEditor, key, value)
                 count++
             }
         }
-        downloadEditor.commit()
+        commitOrThrow(downloadEditor, "download settings")
         return count
     }
 
@@ -866,79 +910,44 @@ class AuraBackupManager(context: Context) {
         val encoded = LyricsOffsets.encode(merged)
         val editor = prefs.edit()
         if (merged.isEmpty()) editor.remove(KEY_LYRICS_OFFSETS) else editor.putString(KEY_LYRICS_OFFSETS, encoded)
-        editor.commit()
+        commitOrThrow(editor, "lyrics sync offsets")
         return LyricsOffsets.decode(encoded).size
     }
 
-    private fun readImportedLyricsFiles(): List<BackupImportedLyric> {
-        val dir = File(app.filesDir, DIR_IMPORTED_LYRICS)
-        if (!dir.isDirectory) return emptyList()
-        val canonicalDir = dir.canonicalPath + File.separator
-        val files = dir.listFiles()?.filter { it.isFile && AuraBackupCodec.isValidLyricFileName(it.name) }.orEmpty()
-        return files.take(AuraBackupCodec.MAX_IMPORTED_LYRICS_COUNT).mapNotNull { file ->
-            if (!file.canonicalPath.startsWith(canonicalDir)) return@mapNotNull null
-            if (file.length() !in 1L..AuraBackupCodec.MAX_SINGLE_LYRIC_BYTES.toLong()) return@mapNotNull null
-            val content = runCatching { file.readText(Charsets.UTF_8) }.getOrNull() ?: return@mapNotNull null
-            if (runCatching { JSONObject(content) }.isFailure) return@mapNotNull null
-            BackupImportedLyric(file.name, content)
+    private fun readImportedLyricsFiles(): List<BackupImportedLyric> =
+        LocalLyricsLoader.withCustomLyricsLock {
+            val dir = File(app.filesDir, DIR_IMPORTED_LYRICS)
+            if (!dir.isDirectory) return@withCustomLyricsLock emptyList()
+            val canonicalDir = dir.canonicalPath + File.separator
+            val files = dir.listFiles()?.filter { it.isFile && AuraBackupCodec.isValidLyricFileName(it.name) }.orEmpty()
+            files.take(AuraBackupCodec.MAX_IMPORTED_LYRICS_COUNT).mapNotNull { file ->
+                if (!file.canonicalPath.startsWith(canonicalDir)) return@mapNotNull null
+                if (file.length() !in 1L..AuraBackupCodec.MAX_SINGLE_LYRIC_BYTES.toLong()) return@mapNotNull null
+                val content = runCatching { file.readText(Charsets.UTF_8) }.getOrNull() ?: return@mapNotNull null
+                if (runCatching { JSONObject(content) }.isFailure) return@mapNotNull null
+                BackupImportedLyric(file.name, content)
+            }
         }
-    }
 
     private fun restoreImportedLyrics(
         items: List<BackupImportedLyric>,
         mode: RestoreMode,
         warnings: MutableList<String>
-    ): Int {
-        val dir = File(app.filesDir, DIR_IMPORTED_LYRICS)
-        if (!dir.isDirectory && !dir.mkdirs()) {
-            warnings.add("Unable to create imported lyrics directory.")
-            return 0
-        }
-        val canonicalDir = dir.canonicalPath + File.separator
-        val writtenNames = hashSetOf<String>()
-        var count = 0
-        items.take(AuraBackupCodec.MAX_IMPORTED_LYRICS_COUNT).forEach { entry ->
-            if (!AuraBackupCodec.isValidLyricFileName(entry.fileName)) {
-                warnings.add("Skipped invalid imported lyric entry.")
-                return@forEach
-            }
-            val target = File(dir, entry.fileName)
-            if (!target.canonicalPath.startsWith(canonicalDir)) {
-                warnings.add("Skipped unsafe imported lyric path.")
-                return@forEach
-            }
-            if (mode == RestoreMode.MERGE && target.exists()) {
-                writtenNames.add(entry.fileName)
-                return@forEach
-            }
-            val bytes = entry.contentJson.toByteArray(Charsets.UTF_8)
-            if (bytes.size !in 1..AuraBackupCodec.MAX_SINGLE_LYRIC_BYTES || runCatching { JSONObject(entry.contentJson) }.isFailure) {
-                warnings.add("Skipped malformed imported lyric '${entry.fileName}'.")
-                return@forEach
-            }
-            if (writeAtomicBytes(target, bytes)) {
-                writtenNames.add(entry.fileName)
-                count++
-            }
-        }
-        if (mode == RestoreMode.REPLACE) {
-            dir.listFiles()?.forEach { file ->
-                if (file.isFile && AuraBackupCodec.isValidLyricFileName(file.name) && file.name !in writtenNames) {
-                    if (file.canonicalPath.startsWith(canonicalDir)) {
-                        runCatching { file.delete() }
-                    }
-                }
-            }
-        }
-        return count
+    ): Int = LocalLyricsLoader.withCustomLyricsLock {
+        restoreImportedLyricsIntoDir(
+            dir = File(app.filesDir, DIR_IMPORTED_LYRICS),
+            items = items,
+            mode = mode,
+            warnings = warnings
+        )
     }
 
-    private fun readLocalTagFiles(): List<BackupLocalTag> {
+    private suspend fun readLocalTagFiles(): List<BackupLocalTag> = withLocalTagEditLock {
         val dir = File(app.noBackupFilesDir, DIR_LOCAL_TAGS)
-        if (!dir.isDirectory) return emptyList()
+        if (!dir.isDirectory) return@withLocalTagEditLock emptyList()
         val canonicalDir = dir.canonicalPath + File.separator
         val files = dir.listFiles()?.filter { it.isFile && AuraBackupCodec.isValidTagFileName(it.name) }.orEmpty()
-        return files.take(AuraBackupCodec.MAX_LOCAL_TAGS_COUNT).mapNotNull { file ->
+        files.take(AuraBackupCodec.MAX_LOCAL_TAGS_COUNT).mapNotNull { file ->
             if (!file.canonicalPath.startsWith(canonicalDir)) return@mapNotNull null
             if (file.length() !in 1L..AuraBackupCodec.MAX_TAG_JSON_BYTES.toLong()) return@mapNotNull null
             val content = runCatching { file.readText(Charsets.UTF_8) }.getOrNull() ?: return@mapNotNull null
@@ -962,89 +971,17 @@ class AuraBackupManager(context: Context) {
         }
     }
 
-    private fun restoreLocalTags(
+    private suspend fun restoreLocalTags(
         items: List<BackupLocalTag>,
         mode: RestoreMode,
         warnings: MutableList<String>
-    ): Int {
-        val dir = File(app.noBackupFilesDir, DIR_LOCAL_TAGS)
-        if (!dir.isDirectory && !dir.mkdirs()) {
-            warnings.add("Unable to create local tags directory.")
-            return 0
-        }
-        val canonicalDir = dir.canonicalPath + File.separator
-        val keptTagNames = hashSetOf<String>()
-        val keptCoverNames = hashSetOf<String>()
-        var count = 0
-
-        items.take(AuraBackupCodec.MAX_LOCAL_TAGS_COUNT).forEach { tag ->
-            if (!AuraBackupCodec.isValidTagFileName(tag.fileName)) {
-                warnings.add("Skipped invalid local tag filename.")
-                return@forEach
-            }
-            val target = File(dir, tag.fileName)
-            if (!target.canonicalPath.startsWith(canonicalDir)) {
-                warnings.add("Skipped unsafe local tag path.")
-                return@forEach
-            }
-            if (mode == RestoreMode.MERGE && target.exists()) {
-                keptTagNames.add(tag.fileName)
-                runCatching { JSONObject(target.readText(Charsets.UTF_8)).optString("cover", "") }.getOrNull()
-                    ?.takeIf { AuraBackupCodec.isValidCoverFileName(it) }
-                    ?.let(keptCoverNames::add)
-                return@forEach
-            }
-            val tagBytes = tag.contentJson.toByteArray(Charsets.UTF_8)
-            if (tagBytes.size !in 1..AuraBackupCodec.MAX_TAG_JSON_BYTES || runCatching { JSONObject(tag.contentJson) }.isFailure) {
-                warnings.add("Skipped malformed local tag '${tag.fileName}'.")
-                return@forEach
-            }
-            var wroteCover: File? = null
-            val coverName = tag.coverFileName
-            val coverB64 = tag.coverBase64
-            if (coverName != null && coverB64 != null) {
-                if (!AuraBackupCodec.isValidCoverFileName(coverName)) {
-                    warnings.add("Skipped invalid cover filename for '${tag.fileName}'.")
-                    return@forEach
-                }
-                val coverFile = File(dir, coverName)
-                if (!coverFile.canonicalPath.startsWith(canonicalDir)) {
-                    warnings.add("Skipped unsafe cover path for '${tag.fileName}'.")
-                    return@forEach
-                }
-                val coverBytes = try {
-                    Base64.getDecoder().decode(coverB64)
-                } catch (_: IllegalArgumentException) {
-                    null
-                }
-                if (coverBytes == null || coverBytes.size !in 1..AuraBackupCodec.MAX_COVER_BYTES) {
-                    warnings.add("Skipped invalid cover image for '${tag.fileName}'.")
-                    return@forEach
-                }
-                if (writeAtomicBytes(coverFile, coverBytes)) {
-                    wroteCover = coverFile
-                    keptCoverNames.add(coverName)
-                }
-            }
-            if (writeAtomicBytes(target, tagBytes)) {
-                keptTagNames.add(tag.fileName)
-                count++
-            } else {
-                wroteCover?.let { runCatching { it.delete() } }
-            }
-        }
-
-        if (mode == RestoreMode.REPLACE) {
-            dir.listFiles()?.forEach { file ->
-                if (!file.isFile || !file.canonicalPath.startsWith(canonicalDir)) return@forEach
-                val staleTag = AuraBackupCodec.isValidTagFileName(file.name) && file.name !in keptTagNames
-                val staleCover = AuraBackupCodec.isValidCoverFileName(file.name) && file.name !in keptCoverNames
-                if (staleTag || staleCover) {
-                    runCatching { file.delete() }
-                }
-            }
-        }
-        return count
+    ): Int = withLocalTagEditLock {
+        restoreLocalTagsIntoDir(
+            dir = File(app.noBackupFilesDir, DIR_LOCAL_TAGS),
+            items = items,
+            mode = mode,
+            warnings = warnings
+        )
     }
 
     private suspend fun readDataStoreSnapshot(): Map<String, TypedPrefValue> {
@@ -1057,22 +994,36 @@ class AuraBackupManager(context: Context) {
         }
     }
 
-    private suspend fun restoreAppSettings(data: BackupAppSettingsData, mode: RestoreMode): Int {
+    private suspend fun restoreAppSettings(
+        data: BackupAppSettingsData,
+        mode: RestoreMode,
+        warnings: MutableList<String>
+    ): Int {
+        val allowedDisplayKeys = setOf("pins", "hidden")
+        val allowedDisplayIncoming = data.libraryDisplayPrefs.filterKeys { it in allowedDisplayKeys }
+        val invalidDisplay = AuraBackupValidator.findInvalidPrefKeys(PREFS_LIBRARY_DISPLAY, allowedDisplayIncoming)
+        if (invalidDisplay.isNotEmpty()) {
+            throw IOException("Invalid library display settings: ${invalidDisplay.joinToString()}.")
+        }
+        val currentDataStore = app.appDataStore.data.first().asMap().entries.associate { it.key.name to it.value }
+        val invalidDataStore = AuraBackupValidator.findInvalidDataStoreKeys(data.dataStorePrefs, currentDataStore)
+        if (invalidDataStore.isNotEmpty()) {
+            throw IOException("Invalid app settings: ${invalidDataStore.joinToString()}.")
+        }
+
         var count = 0
         val displayPrefs = app.getSharedPreferences(PREFS_LIBRARY_DISPLAY, Context.MODE_PRIVATE)
         val displayEditor = displayPrefs.edit()
-        val allowedDisplayKeys = setOf("pins", "hidden")
         if (mode == RestoreMode.REPLACE) {
             allowedDisplayKeys.forEach { displayEditor.remove(it) }
         }
-        data.libraryDisplayPrefs.forEach { (key, value) ->
-            if (key !in allowedDisplayKeys) return@forEach
+        allowedDisplayIncoming.forEach { (key, value) ->
             if (mode == RestoreMode.REPLACE || !displayPrefs.contains(key)) {
                 writeTypedPref(displayEditor, key, value)
                 count++
             }
         }
-        displayEditor.commit()
+        commitOrThrow(displayEditor, "library display preferences")
 
         app.appDataStore.edit { mutable ->
             if (mode == RestoreMode.REPLACE) {
@@ -1083,7 +1034,7 @@ class AuraBackupManager(context: Context) {
             data.dataStorePrefs.forEach { (key, value) ->
                 if (AuraBackupCodec.isForbiddenKey(key)) return@forEach
                 if (mode == RestoreMode.MERGE && key in existingEntries) return@forEach
-                if (!matchesExpectedDataStoreType(key, value, existingEntries[key])) return@forEach
+                if (!AuraBackupValidator.matchesDataStoreValueType(key, value, existingEntries[key])) return@forEach
                 writeDataStoreValue(mutable, key, value)
                 count++
             }
@@ -1133,35 +1084,9 @@ class AuraBackupManager(context: Context) {
         }
     }
 
-    private fun writeAtomicBytes(target: File, bytes: ByteArray): Boolean {
-        val parent = target.parentFile ?: return false
-        if (!parent.isDirectory && !parent.mkdirs()) return false
-        val temp = File(parent, "${target.name}.${System.nanoTime()}.tmp")
-        return try {
-            temp.writeBytes(bytes)
-            if (temp.renameTo(target)) {
-                true
-            } else {
-                val backup = if (target.exists()) File(parent, "${target.name}.bak") else null
-                if (backup != null) {
-                    runCatching { backup.delete() }
-                    if (!target.renameTo(backup)) {
-                        runCatching { temp.delete() }
-                        return false
-                    }
-                }
-                val moved = temp.renameTo(target)
-                if (moved) {
-                    backup?.let { runCatching { it.delete() } }
-                } else {
-                    backup?.renameTo(target)
-                    runCatching { temp.delete() }
-                }
-                moved
-            }
-        } catch (_: Exception) {
-            runCatching { temp.delete() }
-            false
+    private fun commitOrThrow(editor: SharedPreferences.Editor, label: String) {
+        if (!editor.commit()) {
+            throw IOException("Failed to save $label.")
         }
     }
 
@@ -1229,21 +1154,6 @@ class AuraBackupManager(context: Context) {
             is TypedPrefValue.FloatValue -> if (value.value.isFinite()) editor.putFloat(key, value.value)
             is TypedPrefValue.StringValue -> editor.putString(key, value.value)
             is TypedPrefValue.StringSetValue -> editor.putStringSet(key, value.value.toSet())
-        }
-    }
-
-    private fun matchesExpectedDataStoreType(key: String, value: TypedPrefValue, existing: Any?): Boolean {
-        val knownType = KNOWN_DATASTORE_TYPES[key]
-        if (knownType != null) return value::class.java == knownType
-        return when (existing) {
-            null -> true
-            is Boolean -> value is TypedPrefValue.BoolValue
-            is Int -> value is TypedPrefValue.IntValue
-            is Long -> value is TypedPrefValue.LongValue
-            is Float -> value is TypedPrefValue.FloatValue
-            is String -> value is TypedPrefValue.StringValue
-            is Set<*> -> value is TypedPrefValue.StringSetValue
-            else -> false
         }
     }
 
@@ -1357,7 +1267,7 @@ class AuraBackupManager(context: Context) {
                 audioCodec = o.optString("audioCodec"),
                 localSizeBytes = o.optLong("localSizeBytes", 0L),
                 localDurationMs = o.optLong("localDurationMs", 0L),
-                originalLocalTags = if (o.has("originalLocalTags")) o.optString("originalLocalTags") else null
+                originalLocalTags = if (o.has("originalLocalTags") && !o.isNull("originalLocalTags")) o.optString("originalLocalTags") else null
             )
         }
     }
@@ -1393,48 +1303,6 @@ class AuraBackupManager(context: Context) {
         const val KEY_AUDIO_QUALITY_BITRATE = "audio_quality_bitrate"
         const val KEY_APP_SKIN = "app_skin"
         const val KEY_THEME_PRESET = "theme_preset"
-
-        val KNOWN_DATASTORE_TYPES: Map<String, Class<out TypedPrefValue>> = mapOf(
-            "username" to TypedPrefValue.StringValue::class.java,
-            "karaoke_mode" to TypedPrefValue.BoolValue::class.java,
-            "lyric_font_scale" to TypedPrefValue.FloatValue::class.java,
-            "lyric_blur_strength" to TypedPrefValue.FloatValue::class.java,
-            "crossfade_enabled" to TypedPrefValue.BoolValue::class.java,
-            "gapless_enabled" to TypedPrefValue.BoolValue::class.java,
-            "skip_silence" to TypedPrefValue.BoolValue::class.java,
-            "smart_audio_focus" to TypedPrefValue.BoolValue::class.java,
-            "playlist_grid_columns" to TypedPrefValue.IntValue::class.java,
-            "dynamic_artwork_colors" to TypedPrefValue.BoolValue::class.java,
-            "color_preset" to TypedPrefValue.StringValue::class.java,
-            "custom_palette_hexes" to TypedPrefValue.StringValue::class.java,
-            "player_theme_mode" to TypedPrefValue.StringValue::class.java,
-            "enable_player_color" to TypedPrefValue.BoolValue::class.java,
-            "enable_mini_player_color" to TypedPrefValue.BoolValue::class.java,
-            "enable_full_app_dynamic_theme" to TypedPrefValue.BoolValue::class.java,
-            "app_palette_mode" to TypedPrefValue.StringValue::class.java,
-            "app_color_preset" to TypedPrefValue.StringValue::class.java,
-            "app_custom_palette_hexes" to TypedPrefValue.StringValue::class.java,
-            "change_theme_enabled" to TypedPrefValue.BoolValue::class.java,
-            "theme_scope" to TypedPrefValue.StringValue::class.java,
-            "theme_color_style" to TypedPrefValue.StringValue::class.java,
-            "lockscreen_lyrics_enabled" to TypedPrefValue.BoolValue::class.java,
-            "rgb_mode_enabled" to TypedPrefValue.BoolValue::class.java,
-            "theme_home_enabled" to TypedPrefValue.BoolValue::class.java,
-            "theme_explore_enabled" to TypedPrefValue.BoolValue::class.java,
-            "theme_library_enabled" to TypedPrefValue.BoolValue::class.java,
-            "theme_album_detail_enabled" to TypedPrefValue.BoolValue::class.java,
-            "theme_artist_detail_enabled" to TypedPrefValue.BoolValue::class.java,
-            "theme_playlist_detail_enabled" to TypedPrefValue.BoolValue::class.java,
-            "theme_mode" to TypedPrefValue.StringValue::class.java,
-            "favorite_ids" to TypedPrefValue.StringValue::class.java,
-            "favorite_online_songs" to TypedPrefValue.StringValue::class.java,
-            "recent_searches" to TypedPrefValue.StringValue::class.java,
-            "playback_history" to TypedPrefValue.StringValue::class.java,
-            "playlists" to TypedPrefValue.StringValue::class.java,
-            "saved_online_playlists" to TypedPrefValue.StringValue::class.java,
-            "saved_online_artists" to TypedPrefValue.StringValue::class.java,
-            "saved_online_albums" to TypedPrefValue.StringValue::class.java
-        )
         const val KEY_CUSTOM_COLORS = "custom_colors_v1"
         const val KEY_NAV_STUDIO = "nav_studio_settings_v1"
         const val KEY_LYRICS_OFFSETS = "offsets_v1"
@@ -1454,4 +1322,193 @@ class AuraBackupManager(context: Context) {
             "apple_square_artwork"
         )
     }
+}
+
+internal fun writeAtomicFile(target: File, bytes: ByteArray): Boolean {
+    val parent = target.parentFile ?: return false
+    if (!parent.isDirectory && !parent.mkdirs()) return false
+    val temp = File(parent, "${target.name}.${System.nanoTime()}.tmp")
+    return try {
+        FileOutputStream(temp).use { out ->
+            out.write(bytes)
+            out.flush()
+            out.fd.sync()
+        }
+        try {
+            Files.move(
+                temp.toPath(),
+                target.toPath(),
+                StandardCopyOption.REPLACE_EXISTING,
+                StandardCopyOption.ATOMIC_MOVE
+            )
+        } catch (_: AtomicMoveNotSupportedException) {
+            Files.move(temp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
+        true
+    } catch (_: Exception) {
+        false
+    } finally {
+        if (temp.exists()) runCatching { temp.delete() }
+    }
+}
+
+internal fun restoreImportedLyricsIntoDir(
+    dir: File,
+    items: List<BackupImportedLyric>,
+    mode: RestoreMode,
+    warnings: MutableList<String>,
+    writeFile: (File, ByteArray) -> Boolean = ::writeAtomicFile
+): Int {
+    if (items.size > AuraBackupCodec.MAX_IMPORTED_LYRICS_COUNT) {
+        throw IOException("Imported lyrics count exceeds maximum limit.")
+    }
+    val prepared = items.map { entry ->
+        if (!AuraBackupCodec.isValidLyricFileName(entry.fileName)) {
+            throw IOException("Invalid imported lyric filename '${entry.fileName}'.")
+        }
+        val bytes = entry.contentJson.toByteArray(Charsets.UTF_8)
+        if (bytes.size !in 1..AuraBackupCodec.MAX_SINGLE_LYRIC_BYTES ||
+            runCatching { JSONObject(entry.contentJson) }.isFailure
+        ) {
+            throw IOException("Malformed imported lyric '${entry.fileName}'.")
+        }
+        entry.fileName to bytes
+    }
+
+    if (!dir.isDirectory && !dir.mkdirs()) {
+        throw IOException("Unable to create imported lyrics directory.")
+    }
+    val canonicalDir = dir.canonicalPath + File.separator
+    val writtenNames = hashSetOf<String>()
+    var count = 0
+    prepared.forEach { (fileName, bytes) ->
+        val target = File(dir, fileName)
+        if (!target.canonicalPath.startsWith(canonicalDir)) {
+            throw IOException("Unsafe imported lyric path '$fileName'.")
+        }
+        if (mode == RestoreMode.MERGE && target.exists()) {
+            writtenNames.add(fileName)
+            return@forEach
+        }
+        if (!writeFile(target, bytes)) {
+            throw IOException("Failed to write imported lyric '$fileName'.")
+        }
+        writtenNames.add(fileName)
+        count++
+    }
+    if (mode == RestoreMode.REPLACE) {
+        dir.listFiles()?.forEach { file ->
+            if (file.isFile && AuraBackupCodec.isValidLyricFileName(file.name) && file.name !in writtenNames) {
+                if (file.canonicalPath.startsWith(canonicalDir)) {
+                    val deleted = runCatching { file.delete() }.getOrDefault(false)
+                    if (!deleted) warnings.add("Could not remove stale imported lyric '${file.name}'.")
+                }
+            }
+        }
+    }
+    return count
+}
+
+private data class PreparedLocalTag(
+    val fileName: String,
+    val tagBytes: ByteArray,
+    val coverFileName: String?,
+    val coverBytes: ByteArray?
+)
+
+internal fun restoreLocalTagsIntoDir(
+    dir: File,
+    items: List<BackupLocalTag>,
+    mode: RestoreMode,
+    warnings: MutableList<String>,
+    writeFile: (File, ByteArray) -> Boolean = ::writeAtomicFile
+): Int {
+    if (items.size > AuraBackupCodec.MAX_LOCAL_TAGS_COUNT) {
+        throw IOException("Local tags count exceeds maximum limit.")
+    }
+    val prepared = items.map { tag ->
+        if (!AuraBackupCodec.isValidTagFileName(tag.fileName)) {
+            throw IOException("Invalid local tag filename '${tag.fileName}'.")
+        }
+        val tagBytes = tag.contentJson.toByteArray(Charsets.UTF_8)
+        if (tagBytes.size !in 1..AuraBackupCodec.MAX_TAG_JSON_BYTES ||
+            runCatching { JSONObject(tag.contentJson) }.isFailure
+        ) {
+            throw IOException("Malformed local tag '${tag.fileName}'.")
+        }
+        val coverName = tag.coverFileName
+        val coverB64 = tag.coverBase64
+        if ((coverName == null) != (coverB64 == null)) {
+            throw IOException("Incomplete cover metadata for local tag '${tag.fileName}'.")
+        }
+        var coverBytes: ByteArray? = null
+        if (coverName != null && coverB64 != null) {
+            if (!AuraBackupCodec.isValidCoverFileName(coverName)) {
+                throw IOException("Invalid cover filename for local tag '${tag.fileName}'.")
+            }
+            coverBytes = try {
+                Base64.getDecoder().decode(coverB64)
+            } catch (_: IllegalArgumentException) {
+                throw IOException("Invalid cover image encoding for local tag '${tag.fileName}'.")
+            }
+            if (coverBytes.size !in 1..AuraBackupCodec.MAX_COVER_BYTES) {
+                throw IOException("Cover image exceeds size limit for local tag '${tag.fileName}'.")
+            }
+        }
+        PreparedLocalTag(tag.fileName, tagBytes, coverName, coverBytes)
+    }
+
+    if (!dir.isDirectory && !dir.mkdirs()) {
+        throw IOException("Unable to create local tags directory.")
+    }
+    val canonicalDir = dir.canonicalPath + File.separator
+    val keptTagNames = hashSetOf<String>()
+    val keptCoverNames = hashSetOf<String>()
+    var count = 0
+
+    prepared.forEach { tag ->
+        val target = File(dir, tag.fileName)
+        if (!target.canonicalPath.startsWith(canonicalDir)) {
+            throw IOException("Unsafe local tag path '${tag.fileName}'.")
+        }
+        if (mode == RestoreMode.MERGE && target.exists()) {
+            keptTagNames.add(tag.fileName)
+            runCatching { JSONObject(target.readText(Charsets.UTF_8)).optString("cover", "") }.getOrNull()
+                ?.takeIf { AuraBackupCodec.isValidCoverFileName(it) }
+                ?.let(keptCoverNames::add)
+            return@forEach
+        }
+        var createdCover: File? = null
+        if (tag.coverFileName != null && tag.coverBytes != null) {
+            val coverFile = File(dir, tag.coverFileName)
+            if (!coverFile.canonicalPath.startsWith(canonicalDir)) {
+                throw IOException("Unsafe cover path for local tag '${tag.fileName}'.")
+            }
+            val existedBefore = coverFile.exists()
+            if (!writeFile(coverFile, tag.coverBytes)) {
+                throw IOException("Failed to write cover image for local tag '${tag.fileName}'.")
+            }
+            if (!existedBefore) createdCover = coverFile
+            keptCoverNames.add(tag.coverFileName)
+        }
+        if (!writeFile(target, tag.tagBytes)) {
+            createdCover?.let { runCatching { it.delete() } }
+            throw IOException("Failed to write local tag '${tag.fileName}'.")
+        }
+        keptTagNames.add(tag.fileName)
+        count++
+    }
+
+    if (mode == RestoreMode.REPLACE) {
+        dir.listFiles()?.forEach { file ->
+            if (!file.isFile || !file.canonicalPath.startsWith(canonicalDir)) return@forEach
+            val staleTag = AuraBackupCodec.isValidTagFileName(file.name) && file.name !in keptTagNames
+            val staleCover = AuraBackupCodec.isValidCoverFileName(file.name) && file.name !in keptCoverNames
+            if (staleTag || staleCover) {
+                val deleted = runCatching { file.delete() }.getOrDefault(false)
+                if (!deleted) warnings.add("Could not remove stale local tag file '${file.name}'.")
+            }
+        }
+    }
+    return count
 }

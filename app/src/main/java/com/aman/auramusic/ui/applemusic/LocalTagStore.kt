@@ -62,6 +62,7 @@ internal fun Song.canEditTags(hidden: Set<String>) = !isOnline && id > 0 &&
 internal fun Song.tagIdentity() = "$uri|$dateAdded|$duration|$sizeBytes|$modifiedSeconds|$filePath"
 
 private val editLock = Mutex()
+internal suspend fun <T> withLocalTagEditLock(block: suspend () -> T): T = editLock.withLock { block() }
 private val coverName = Regex("[0-9a-f-]{36}\\.jpg")
 private fun Context.tagFolder() = File(noBackupFilesDir, "library-tags")
 private fun Context.hiddenPaths() = getSharedPreferences("aura_player_studio", Context.MODE_PRIVATE)

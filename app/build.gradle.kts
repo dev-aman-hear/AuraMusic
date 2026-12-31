@@ -87,7 +87,13 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            val hasReleaseSigning = signingPropsFile.exists() && signingProps["STORE_FILE"] != null
+            val storeFileValue = (signingProps["STORE_FILE"] as String?)?.trim()?.takeIf { it.isNotEmpty() }
+            val hasReleaseSigning = signingPropsFile.exists() &&
+                storeFileValue != null &&
+                file(storeFileValue).isFile &&
+                !(signingProps["STORE_PASSWORD"] as String?).isNullOrBlank() &&
+                !(signingProps["KEY_ALIAS"] as String?).isNullOrBlank() &&
+                !(signingProps["KEY_PASSWORD"] as String?).isNullOrBlank()
             val requireReleaseSigning =
                 providers.gradleProperty("requireReleaseSigning").orNull?.equals("true", ignoreCase = true) == true ||
                     System.getenv("CI")?.equals("true", ignoreCase = true) == true

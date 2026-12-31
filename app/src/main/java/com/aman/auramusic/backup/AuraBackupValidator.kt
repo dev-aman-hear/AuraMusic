@@ -3,7 +3,6 @@ package com.aman.auramusic.backup
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
-import java.util.Base64
 
 object AuraBackupValidator {
     fun validate(envelope: AuraBackupEnvelope): List<String> = buildList {
@@ -66,7 +65,7 @@ object AuraBackupValidator {
                     if (coverName == null || coverData == null || !AuraBackupCodec.isValidCoverFileName(coverName)) {
                         add("Invalid cover metadata for tag '${tag.fileName}'.")
                     } else {
-                        val size = runCatching { Base64.getDecoder().decode(coverData).size }.getOrDefault(-1)
+                        val size = estimateDecodedBase64Size(coverData)
                         if (size !in 1..AuraBackupCodec.MAX_COVER_BYTES) {
                             add("Cover image for tag '${tag.fileName}' exceeds size limit.")
                         }
@@ -74,6 +73,168 @@ object AuraBackupValidator {
                 }
             }
         }
+    }
+
+    private fun estimateDecodedBase64Size(encoded: String): Int {
+        if (encoded.isEmpty()) return -1
+        var len = encoded.length
+        while (len > 0 && encoded[len - 1].isWhitespace()) len--
+        var start = 0
+        while (start < len && encoded[start].isWhitespace()) start++
+        val trimmedLen = len - start
+        if (trimmedLen <= 0 || trimmedLen % 4 != 0) return -1
+        var padding = 0
+        if (encoded[len - 1] == '=') padding++
+        if (trimmedLen >= 2 && encoded[len - 2] == '=') padding++
+        val dataEnd = len - padding
+        for (i in start until dataEnd) {
+            val c = encoded[i]
+            val valid = (c in 'A'..'Z') || (c in 'a'..'z') || (c in '0'..'9') || c == '+' || c == '/'
+            if (!valid) return -1
+        }
+        val decoded = (trimmedLen / 4) * 3 - padding
+        return if (decoded > 0) decoded else -1
+    }
+
+    fun matchesPrefValueType(prefStore: String, key: String, value: TypedPrefValue): Boolean =
+        when (prefStore) {
+            "apple_music_library_store" -> when (key) {
+                "dynamic_colors", "lyric_blur", "apple_animated_artwork", "apple_square_artwork" ->
+                    value is TypedPrefValue.BoolValue
+                "lyric_size", "app_skin" ->
+                    value is TypedPrefValue.StringValue
+                else -> false
+            }
+            "aura_theme_engine_prefs" -> when (key) {
+                "theme_preset", "theme_appearance_mode", "nav_bar_style",
+                "nav_studio_settings_v1", "custom_colors_v1", "aura_glass_preset" ->
+                    value is TypedPrefValue.StringValue
+                "glass_look_level", "aura_glass_tint_argb" ->
+                    value is TypedPrefValue.IntValue
+                "glass_refraction_enabled" ->
+                    value is TypedPrefValue.BoolValue
+                "aura_glass_blur_dp", "aura_glass_opacity",
+                "aura_glass_saturation", "aura_glass_border_alpha" ->
+                    value is TypedPrefValue.FloatValue && value.value.isFinite()
+                else -> true
+            }
+            "aura_player_studio" -> when (key) {
+                "hidden" -> value is TypedPrefValue.StringSetValue
+                "pinnedFolder" -> value is TypedPrefValue.StringValue
+                else -> value is TypedPrefValue.IntValue
+            }
+            "aura_download_storage" -> when (key) {
+                "bitrate", "cacheMb" -> value is TypedPrefValue.IntValue
+                "unmetered" -> value is TypedPrefValue.BoolValue
+                else -> false
+            }
+            "aura_library_display" -> when (key) {
+                "pins", "hidden" -> value is TypedPrefValue.StringSetValue
+                else -> false
+            }
+            "aura_playback_options" -> matchesPlaybackOptionType(key, value)
+            else -> true
+        }
+
+    private fun matchesPlaybackOptionType(key: String, value: TypedPrefValue): Boolean {
+        if (key == "audio_pro") return value is TypedPrefValue.StringValue
+        if (key.contains("eq_preamp_")) return value is TypedPrefValue.FloatValue && value.value.isFinite()
+        if (key.contains("eq_profile_")) return value is TypedPrefValue.StringValue
+        val boolSuffixes = setOf(
+            "equalizer", "eq_bypass_lossless", "eq_circular_view", "normalize", "rotate",
+            "ambient_lyrics", "ambient_oled", "ask", "auto8", "bluetooth", "download",
+            "keepShuffle", "more", "mute", "noRepeatMore", "persistent", "remember",
+            "screen", "searchSingle", "shuffled", "skip", "skip_silence", "stop", "total"
+        )
+        val intSuffixes = setOf(
+            "bass", "middle", "treble", "depth", "fade", "frequency", "eq_circle_points"
+        )
+        val stringSuffixes = setOf(
+            "eq_bands", "eq_view_mode", "eq_custom_presets", "orbit_layout",
+            "lyricInfo", "repeatMode", "streaming_engine"
+        )
+        val matchesSuffix: (Set<String>) -> Boolean = { suffixes ->
+            key in suffixes || suffixes.any { key.endsWith("_$it") }
+        }
+        return when {
+            matchesSuffix(boolSuffixes) -> value is TypedPrefValue.BoolValue
+            matchesSuffix(intSuffixes) -> value is TypedPrefValue.IntValue
+            matchesSuffix(stringSuffixes) -> value is TypedPrefValue.StringValue
+            else -> true
+        }
+    }
+
+    val KNOWN_DATASTORE_TYPES: Map<String, Class<out TypedPrefValue>> = mapOf(
+        "username" to TypedPrefValue.StringValue::class.java,
+        "karaoke_mode" to TypedPrefValue.BoolValue::class.java,
+        "lyric_font_scale" to TypedPrefValue.FloatValue::class.java,
+        "lyric_blur_strength" to TypedPrefValue.FloatValue::class.java,
+        "crossfade_enabled" to TypedPrefValue.BoolValue::class.java,
+        "gapless_enabled" to TypedPrefValue.BoolValue::class.java,
+        "skip_silence" to TypedPrefValue.BoolValue::class.java,
+        "smart_audio_focus" to TypedPrefValue.BoolValue::class.java,
+        "playlist_grid_columns" to TypedPrefValue.IntValue::class.java,
+        "dynamic_artwork_colors" to TypedPrefValue.BoolValue::class.java,
+        "color_preset" to TypedPrefValue.StringValue::class.java,
+        "custom_palette_hexes" to TypedPrefValue.StringValue::class.java,
+        "player_theme_mode" to TypedPrefValue.StringValue::class.java,
+        "enable_player_color" to TypedPrefValue.BoolValue::class.java,
+        "enable_mini_player_color" to TypedPrefValue.BoolValue::class.java,
+        "enable_full_app_dynamic_theme" to TypedPrefValue.BoolValue::class.java,
+        "app_palette_mode" to TypedPrefValue.StringValue::class.java,
+        "app_color_preset" to TypedPrefValue.StringValue::class.java,
+        "app_custom_palette_hexes" to TypedPrefValue.StringValue::class.java,
+        "change_theme_enabled" to TypedPrefValue.BoolValue::class.java,
+        "theme_scope" to TypedPrefValue.StringValue::class.java,
+        "theme_color_style" to TypedPrefValue.StringValue::class.java,
+        "lockscreen_lyrics_enabled" to TypedPrefValue.BoolValue::class.java,
+        "rgb_mode_enabled" to TypedPrefValue.BoolValue::class.java,
+        "theme_home_enabled" to TypedPrefValue.BoolValue::class.java,
+        "theme_explore_enabled" to TypedPrefValue.BoolValue::class.java,
+        "theme_library_enabled" to TypedPrefValue.BoolValue::class.java,
+        "theme_album_detail_enabled" to TypedPrefValue.BoolValue::class.java,
+        "theme_artist_detail_enabled" to TypedPrefValue.BoolValue::class.java,
+        "theme_playlist_detail_enabled" to TypedPrefValue.BoolValue::class.java,
+        "theme_mode" to TypedPrefValue.StringValue::class.java,
+        "favorite_ids" to TypedPrefValue.StringValue::class.java,
+        "favorite_online_songs" to TypedPrefValue.StringValue::class.java,
+        "recent_searches" to TypedPrefValue.StringValue::class.java,
+        "playback_history" to TypedPrefValue.StringValue::class.java,
+        "playlists" to TypedPrefValue.StringValue::class.java,
+        "saved_online_playlists" to TypedPrefValue.StringValue::class.java,
+        "saved_online_artists" to TypedPrefValue.StringValue::class.java,
+        "saved_online_albums" to TypedPrefValue.StringValue::class.java
+    )
+
+    fun matchesDataStoreValueType(key: String, value: TypedPrefValue, existing: Any?): Boolean {
+        val knownType = KNOWN_DATASTORE_TYPES[key]
+        if (knownType != null) {
+            if (value is TypedPrefValue.FloatValue && !value.value.isFinite()) return false
+            return value::class.java == knownType
+        }
+        if (value is TypedPrefValue.FloatValue && !value.value.isFinite()) return false
+        return when (existing) {
+            null -> true
+            is Boolean -> value is TypedPrefValue.BoolValue
+            is Int -> value is TypedPrefValue.IntValue
+            is Long -> value is TypedPrefValue.LongValue
+            is Float -> value is TypedPrefValue.FloatValue
+            is String -> value is TypedPrefValue.StringValue
+            is Set<*> -> value is TypedPrefValue.StringSetValue
+            else -> false
+        }
+    }
+
+    fun findInvalidPrefKeys(prefStore: String, entries: Map<String, TypedPrefValue>): List<String> =
+        entries.entries.mapNotNull { (key, value) ->
+            if (!AuraBackupCodec.isForbiddenKey(key) && !matchesPrefValueType(prefStore, key, value)) key else null
+        }
+
+    fun findInvalidDataStoreKeys(
+        entries: Map<String, TypedPrefValue>,
+        existingEntries: Map<String, Any>
+    ): List<String> = entries.entries.mapNotNull { (key, value) ->
+        if (!AuraBackupCodec.isForbiddenKey(key) && !matchesDataStoreValueType(key, value, existingEntries[key])) key else null
     }
 
     fun warningsFor(envelope: AuraBackupEnvelope): List<String> = buildList {

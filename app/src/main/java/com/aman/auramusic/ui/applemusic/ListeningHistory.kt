@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 enum class ListenOutcome { PARTIAL, COMPLETED, SKIPPED }
@@ -99,6 +100,15 @@ internal class ListenTracker(initial: RecentHistory) {
         if (previous.outcome != outcome) history = history.copy(details = history.details + (id to previous.copy(outcome = outcome)))
     }
 
+    fun replaceHistory(next: RecentHistory) {
+        history = next
+        val active = selected
+        if (active == null || next.songs.none { it.id == active }) {
+            started = false
+            runningSince = null
+        }
+    }
+
     fun remove(id: String?) {
         if (id == null || id == selected) {
             runningSince = null
@@ -116,10 +126,12 @@ internal class ListeningHistory(context: Context) {
     private val state = MutableStateFlow(RecentHistory(emptyList(), emptyMap()))
     val history = state.asStateFlow()
     private lateinit var tracker: ListenTracker
+    private var observedRevision = 0L
     private var closed = false
 
     init {
         writer.launch {
+            observedRevision = persistedRevision
             val loaded = AppleMusicLibraryStore.loadHistory(app)
             tracker = ListenTracker(loaded)
             state.value = loaded
@@ -130,6 +142,12 @@ internal class ListeningHistory(context: Context) {
         if (closed) return
         val now = SystemClock.elapsedRealtime()
         writer.launch {
+            if (observedRevision != persistedRevision) {
+                observedRevision = persistedRevision
+                val loaded = AppleMusicLibraryStore.loadHistory(app)
+                tracker.replaceHistory(loaded)
+                state.value = loaded
+            }
             val before = tracker.history
             tracker.action(now)
             val next = tracker.history
@@ -160,8 +178,9 @@ internal class ListeningHistory(context: Context) {
     fun reload() {
         if (closed) return
         writer.launch {
+            observedRevision = persistedRevision
             val loaded = AppleMusicLibraryStore.loadHistory(app)
-            tracker = ListenTracker(loaded)
+            tracker.replaceHistory(loaded)
             state.value = loaded
         }
     }
@@ -170,7 +189,18 @@ internal class ListeningHistory(context: Context) {
         closed = true
     }
 
-    private companion object {
-        val writer = CoroutineScope(Dispatchers.IO.limitedParallelism(1))
+    companion object {
+        private val writerDispatcher = Dispatchers.IO.limitedParallelism(1)
+        private val writer = CoroutineScope(writerDispatcher)
+
+        @Volatile
+        private var persistedRevision = 0L
+
+        internal fun markPersistedChanged() {
+            persistedRevision++
+        }
+
+        internal suspend fun <T> withWriter(block: suspend () -> T): T =
+            withContext(writerDispatcher) { block() }
     }
 }
